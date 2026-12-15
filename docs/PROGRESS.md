@@ -2046,3 +2046,14 @@ after correcting the web image role, on desktop and mobile web.
 Next: run the OpenRouter probe with a sandbox key, verify the live image
 provider with private Storage configured, and exercise the enforcing CSP
 on an authorized staging deployment.
+
+## Chat reply suggestion regression — 2026-12-16
+
+Reply suggestions now use the shared send prerequisites without requiring
+existing composer text. The regression test reproduced the ignored click
+after a reload with an empty composer and passed on desktop and mobile web
+after the fix (`pnpm test:e2e --timeout 90000 --grep 'reply suggestions appear|attachments.*ready'`).
+The image paste and send scenario (`--grep 'an image pasted into the composer'`)
+also passed on desktop and mobile web.
+On Node 26.13.0, client typecheck, ESLint, `git diff --check`, and `pnpm test`
+(126 tests) passed. This fix is client-only; no migration is needed.

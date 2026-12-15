@@ -517,6 +517,9 @@ test('reply suggestions appear under a finished answer and send the chosen reply
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText('Synthetic follow-up answer.', { exact: true })).toBeVisible();
   await expect(page.getByText('<suggestions>')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Send ↑', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Send reply: Add examples' }).click();
   await expect.poll(() => f.submissions.length).toBe(2);
   expect(f.submissions[1]?.body).toMatchObject({ text: 'Add examples' });
