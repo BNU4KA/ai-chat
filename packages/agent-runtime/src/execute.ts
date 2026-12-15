@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   LIMITS,
+  MAX_UI_WIDGETS,
+  appendUiText,
+  appendUiWidget,
   extractSuggestions,
   estimateTokens,
   estimateCost,
@@ -12,6 +15,11 @@ import {
   toolGroup,
   truncateCodePoints,
   type ToolName,
+  type UiBlockEvent,
+  type UiDocument,
+  type UiWidget,
+  uiDocumentSchema,
+  widgetMarkdown,
 } from '@ai-chat/contracts';
 import {
   appendEvent,
@@ -20,6 +28,7 @@ import {
   firstExchangeForTitle,
   hashEqual,
   locked,
+  queueImageGallery,
   readRun,
   renewLease,
   readThreadInputs,
@@ -29,6 +38,7 @@ import {
 } from '@ai-chat/database';
 import { parametersFor, recipientCount, toolDescriptions, toolSchemas } from './tools.ts';
 import type { AgentDeps, Checkpoint, ToolOutcome, ToolPorts } from './types.ts';
+import { planUiOutput } from './ui-output.ts';
 
 function pinnedRunKey(row: Record<string, unknown>) {
   const snap = (row.tool_snapshot ?? {}) as { keySource?: string; managedKeyId?: string | null };
@@ -202,6 +212,23 @@ async function executeClaimedRun(
       return;
     }
     const pending = checkpointOf(snapshot.checkpoint);
+    const widgetTool = (snapshot.tool_snapshot as { widgetTool?: string }).widgetTool;
+    if (widgetTool && !pending.pendingCalls.length) {
+      const inputs = await readThreadInputs(runId);
+      const tool = inputs?.tools[0];
+      const status = tool?.status;
+      const completed = status === 'succeeded' || status === 'rejected';
+      await settle(
+        runId,
+        ownerId,
+        completed ? 'completed' : 'failed',
+        completed ? null : String(tool?.error_code ?? 'VALIDATION_ERROR'),
+        String(snapshot.assistant_message_id),
+        token,
+        status === 'succeeded' ? 'Gmail draft created.' : status === 'rejected' ? 'Gmail draft was not created.' : undefined,
+      );
+      return;
+    }
     if (pending.pendingCalls.length) {
       const call = pending.pendingCalls.shift()!;
       const groups = (snapshot.tool_snapshot as { groups?: string[] }).groups ?? [];
@@ -269,10 +296,13 @@ async function executeClaimedRun(
       checkpoint.thread = buildThread(bundle, String(bundle.run.user_message_id));
     }
     const groups = ((bundle.run.tool_snapshot as { groups?: string[] }).groups ?? []) as string[];
+    const imageSearch = deps.imageSearchEnabled === true && groups.includes('web');
     const meta = bundle.run.tool_snapshot as {
       contextLength?: number;
       maxOutputTokens?: number;
       supportsTools?: boolean;
+      supportsResponseSchema?: boolean;
+      generativeUi?: boolean;
     };
     const tools = offeredTools(groups, deps.ports, meta.supportsTools);
     const contextLength = Number(meta.contextLength ?? 32000);
@@ -317,10 +347,9 @@ async function executeClaimedRun(
         content:
           'Research mode: establish criteria, compare options in a table, cite each factual claim with returned source IDs. Include retrieval dates, conflicting evidence and uncertainty. Never invent source verification.',
       });
-    if (
-      estimateTokens(messages) + estimateTokens(tools) + maxOutput >
-      Number(meta.contextLength ?? 32000)
-    ) {
+    const toolTokens = estimateTokens(tools);
+    const availableTokens = contextLength - estimateTokens(messages) - toolTokens - maxOutput;
+    if (availableTokens < 0) {
       await settle(
         runId,
         ownerId,
@@ -331,8 +360,17 @@ async function executeClaimedRun(
       );
       return;
     }
+    const uiOutput =
+      meta.generativeUi && (messages[0] as { content?: unknown } | undefined)?.content === SYSTEM
+        ? planUiOutput(
+            availableTokens,
+            meta.supportsResponseSchema === true && deps.model.supportsResponseSchema === true,
+            imageSearch,
+          )
+        : undefined;
+    if (uiOutput) messages[0] = { role: 'system', content: `${SYSTEM}\n${uiOutput.instruction}` };
     const projected = estimateCost(
-      estimateTokens(messages) + estimateTokens(tools),
+      estimateTokens(messages) + toolTokens + (uiOutput?.schemaTokens ?? 0),
       maxOutput,
       pricing.inputPrice,
       pricing.outputPrice,
@@ -370,6 +408,8 @@ async function executeClaimedRun(
       return Number(run.model_calls) + 1;
     });
     if (marked == null) return;
+    const uiStream = uiOutput?.createStream();
+    let projection = '';
     let buffer = '';
     let lastFlush = Date.now();
     const flush = async (force: boolean) => {
@@ -385,15 +425,77 @@ async function executeClaimedRun(
       buffer = '';
       lastFlush = Date.now();
       await locked(runId, token, async (tx, run) => {
-        await tx.query(`update messages set content = content || $2 where id = $1`, [
-          run.assistant_message_id,
-          delta,
-        ]);
+        if (meta.generativeUi) {
+          const current = await tx.query('select ui from messages where id = $1', [run.assistant_message_id]);
+          const document = uiDocumentSchema.safeParse(current.rows[0]?.ui).data;
+          await tx.query('update messages set content = content || $2, ui = $3::jsonb where id = $1', [
+            run.assistant_message_id,
+            delta,
+            document ? JSON.stringify(appendUiText(document, delta)) : null,
+          ]);
+        } else {
+          await tx.query('update messages set content = content || $2 where id = $1', [
+            run.assistant_message_id,
+            delta,
+          ]);
+        }
         await appendEvent(tx, ownerId, runId, 'message.delta', {
           message_id: run.assistant_message_id,
           delta,
         });
       });
+    };
+    const accept = async (pieces: ReturnType<NonNullable<typeof uiStream>['push']>) => {
+      for (const piece of pieces) {
+        if (piece.kind === 'text') {
+          const text = piece.text.replaceAll('\0', '\uFFFD').replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+          projection += text;
+          buffer += text;
+          await flush(false);
+          continue;
+        }
+        await flush(true);
+        const fallback = await locked(runId, token, async (tx, run) => {
+          if (run.cancel_requested_at) return '';
+          const current = await tx.query('select content, ui from messages where id = $1', [
+            run.assistant_message_id,
+          ]);
+          const document = uiDocumentSchema.safeParse(current.rows[0]?.ui).data;
+          const count = document?.blocks.filter((block) => block.type !== 'markdown').length ?? 0;
+          if (count >= MAX_UI_WIDGETS) return '';
+          const id = `widget-${count}`;
+          let block: UiWidget;
+          if (piece.block?.type === 'image_gallery') {
+            if (document?.blocks.some((entry) => entry.type === 'image_gallery')) return '';
+            const { title, query } = piece.block.props;
+            const gallery_id = uiOutput?.imageSearch
+              ? await queueImageGallery(tx, ownerId, String(run.assistant_message_id), query)
+              : null;
+            block = { id, type: 'image_gallery', props: { title, gallery_id } };
+          } else {
+            block = { ...(piece.block ?? { type: 'unavailable', props: {} }), id };
+          }
+          const next = appendUiWidget(document, String(current.rows[0]?.content ?? ''), block);
+          const delta = `\n\n${widgetMarkdown(block)}\n\n`;
+          await tx.query('update messages set content = content || $2, ui = $3::jsonb where id = $1', [
+            run.assistant_message_id,
+            delta,
+            JSON.stringify(next),
+          ]);
+          await appendEvent(tx, ownerId, runId, 'message.ui.block', {
+            message_id: String(run.assistant_message_id),
+            version: 1,
+            block,
+          } satisfies UiBlockEvent);
+          await appendEvent(tx, ownerId, runId, 'message.delta', {
+            message_id: run.assistant_message_id,
+            delta,
+            projection_only: true,
+          });
+          return delta;
+        });
+        projection += fallback ?? '';
+      }
     };
     let result;
     try {
@@ -403,25 +505,32 @@ async function executeClaimedRun(
         messages,
         tools,
         maxTokens: maxOutput,
+        ...(uiOutput?.responseSchema ? { responseSchema: uiOutput.responseSchema } : {}),
         reasoningEffort: (bundle.run.tool_snapshot as { reasoningEffort?: 'low' | 'medium' | 'high' | null }).reasoningEffort ?? null,
         modelCalls: marked,
         signal: AbortSignal.any([signal, AbortSignal.timeout(LIMITS.modelTimeoutMs)]),
         onDelta: async (text) => {
+          if (uiStream) {
+            await accept(uiStream.push(text));
+            return;
+          }
           buffer += text;
           await flush(false);
         },
       });
     } catch (error) {
+      if (uiStream && !signal.aborted) await accept(uiStream.finish());
       await flush(true);
       const code =
         error instanceof Error && 'code' in error ? String(error.code) : 'PROVIDER_ERROR';
       await settle(runId, ownerId, 'failed', code, String(bundle.run.assistant_message_id), token);
       return;
     }
+    if (uiStream && !signal.aborted) await accept(uiStream.finish());
     await flush(true);
     const assistantMessage: Record<string, unknown> = {
       role: 'assistant',
-      content: result.text || null,
+      content: (uiStream ? projection : result.text) || null,
     };
     if (result.toolCalls.length) {
       assistantMessage.tool_calls = result.toolCalls.map((call) => ({
@@ -621,6 +730,31 @@ async function handleTool(input: {
       name: input.call.name,
       safe_summary: input.call.name,
     });
+    if (write && !argumentError) {
+      const created = await tx.query(
+        `insert into approvals (owner_id, run_id, tool_call_id, args_hash, status, expires_at)
+         values ($1, $2, $3, $4, 'pending', now() + interval '24 hours') returning id, expires_at`,
+        [input.ownerId, input.runId, row.rows[0]?.id, hash],
+      );
+      await tx.query(
+        `update runs set status = 'waiting_approval', lease_token = null, lease_until = null,
+           checkpoint = $2::jsonb, execution_ms = execution_ms + $3, updated_at = now(),
+           version = version + 1 where id = $1`,
+        [input.runId, JSON.stringify(input.checkpoint), Math.max(0, Date.now() - input.checkpoint.executionStarted)],
+      );
+      await appendEvent(tx, input.ownerId, input.runId, 'approval.required', {
+        id: created.rows[0]?.id,
+        run_id: input.runId,
+        tool_call_id: row.rows[0]?.id,
+        tool_name: input.call.name,
+        args_hash: hash,
+        structured_preview: preparedPreview ?? previewOf(input.call.name, args),
+        status: 'pending',
+        expires_at: created.rows[0]?.expires_at,
+        decided_at: null,
+      });
+      return { id: String(row.rows[0]?.id), ordinal, replayed: false, waiting: true };
+    }
     return { id: String(row.rows[0]?.id), ordinal, replayed: false };
   });
   if (!stored) return 'lost';
@@ -684,40 +818,6 @@ async function handleTool(input: {
       return true;
     });
     return paused ? 'stop' : 'lost';
-  }
-  if (write) {
-    const preview = preparedPreview ?? previewOf(input.call.name, args);
-    const approval = await locked(input.runId, input.token, async (tx, run) => {
-      if (run.cancel_requested_at) return null;
-      const created = await tx.query(
-        `insert into approvals (owner_id, run_id, tool_call_id, args_hash, status, expires_at)
-         values ($1, $2, $3, $4, 'pending', now() + interval '24 hours') returning *`,
-        [input.ownerId, input.runId, stored.id, hash],
-      );
-      await tx.query(
-        `update runs set status = 'waiting_approval', lease_token = null, lease_until = null,
-           checkpoint = $2::jsonb, execution_ms = execution_ms + $3, updated_at = now(),
-           version = version + 1 where id = $1`,
-        [
-          input.runId,
-          JSON.stringify(input.checkpoint),
-          Math.max(0, Date.now() - input.checkpoint.executionStarted),
-        ],
-      );
-      await appendEvent(tx, input.ownerId, input.runId, 'approval.required', {
-        id: created.rows[0]?.id,
-        run_id: input.runId,
-        tool_call_id: stored.id,
-        tool_name: input.call.name,
-        args_hash: hash,
-        structured_preview: preview,
-        status: 'pending',
-        expires_at: created.rows[0]?.expires_at,
-        decided_at: null,
-      });
-      return true;
-    });
-    return approval ? 'stop' : 'lost';
   }
   if (!(await canContinue(input.runId, input.token))) return 'stop';
   const outcome = await runRead(input.call.name, args, input, input.checkpoint);
@@ -1230,6 +1330,7 @@ async function settle(
   errorCode: string | null,
   assistantMessageId: string,
   token?: string,
+  completedContent?: string,
 ) {
   const apply = async (tx: Tx, run: Record<string, unknown>) => {
     if (['completed', 'cancelled', 'failed'].includes(String(run.status))) return;
@@ -1241,10 +1342,14 @@ async function settle(
       "update approvals set status = 'cancelled' where run_id = $1 and status = 'pending'",
       [runId],
     );
-    const message = await tx.query('select content from messages where id = $1', [
+    const message = await tx.query('select content, ui from messages where id = $1', [
       assistantMessageId,
     ]);
-    const content = String(message.rows[0]?.content ?? '');
+    const content = status === 'completed' && completedContent !== undefined
+      ? completedContent
+      : String(message.rows[0]?.content ?? '');
+    let finalContent = content;
+    let ui: UiDocument | undefined = uiDocumentSchema.safeParse(message.rows[0]?.ui).data;
     const messageStatus =
       status === 'completed'
         ? 'complete'
@@ -1254,12 +1359,21 @@ async function settle(
             ? 'partial'
             : 'failed';
     if (messageStatus === 'complete') {
-      const split = extractSuggestions(content);
-      await tx.query(`update messages set status = $2, content = $3, suggestions = $4::jsonb where id = $1`, [
+      const last = ui?.blocks.at(-1);
+      const text = ui ? (last?.type === 'markdown' ? last.props.text : '') : content;
+      const split = extractSuggestions(text);
+      if (split.content !== text) {
+        finalContent = content.slice(0, content.length - text.length + split.content.length);
+        if (ui && last?.type === 'markdown') {
+          ui = { ...ui, blocks: [...ui.blocks.slice(0, -1), { ...last, props: { text: split.content } }] };
+        }
+      }
+      await tx.query(`update messages set status = $2, content = $3, suggestions = $4::jsonb, ui = $5::jsonb where id = $1`, [
         assistantMessageId,
         messageStatus,
-        split.content,
+        finalContent,
         split.suggestions.length ? JSON.stringify(split.suggestions) : null,
+        ui ? JSON.stringify(ui) : null,
       ]);
     } else {
       await tx.query(`update messages set status = $2 where id = $1`, [
@@ -1289,7 +1403,8 @@ async function settle(
           }
         : {
             assistant_message_id: assistantMessageId,
-            final_content: content,
+            final_content: finalContent,
+            ...(ui && finalContent !== content ? { ui } : {}),
             usage: publicUsage(run.usage),
           };
     await appendEvent(tx, ownerId, runId, event, payload);

@@ -41,6 +41,11 @@ Unless listed otherwise, rows have id uuid, owner_id uuid, created_at timestampt
 | outbox | topic text, payload jsonb, dispatched_at timestamptz?, retry_at timestamptz?, attempts int |
 | rate_limits | bucket text, window_start timestamptz, count int; composite key owner/bucket/window, no separate id |
 
+Migration `0016_generative_ui.sql` adds the opt-in `profiles.generative_ui` boolean
+and nullable `messages.ui` JSONB. New runs pin the preference in `runs.tool_snapshot`;
+the message document keeps its own protocol version. Legacy Markdown remains in
+`messages.content`. See [GENERATIVE_UI.md](GENERATIVE_UI.md).
+
 Queue tables belong to pg-boss, not the application API. No agent_presets table in MVP: there
 is one agent, and conversation tool settings are sufficient. Internal model/tool history needed
 for continuation lives in validated checkpoint/tool records; it is not a client-visible system message.
@@ -124,3 +129,12 @@ insertion checks/locks the document; document deletion clears references/excerpt
 the row. Account cleanup removes sources before documents. Project deletion explicitly scopes a
 worker transaction to the owner so soft-deleted chats are detached despite API RLS; retained
 documents receive a new version/revision when their project is removed.
+
+Migration 0017 adds `ui_image_galleries`, with at most one gallery scoped to
+each assistant message and constrained by its owner. The UI document and
+its events contain a nullable gallery ID but no search query or external URLs.
+The server stores the bounded query, lifecycle and result metadata (opaque
+asset IDs, dimensions, optional captions, publisher or image host). Preview
+objects use deterministic private Storage keys; conversation and account
+cleanup remove those keys before cascading message deletion to the gallery
+metadata. API RLS permits owner reads only; the worker writes gallery state.

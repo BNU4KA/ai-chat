@@ -70,6 +70,62 @@ Repository Actions secrets, not committed values:
 
 The server environment at `/etc/ai-chat/server.env` stays only on the VPS.
 
+## Generative UI web CSP (GUI-04)
+
+The web deploy workflow targets `https://chat.agent-gabena.site`; the checked-in
+VPS Caddyfile names the original site, `chat.72-56-89-122.sslip.io`.
+Apply the header configuration to the actual static-site block for the target
+host. The web-only workflow does not modify or reload Caddy.
+
+Before the first rollout, add the following line to
+`/etc/caddy/conf.d/ai-chat-origin.conf` (root-owned, mode 0644). Replace the
+example with the exact HTTPS origin used by `EXPO_PUBLIC_SUPABASE_URL`; no key,
+wildcard, path, or trailing slash belongs in the file.
+
+```caddy
+import ai_chat_csp https://project-ref.supabase.co
+```
+
+`deploy/Caddyfile` defines `ai_chat_csp` and imports the host-specific file
+inside the static route. When updating an existing host, retain its hostname,
+root, health handling, and SSE reverse proxy. Validate the complete
+`/etc/caddy/Caddyfile` with `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
+before reloading. The exact Supabase origin is shared by the browser's PKCE
+exchange, signed uploads, photo previews, and gallery images. The API and SSE
+are same-origin; upstream image-provider origins are not on the allowlist.
+Google sign-in is a top-level redirect, not a Google script or iframe.
+Expo uses same-origin scripts and inline styles; the policy permits the styles
+but does not allow inline JavaScript or `eval`. The current bundle's Zod JIT
+feature probe is blocked and falls back to its interpreter. The header applies
+to HTML after SPA rewrites, including deep links and conditional responses.
+It does not change API or SSE responses.
+
+For a local synthetic browser smoke, run these commands from the repository
+root with the pinned Node version and dependencies installed:
+
+```bash
+(cd apps/client && CI=1 EXPO_NO_DOTENV=1 \
+  EXPO_PUBLIC_API_URL=http://127.0.0.1:8098 \
+  EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:8099 \
+  EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=synthetic-public-key \
+  node node_modules/expo/bin/cli export --platform web --output-dir ../../.local/csp-web)
+node deploy/csp-smoke.mjs
+```
+
+The smoke serves the production export and the checked-in header value over
+loopback. It does not exercise Caddy, Google, or hosted Supabase. On authorized
+staging, confirm exactly one enforcing header on `/`, `/auth/callback`, and a
+conversation deep link, and no policy on the API. Then use an authorized test
+account to verify Google login, streamed replies, and a synthetic photo upload
+and preview. Check for unexpected `securitypolicyviolation` events. Staging
+evidence for the new configuration is pending; neither public host had a CSP
+header at the time of the local verification.
+
+If staging regresses, restore the previous chat-site Caddy configuration,
+validate it, and reload Caddy. Roll back the web release separately only if
+the assets changed. Keep the prior host configuration until the smoke passes;
+do not loosen script restrictions to work around an export change.
+
 ## Installation sequence for a future release
 
 1. Inspect actual memory, disk, listening ports, Caddy configuration and service states.

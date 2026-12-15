@@ -1,4 +1,5 @@
 import { createDocumentDraft } from '@ai-chat/database';
+import { z } from '@ai-chat/contracts';
 import {
   workspaceMessages,
   projectDocumentPorts,
@@ -41,6 +42,7 @@ import {
   removeStoredObjects,
 } from '@ai-chat/integrations';
 import { PgBoss } from 'pg-boss';
+import { imageSearchAvailable, processImageGallery } from './image-gallery.ts';
 
 if (process.env.NODE_ENV === 'production' && process.env.AI_CHAT_MODEL_ADAPTER) {
   throw new Error('AI_CHAT_MODEL_ADAPTER cannot be set in production');
@@ -73,8 +75,13 @@ boss.on('error', (error: Error) => {
 await boss.start();
 await boss.createQueue('run.execute');
 await boss.createQueue('file.process');
+await boss.createQueue('image-gallery');
+const galleryJob = z.strictObject({ id: z.uuid() });
 await boss.work('file.process', async (jobs) => {
   for (const job of jobs) await processFile(String((job.data as { fileId: string }).fileId));
+});
+await boss.work('image-gallery', { localConcurrency: 2 }, async (jobs) => {
+  for (const job of jobs) await processImageGallery(galleryJob.parse(job.data).id);
 });
 const model = createOpenRouterModel();
 const keyring = process.env.ENCRYPTION_KEYS ? loadKeyring(process.env.ENCRYPTION_KEYS) : null;
@@ -127,6 +134,7 @@ await boss.work('run.execute', { localConcurrency: 4 }, async (jobs) => {
       prepareMessages: workspaceMessages(),
       now: () => new Date(),
       model,
+      imageSearchEnabled: imageSearchAvailable(),
       titleModel: process.env.TITLE_MODEL_ID ?? 'google/gemini-3.8-flash',
       ports: {
         ...projectDocumentPorts(String(run.owner_id), String(run.conversation_id)),
@@ -311,6 +319,8 @@ async function dispatch(): Promise<void> {
         await boss.send('run.execute', { runId: payload.runId });
       } else if (row.topic === 'file.process') {
         await boss.send('file.process', { fileId: (row.payload as { fileId: string }).fileId });
+      } else if (row.topic === 'image-gallery') {
+        await boss.send('image-gallery', galleryJob.parse(row.payload));
       } else if (row.topic === 'file.purge') {
         await purgeFile(String(row.owner_id), (row.payload as { fileId: string }).fileId);
       } else if (row.topic === 'integration.revoke') {

@@ -1,4 +1,24 @@
 export const russian: Record<string, string> = {
+  'Generative UI': 'Генеративный интерфейс',
+  'Allow rich components in new chat responses. This may use more tokens.':
+    'Разрешить дополнительные компоненты в новых ответах. Это может увеличить расход токенов.',
+  'Interactive block unavailable.': 'Интерактивный блок недоступен.',
+  'Review Gmail draft': 'Проверить черновик Gmail',
+  'Review these values. The draft is created only after you approve the Gmail action.':
+    'Проверьте данные. Черновик будет создан только после подтверждения действия в Gmail.',
+  'This message will be saved in the conversation and sent to the model.':
+    'Сообщение сохранится в чате и будет отправлено модели.',
+  'Request Gmail approval': 'Запросить подтверждение Gmail',
+  'Send message': 'Отправить сообщение',
+  'Image gallery unavailable.': 'Галерея изображений недоступна.',
+  'Finding images…': 'Ищем изображения…',
+  'Show images': 'Показать изображения',
+  'Hide images': 'Скрыть изображения',
+  'Retry gallery': 'Загрузить галерею снова',
+  'Gallery image': 'Изображение из галереи',
+  Source: 'Источник',
+  'Loading image…': 'Загрузка изображения…',
+  'Retry image': 'Загрузить изображение снова',
   Workspace: 'Рабочее пространство',
   'More information': 'Подробнее',
   Account: 'Аккаунт',

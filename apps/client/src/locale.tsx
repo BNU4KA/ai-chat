@@ -3,7 +3,8 @@ import { Platform } from 'react-native';
 import { useLocales } from 'expo-localization';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './auth';
-import { api, json } from './api';
+import { api } from './api';
+import { saveProfilePreferences } from './queries';
 import type { Profile } from './types';
 import { detectLanguage, translate, type LanguageChoice } from './locale-core';
 export type { LanguageChoice } from './locale-core';
@@ -43,18 +44,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
           queryKey: ['profile'],
           queryFn: () => api<Profile>('/v1/profile'),
         });
-        const previous = current;
-        cache.setQueryData(['profile'], { ...current, locale: next });
-        try {
-          const updated = await api<Profile>(
-            '/v1/profile',
-            json('PATCH', { locale: next }, current.version),
-          );
-          cache.setQueryData(['profile'], updated);
-        } catch (error) {
-          cache.setQueryData(['profile'], previous);
-          throw error;
-        }
+        await saveProfilePreferences(cache, current, { locale: next });
       },
     }),
     [language, choice, locales, cache],

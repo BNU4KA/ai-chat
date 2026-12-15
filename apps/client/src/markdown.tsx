@@ -9,6 +9,8 @@ import { useTheme } from './theme';
 
 const parser = new MarkdownIt({ html: false, linkify: false, breaks: true });
 const webSelect = Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null;
+const omittedImage = '[Image omitted]';
+const tableTabIndex = Platform.select({ web: 0 as const });
 
 export function safeUrl(value: string) {
   try {
@@ -81,7 +83,43 @@ const KEYWORDS = new Set([
 
 const LITERALS = new Set(['true', 'false', 'null', 'undefined', 'None', 'True', 'False']);
 
-function highlightCode(source: string, isDark: boolean): ReactNode[] {
+function highlightCode(source: string, isDark: boolean, language: string): ReactNode {
+  if (language === 'terminal') return source;
+  if (language === 'diff') {
+    const lines = source.split('\n', 201);
+    if (lines.length > 200) return source;
+    const [header, addition, removal] = isDark
+      ? ['#9ccaff', '#86efac', '#fca5a5']
+      : ['#1d4ed8', '#166534', '#991b1b'];
+    let before = 0;
+    let after = 0;
+    return lines.map((line, index) => {
+      let color: string | undefined;
+      const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
+      if (hunk) {
+        before = Number(hunk[1] ?? 1);
+        after = Number(hunk[2] ?? 1);
+        color = header;
+      } else if (before + after > 0) {
+        const prefix = line[0];
+        if (prefix === '-' || prefix === ' ') before = Math.max(0, before - 1);
+        if (prefix === '+' || prefix === ' ') after = Math.max(0, after - 1);
+        if (prefix === '+') color = addition;
+        if (prefix === '-') color = removal;
+        if (line.startsWith('diff ')) {
+          before = 0;
+          after = 0;
+        }
+      } else if (/^(?:--- |\+\+\+ )/.test(line)) color = header;
+      else if (line.startsWith('+')) color = addition;
+      else if (line.startsWith('-')) color = removal;
+      return (
+        <Text key={index} style={{ color }}>
+          {index > 0 ? `\n${line}` : line}
+        </Text>
+      );
+    });
+  }
   const palette = isDark
     ? {
         comment: '#7f848e',
@@ -140,7 +178,13 @@ function highlightCode(source: string, isDark: boolean): ReactNode[] {
 type Token = ReturnType<typeof parser.parse>[number];
 type Cell = { token: Token; header: boolean; align: 'left' | 'center' | 'right' };
 
-function CodeBlock({ language, content }: { language: string; content: string }) {
+interface CodeBlockProps {
+  language: string;
+  content: string;
+  preserveWhitespace?: boolean;
+}
+
+export function CodeBlock({ language, content, preserveWhitespace }: CodeBlockProps) {
   const { colors: c, isDark } = useTheme();
   const [copied, setCopied] = useState(false);
 
@@ -196,6 +240,7 @@ function CodeBlock({ language, content }: { language: string; content: string })
       <ScrollView horizontal showsHorizontalScrollIndicator>
         <Text
           selectable
+          testID="code-source"
           style={{
             color: c.text,
             fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
@@ -205,7 +250,7 @@ function CodeBlock({ language, content }: { language: string; content: string })
             paddingVertical: 12,
           }}
         >
-          {highlightCode(content.trimEnd(), isDark)}
+          {highlightCode(preserveWhitespace ? content : content.trimEnd(), isDark, language)}
         </Text>
       </ScrollView>
     </View>
@@ -216,10 +261,12 @@ export function Markdown({
   text,
   streaming = false,
   onCitation,
+  tableLabel = 'Response table',
 }: {
   text: string;
   streaming?: boolean;
   onCitation?: (id: string) => void;
+  tableLabel?: string;
 }) {
   const { colors: c } = useTheme();
   const tokens = useMemo(() => parser.parse(text, {}), [text]);
@@ -269,7 +316,7 @@ export function Markdown({
         href = null;
         return null;
       }
-      if (child.type === 'image') return <Text key={i}>[Image omitted]</Text>;
+      if (child.type === 'image') return <Text key={i}>{omittedImage}</Text>;
       if (child.type === 'softbreak' || child.type === 'hardbreak') return '\n';
       const url = href;
       const renderText = (val: string) =>
@@ -360,7 +407,13 @@ export function Markdown({
         const widths = Array.from({ length: columns }, (_, column) =>
           Math.min(
             300,
-            Math.max(150, ...rows.map((r) => (r[column]?.token.content.length ?? 0) * 7 + 28)),
+            Math.max(150, ...rows.map((r) => {
+              const length = r[column]?.token.children?.reduce(
+                (sum, inline) => sum + (inline.type === 'image' ? omittedImage.length : inline.content.length),
+                0,
+              ) ?? 0;
+              return length * 7 + 28;
+            })),
           ),
         );
         result.push(
@@ -371,10 +424,11 @@ export function Markdown({
             nestedScrollEnabled
             style={{ maxWidth: '100%' }}
             accessibilityLabel="Scrollable table"
+            tabIndex={tableTabIndex}
           >
             <View
               role="table"
-              accessibilityLabel="Response table"
+              accessibilityLabel={tableLabel}
               style={{
                 borderWidth: 1,
                 borderColor: c.border,

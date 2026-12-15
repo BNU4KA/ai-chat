@@ -1,8 +1,26 @@
-import {useQuery} from '@tanstack/react-query';
+import {useQuery,type QueryClient} from '@tanstack/react-query';
 import {api,apiEnvelope,json} from './api';
 import type {Profile,Credential,Capabilities,Model} from './types';
 export const useProfile=(enabled=true)=>useQuery({queryKey:['profile'],queryFn:()=>api<Profile>('/v1/profile'),enabled});
 export const useCredential=()=>useQuery({queryKey:['credential'],queryFn:()=>api<Credential>('/v1/credentials/openrouter')});
+
+export async function saveProfilePreferences(
+  cache: QueryClient,
+  before: Profile,
+  patch: Partial<Pick<Profile, 'theme' | 'timezone' | 'locale' | 'generative_ui'>>,
+) {
+  try {
+    const updated = await api<Profile>('/v1/profile', json('PATCH', patch, before.version));
+    return cache.setQueryData<Profile>(['profile'], (current) =>
+      current?.id === before.id && updated.id === before.id && current.version <= updated.version
+        ? updated
+        : current,
+    );
+  } catch (error) {
+    void cache.invalidateQueries({ queryKey: ['profile'] });
+    throw error;
+  }
+}
 
 export type AdminKey = {
   id: string;

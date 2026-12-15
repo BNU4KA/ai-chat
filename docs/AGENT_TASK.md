@@ -112,3 +112,12 @@ verification. Keep estimated usage distinct from confirmed provider usage and ac
 Implement the eight primary and five additional improvements defined in EXPANSION_SPEC.md.
 That specification supersedes conflicting original MVP scope rules for these specific features.
 Original incomplete live/native checks remain required and must not block independent local work.
+
+## Owner-approved Generative UI expansion — 2026-12-15
+
+Implement Generative UI incrementally in the existing client and runtime. It is an
+opt-in profile setting, off by default, for new runs. Previous structured answers
+remain visible in history independently of the setting. The expansion permits
+structured interactive content, explicitly configured local model routes and
+trusted media resolution; it does not permit arbitrary code execution or bypass
+existing tool approvals. See [GENERATIVE_UI.md](GENERATIVE_UI.md).

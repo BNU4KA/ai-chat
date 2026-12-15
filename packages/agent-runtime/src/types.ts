@@ -14,6 +14,7 @@ export type ModelRequest = {
   messages: unknown[];
   tools: { name: string; description: string; parameters: Record<string, unknown> }[];
   maxTokens: number;
+  responseSchema?: Record<string, unknown>;
   reasoningEffort?: 'low' | 'medium' | 'high' | null;
   modelCalls: number;
   signal: AbortSignal;
@@ -29,6 +30,7 @@ export type ModelResult = {
 };
 
 export type ModelAdapter = {
+  supportsResponseSchema?: boolean;
   complete(request: ModelRequest): Promise<ModelResult>;
 };
 
@@ -160,6 +162,7 @@ export type AgentDeps = {
   ) => Promise<{ args: unknown; preview?: Record<string, unknown> }>;
   now: () => Date;
   model: ModelAdapter;
+  imageSearchEnabled?: boolean;
   titleModel?: string | null;
   ports: ToolPorts;
   loadKey: (

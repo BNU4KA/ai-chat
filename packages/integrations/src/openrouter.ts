@@ -99,6 +99,7 @@ export async function fetchModelCatalog(
 
 export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAdapter {
   return {
+    supportsResponseSchema: true,
     async complete(request): Promise<ModelResult> {
       let response: Response;
       try {
@@ -114,6 +115,19 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
             messages: request.messages,
             stream: true,
             max_tokens: request.maxTokens,
+            ...(request.responseSchema
+              ? {
+                  response_format: {
+                    type: 'json_schema',
+                    json_schema: {
+                      name: 'chat_ui_segments',
+                      strict: true,
+                      schema: request.responseSchema,
+                    },
+                  },
+                  provider: { require_parameters: true },
+                }
+              : {}),
             ...(request.reasoningEffort
               ? { reasoning: { effort: request.reasoningEffort } }
               : {}),

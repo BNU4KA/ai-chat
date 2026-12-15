@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { LIMITS, TOOL_GROUPS } from './limits.ts';
 import { codePointLength } from './text.ts';
 import { documentContentSchema } from './documents.ts';
+import { uiDocumentSchema } from './generative-ui.ts';
+export { galleryDeliverySchema, galleryStatusSchema } from './ui-media.ts';
+import { widgetActionRefSchema } from './ui-widget.ts';
 
 const timestamp = z.iso.datetime({ offset: true });
 const toolGroup = z.enum(TOOL_GROUPS);
@@ -23,6 +26,7 @@ export const profileSchema = z.object({
   locale: z.enum(['auto', 'en', 'ru']),
   timezone: z.string(),
   theme: z.enum(['system', 'light', 'dark']),
+  generative_ui: z.boolean().optional(),
   version: z.number().int(),
   created_at: timestamp,
   updated_at: timestamp,
@@ -34,6 +38,7 @@ export const profilePatchSchema = z
     theme: z.enum(['system', 'light', 'dark']).optional(),
     timezone: z.string().optional(),
     locale: z.enum(['auto', 'en', 'ru']).optional(),
+    generative_ui: z.boolean().optional(),
   })
   .strict();
 
@@ -163,6 +168,7 @@ export const messageSchema = z.object({
   seq: z.string(),
   role: z.enum(['user', 'assistant']),
   content: z.string(),
+  ui: uiDocumentSchema.optional(),
   status: z.enum(['pending', 'complete', 'partial', 'failed', 'cancelled']),
   file_ids: z.array(z.uuid()),
   suggestions: z.array(z.string()).optional(),
@@ -181,8 +187,13 @@ export const messageCreateSchema = z
       .string()
       .refine((text) => codePointLength(text) <= LIMITS.messageCodePoints, 'Message is too long'),
     file_ids: z.array(z.uuid()).max(LIMITS.attachmentsPerMessage),
+    widget_action: widgetActionRefSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ widget_action, text, file_ids }) => !widget_action || (text === '' && file_ids.length === 0),
+    'A widget tool request cannot contain message text or attachments',
+  );
 
 export const runSchema = z.object({
   id: z.uuid(),

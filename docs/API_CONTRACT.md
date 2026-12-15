@@ -91,6 +91,8 @@ integration DTOs must expose only the safe columns listed below; lock them as fi
 | POST /files/:id/finalize | {} | 202 file in processing; repeating does not duplicate extraction |
 | GET /files/:id | — | 200 safe file metadata/status/version |
 | GET /files/:id/download | — | 200 {url,expires_at}; private signed URL, five-minute lifetime |
+| GET /messages/:message/image-galleries/:gallery | — | 200 `pending`, `ready` with up to three image records, or `unavailable`; 404 for an unowned or mismatched gallery |
+| GET /messages/:message/image-galleries/:gallery/images/:image | — | 200 {url,expires_at}; private signed preview URL; 404 if missing, mismatched, or not ready |
 | DELETE /files/:id | — | 202 {deletion_status:'scheduled'} |
 | GET /integrations/google | — | 200 {status,account_email,capabilities,version,last_error_code} |
 | POST /integrations/google/connect | {capability:'gmail'\|'calendar',return_target:'web'\|'native'} | 200 {authorization_url,expires_at} |
@@ -155,6 +157,20 @@ after its sequence. On reconnect deduplicate by sequence; never append the snaps
 Last-Event-ID takes precedence over after_seq; an invalid/future cursor is 422. Expired cursor
 returns 410 EVENT_CURSOR_EXPIRED before opening SSE; reload snapshot. After terminal replay,
 close stream. Reauth on 401; generic retry backoff for network loss, not a new run.
+
+Generative UI adds an optional `generative_ui` boolean on the profile and profile
+PATCH, an optional `ui` document on assistant messages, and the typed
+`message.ui.block` event. Clients may ignore the new event; ordinary `message.delta`
+events still reconstruct the Markdown projection. See [GENERATIVE_UI.md](GENERATIVE_UI.md)
+for the versioned payload and replay behavior.
+
+Widget follow-ups and reviewed form submissions use the ordinary message POST.
+For a protected widget intent, the same route accepts `widget_action` containing
+only `message_id`, `block_id`, and `action_id`, with empty `text` and `file_ids`.
+The idempotency hash also binds the action reference. The server resolves it
+against the owned, completed assistant message on the active branch and queues
+an approval proposal, not a provider write. The ordinary approval decision
+endpoint still requires the exact arguments hash.
 
 ## Error codes
 

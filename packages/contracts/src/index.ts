@@ -88,3 +88,44 @@ export {
   normalizeDocumentContent,
 } from './documents.ts';
 export type { DocumentBlock, DocumentContent, DocumentFormat } from './documents.ts';
+export {
+  appendUiText,
+  appendUiWidget,
+  fileTreeRows,
+  markdownTable,
+  MAX_DEVELOPER_SOURCE_CHARS,
+  MAX_UI_FRAME_CHARS,
+  MAX_UI_WIDGETS,
+  modelUiBlockSchema,
+  parseModelUiBlock,
+  uiBlockEventSchema,
+  uiDocumentSchema,
+  uiWidgetSchema,
+  widgetMarkdown,
+  type ModelUiBlock,
+  type UiBlockEvent,
+  type UiDocument,
+  type UiWidget,
+} from './generative-ui.ts';
+export {
+  galleryDeliverySchema,
+  galleryStatusSchema,
+  modelGallerySchema,
+  MAX_GALLERY_IMAGES,
+  type GalleryImage,
+  type GalleryStatus,
+} from './ui-media.ts';
+export {
+  evaluateWidget,
+  isWidgetValue,
+  validateWidget,
+  widgetActionRefSchema,
+  type WidgetActionRef,
+  type WidgetExpression,
+  type WidgetField,
+  type WidgetNode,
+  type WidgetSpec,
+  type WidgetValue,
+  type WidgetValues,
+} from './ui-widget.ts';
+export { validateDiagram, type UiDiagram } from './ui-diagram.ts';

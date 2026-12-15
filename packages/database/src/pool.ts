@@ -69,6 +69,7 @@ export async function withRole<T>(
   role: 'app_api' | 'app_worker',
   ownerId: string | null,
   fn: (tx: Tx) => Promise<T>,
+  consistentRead = false,
 ): Promise<T> {
   const client = await getPool().connect();
   let broken = false;
@@ -77,7 +78,7 @@ export async function withRole<T>(
   };
   client.on('error', onError);
   try {
-    await client.query('begin');
+    await client.query(consistentRead ? 'begin isolation level repeatable read read only' : 'begin');
     await client.query(`set local role ${role}`);
     if (ownerId) {
       await client.query(`select set_config('app.owner_id', $1, true)`, [ownerId]);
@@ -103,8 +104,12 @@ export async function withRole<T>(
   }
 }
 
-export function withOwner<T>(ownerId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
-  return withRole('app_api', ownerId, fn);
+export function withOwner<T>(
+  ownerId: string,
+  fn: (tx: Tx) => Promise<T>,
+  consistentRead = false,
+): Promise<T> {
+  return withRole('app_api', ownerId, fn, consistentRead);
 }
 
 export function withWorker<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {

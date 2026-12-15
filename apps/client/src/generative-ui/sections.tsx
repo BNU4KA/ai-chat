@@ -1,0 +1,105 @@
+import { useCallback, useContext, useId, useMemo, useState, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../theme';
+import { WidgetPanelVisibility } from './panel-visibility';
+import { WidgetTabNavigation } from './tab-navigation';
+
+interface Panel {
+  id: string;
+  label: string;
+  content: ReactNode;
+}
+
+interface SectionsProps {
+  label: string;
+  mode: 'tabs' | 'accordion';
+  panels: readonly Panel[];
+}
+
+const focusablePanel = Platform.select({ web: 0 as const, default: undefined });
+
+export function WidgetSections({ label, mode, panels }: SectionsProps) {
+  const { colors } = useTheme();
+  const visible = useContext(WidgetPanelVisibility);
+  const prefix = useId();
+  const [selected, setSelected] = useState(() => panels[0]?.id);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const active = panels.some(({ id }) => id === selected) ? selected : panels[0]?.id;
+  const toggle = useCallback((id: string) => {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const items = useMemo(
+    () => panels.map((panel) => ({ ...panel, press: () => toggle(panel.id) })),
+    [panels, toggle],
+  );
+  if (mode === 'tabs' && selected !== active) setSelected(active);
+  if (!active) return null;
+  const tabs = mode === 'tabs';
+  return (
+    <View style={styles.group}>
+      {tabs && (
+        <WidgetTabNavigation
+          label={label}
+          prefix={prefix}
+          options={panels}
+          active={active}
+          onSelect={setSelected}
+        />
+      )}
+      {items.map((panel) => {
+        const open = tabs ? panel.id === active : expanded.has(panel.id);
+        const triggerId = `${prefix}-${tabs ? 'tab' : 'section'}-${panel.id}`;
+        const panelId = `${prefix}-panel-${panel.id}`;
+        return (
+          <View key={panel.id} style={tabs && !open && styles.hidden}>
+            {!tabs && (
+              <Pressable
+                nativeID={triggerId}
+                accessibilityRole="button"
+                accessibilityLabel={panel.label}
+                aria-controls={panelId}
+                aria-expanded={open}
+                style={[styles.trigger, { borderColor: colors.border }]}
+                onPress={panel.press}
+              >
+                <Text style={{ color: colors.text }}>
+                  {open ? `− ${panel.label}` : `+ ${panel.label}`}
+                </Text>
+              </Pressable>
+            )}
+            <View
+              nativeID={panelId}
+              role={tabs ? 'tabpanel' : 'region'}
+              aria-labelledby={triggerId}
+              aria-hidden={!open}
+              tabIndex={tabs && open ? focusablePanel : undefined}
+              style={[!tabs && styles.details, !open && styles.hidden]}
+            >
+              <WidgetPanelVisibility.Provider value={visible && open}>
+                {panel.content}
+              </WidgetPanelVisibility.Provider>
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  group: { gap: 8, minWidth: 0 },
+  trigger: {
+    minHeight: 44,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+  },
+  details: { marginTop: 6 },
+  hidden: { display: 'none' },
+});

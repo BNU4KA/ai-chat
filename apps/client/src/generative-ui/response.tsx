@@ -1,0 +1,107 @@
+import { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { hideSuggestionBlock, uiDocumentSchema, widgetMarkdown } from '@ai-chat/contracts';
+import { useAuth } from '../auth';
+import { Copy } from '../ui';
+import { CodeBlock, Markdown } from '../markdown';
+import { StreamingMarkdown } from '../streaming-markdown';
+import { WidgetCodeEditor } from './code-editor';
+import { WidgetDiagram } from './diagrams/diagram';
+import { WidgetFileTree } from './file-tree';
+import { ImageGallery } from './image-gallery';
+import { InteractiveWidget } from './interactive-widget';
+
+interface ResponseProps {
+  text: string;
+  ui: unknown;
+  pending: boolean;
+  scope?: string;
+  actionsEnabled?: boolean;
+  onCitation?: (id: string) => void;
+}
+
+export function GenerativeResponse({ text, ui, pending, scope, actionsEnabled, onCitation }: ResponseProps) {
+  const ownerId = useAuth().session?.user.id;
+  const [conversationId, messageId] = scope?.split(':') ?? [];
+  const document = useMemo(() => uiDocumentSchema.safeParse(ui).data, [ui]);
+  const blocks = document?.blocks ?? [
+    { type: 'markdown', id: 'markdown-0', props: { text } } as const,
+  ];
+
+  return (
+    <View style={styles.blocks}>
+      {blocks.map((block, index) => {
+        if (block.type === 'markdown') {
+          const streaming = pending && index === blocks.length - 1;
+          return (
+            <StreamingMarkdown
+              key={block.id}
+              text={streaming ? hideSuggestionBlock(block.props.text) : block.props.text}
+              streaming={streaming}
+              revealImmediately={index < blocks.length - 1}
+              onCitation={onCitation}
+            />
+          );
+        }
+        if (block.type === 'interactive') {
+          return (
+            <InteractiveWidget
+              key={`${ownerId ?? ''}:${scope ?? ''}:${block.id}`}
+              spec={block.props}
+              ownerId={ownerId}
+              storageSlot={scope ? `${scope}:${block.id}` : undefined}
+              actionScope={
+                actionsEnabled && !pending && ownerId && conversationId && messageId
+                  ? { conversationId, messageId, blockId: block.id }
+                  : undefined
+              }
+            />
+          );
+        }
+        if (block.type === 'diagram') return <WidgetDiagram key={block.id} spec={block.props} />;
+        if (block.type === 'image_gallery') {
+          return (
+            <ImageGallery
+              key={`${ownerId ?? ''}:${messageId ?? ''}:${block.id}`}
+              id={block.props.gallery_id}
+              title={block.props.title}
+              owner={ownerId}
+              message={messageId}
+            />
+          );
+        }
+        return (
+          <View key={block.id} testID={`generative-ui-${block.type}`}>
+            {block.type === 'unavailable' ? (
+              <Copy small muted>
+                Interactive block unavailable.
+              </Copy>
+            ) : block.type === 'developer' ? (
+              block.props.kind === 'editor' ? (
+                <WidgetCodeEditor
+                  key={`${ownerId ?? ''}:${scope ?? ''}`}
+                  source={block.props.source}
+                />
+              ) : (
+                <CodeBlock
+                  language={block.props.kind}
+                  content={block.props.source}
+                  preserveWhitespace
+                />
+              )
+            ) : block.type === 'file_tree' ? (
+              <WidgetFileTree
+                key={`${ownerId ?? ''}:${scope ?? ''}`}
+                entries={block.props.entries}
+              />
+            ) : (
+              <Markdown text={widgetMarkdown(block)} />
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({ blocks: { gap: 8 } });
