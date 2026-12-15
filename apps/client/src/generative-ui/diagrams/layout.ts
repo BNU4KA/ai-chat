@@ -7,21 +7,26 @@ interface Point {
   y: number;
 }
 
+export const DIAGRAM_NODE_WIDTH = 156;
+export const DIAGRAM_NODE_HEIGHT = 64;
+
 export function diagramLayout(spec: GraphDiagram) {
   const points = new Map<string, Point>();
-  const horizontal = 126;
+  const horizontal = 184;
   if (spec.kind === 'sequence') {
-    spec.nodes.forEach(({ id }, index) => points.set(id, { x: 65 + index * horizontal, y: 30 }));
+    spec.nodes.forEach(({ id }, index) =>
+      points.set(id, { x: horizontal / 2 + index * horizontal, y: 44 }),
+    );
     return {
       points,
-      width: spec.nodes.length * horizontal + 4,
-      height: 85 + spec.edges.length * 38,
+      width: spec.nodes.length * horizontal + 24,
+      height: 111 + spec.edges.length * 38,
     };
   }
   if (spec.kind === 'network') {
-    const radius = Math.max(100, spec.nodes.length * 19);
-    const width = radius * 2 + 124;
-    const height = radius * 2 + 56;
+    const radius = Math.max(110, spec.nodes.length * 28);
+    const width = radius * 2 + horizontal + 40;
+    const height = radius * 2 + 96;
     spec.nodes.forEach(({ id }, index) => {
       const angle = (index / spec.nodes.length - 0.25) * Math.PI * 2;
       points.set(id, {
@@ -48,16 +53,16 @@ export function diagramLayout(spec: GraphDiagram) {
   const incoming = new Set(spec.edges.map(({ to }) => to));
   visit(spec.nodes.filter(({ id }) => !incoming.has(id)).map(({ id }) => id));
   for (const { id } of spec.nodes) visit([id]);
-  const width = Math.max(horizontal * 2, ...levels.map((level) => horizontal * level.length));
+  const width = Math.max(...levels.map((level) => horizontal * level.length)) + 40;
   levels.forEach((level, row) => {
     level.forEach((id, column) =>
       points.set(id, {
         x: (width - (level.length - 1) * horizontal) / 2 + column * horizontal,
-        y: 32 + row * 84,
+        y: 44 + row * 106,
       }),
     );
   });
-  return { points, width: width + 24, height: (levels.length - 1) * 84 + 64 };
+  return { points, width, height: (levels.length - 1) * 106 + 88 };
 }
 
 export function diagramArrow(start: Point, end: Point, control?: Point) {
@@ -86,7 +91,11 @@ export function diagramEdgeMidpoint(start: Point, end: Point, offset: number): P
 export function diagramEdge(start: Point, end: Point, offset = 0) {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
-  const inset = Math.min(53 / Math.abs(dx), 18 / Math.abs(dy), 0.48);
+  const inset = Math.min(
+    DIAGRAM_NODE_WIDTH / 2 / Math.abs(dx),
+    DIAGRAM_NODE_HEIGHT / 2 / Math.abs(dy),
+    0.48,
+  );
   return diagramArrow(
     { x: start.x + dx * inset, y: start.y + dy * inset },
     { x: end.x - dx * inset, y: end.y - dy * inset },
