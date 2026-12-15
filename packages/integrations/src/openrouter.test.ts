@@ -121,7 +121,7 @@ it('requests strict streaming JSON only in structured mode without a second requ
       type: 'json_schema',
       json_schema: {
         strict: true,
-        schema: { required: ['segments'] },
+        schema: { required: ['presentation', 'segments'] },
       },
     },
   });

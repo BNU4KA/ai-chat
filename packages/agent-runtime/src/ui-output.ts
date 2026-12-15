@@ -1,6 +1,8 @@
 import { estimateTokens } from '@ai-chat/contracts';
 import {
   createStructuredUiStream,
+  STRUCTURED_SEGMENTS_INSTRUCTION,
+  STRUCTURED_SEGMENTS_SCHEMA,
   STRUCTURED_UI_INSTRUCTION,
   STRUCTURED_UI_SCHEMA,
 } from './structured-ui-stream.ts';
@@ -18,20 +20,24 @@ export function planUiOutput(
 ) {
   const catalogs = [UI_INSTRUCTION, COMPACT_UI_INSTRUCTION].flatMap((base) =>
     offerImageSearch
-      ? [{ instruction: `${base} ${IMAGE_SEARCH_UI_INSTRUCTION}`, imageSearch: true },
-          { instruction: base, imageSearch: false }]
-      : [{ instruction: base, imageSearch: false }],
+      ? [
+          { base, instruction: `${base} ${IMAGE_SEARCH_UI_INSTRUCTION}`, imageSearch: true },
+          { base, instruction: base, imageSearch: false },
+        ]
+      : [{ base, instruction: base, imageSearch: false }],
   );
-  for (const { instruction, imageSearch } of catalogs) {
+  for (const { base, instruction, imageSearch } of catalogs) {
     if (supportsResponseSchema) {
-      const structured = `${instruction} ${STRUCTURED_UI_INSTRUCTION}`;
-      const schemaTokens = estimateTokens([STRUCTURED_UI_SCHEMA]);
+      const full = base === UI_INSTRUCTION;
+      const responseSchema = full ? STRUCTURED_UI_SCHEMA : STRUCTURED_SEGMENTS_SCHEMA;
+      const structured = `${instruction} ${full ? STRUCTURED_UI_INSTRUCTION : STRUCTURED_SEGMENTS_INSTRUCTION}`;
+      const schemaTokens = estimateTokens([responseSchema]);
       if (estimateTokens([structured]) + schemaTokens <= availableTokens) {
         return {
           instruction: structured,
           imageSearch,
           schemaTokens,
-          responseSchema: STRUCTURED_UI_SCHEMA,
+          responseSchema,
           createStream: createStructuredUiStream,
         };
       }

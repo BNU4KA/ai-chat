@@ -111,7 +111,7 @@ it('stores reply suggestions separately and removes the block from a completed a
   expect(stored).toEqual(['Make it shorter', 'Add an example']);
 });
 
-it('commits structured OpenRouter segments incrementally without exposing transport JSON', async () => {
+it.each([true, false])('commits the primary structured presentation once (valid: %s)', async (valid) => {
   const owner = randomUUID();
   const profile = await ensureProfile(owner, { displayName: 'UI', avatarUrl: null, timezone: 'UTC' });
   const key = 'sk-or-test-key-structured';
@@ -121,7 +121,7 @@ it('commits structured OpenRouter segments incrementally without exposing transp
   const conversation = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
   const created = await createMessageRun(owner, conversation.id, randomUUID(), {
     clientMessageId: randomUUID(),
-    text: 'Show a comparison',
+    text: 'What is a security domain?',
     fileIds: [],
     contextLength: 100_000,
     supportsResponseSchema: true,
@@ -132,22 +132,29 @@ it('commits structured OpenRouter segments incrementally without exposing transp
     model: {
       supportsResponseSchema: true,
       async complete(request) {
-        expect(request.responseSchema).toMatchObject({ required: ['segments'] });
+        expect(request.responseSchema).toMatchObject({ required: ['presentation', 'segments'] });
+        expect(request.modelCalls).toBe(1);
         expect(request.tools.map(({ name }) => name)).toContain('ask_user');
-        const table = '<ui>{"type":"comparison_table","props":{"headers":["Option","Value"],"rows":[["A","1"]]}}</ui>';
-        const prefix = `{"segments":["Start\\n",${JSON.stringify(table)},`;
-        await request.onDelta(prefix);
+        const presentation = {
+          kind: 'diagram',
+          ...(valid && {
+            frame: '<ui>{"type":"diagram","props":{"kind":"architecture","title":"Access boundaries","nodes":[{"id":"owner","label":"Issuer"},{"id":"domain","label":"Service domain"}],"edges":[{"from":"owner","to":"domain","label":"Delegates rights"}]}}</ui>',
+          }),
+        };
+        await request.onDelta(`{"presentation":${JSON.stringify(presentation)}`);
         const live = (await getSnapshot(owner, runId)).assistant_message;
-        expect(live.ui?.blocks.map(({ type }) => type)).toEqual(['markdown', 'comparison_table']);
-        expect(live.content).not.toContain('segments');
+        expect(live.ui?.blocks.map(({ type }) => type)).toEqual([valid ? 'diagram' : 'unavailable']);
+        expect(live.content).not.toContain('"presentation"');
         expect(live.content).not.toContain('<ui>');
-        await request.onDelta('"Done."]}');
+        await request.onDelta(',"segments":["Done."]}');
         return scriptedModel([{ text: '' }]).complete(request);
       },
     },
   });
   const finished = await getSnapshot(owner, runId);
   expect(finished.run.status).toBe('completed');
+  const events = await eventsAfter(owner, runId, 0n);
+  expect(events.filter(({ type }) => type === 'message.ui.block')).toHaveLength(1);
   expect(finished.assistant_message.content).toContain('Done.');
 });
 

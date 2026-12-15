@@ -1,13 +1,92 @@
 import { estimateTokens } from '@ai-chat/contracts';
 import { expect, it } from 'vitest';
-import { createStructuredUiStream } from './structured-ui-stream.ts';
+import { createStructuredUiStream, STRUCTURED_UI_SCHEMA } from './structured-ui-stream.ts';
 import { planUiOutput } from './ui-output.ts';
-import { COMPACT_UI_INSTRUCTION } from './ui-stream.ts';
+import { COMPACT_UI_INSTRUCTION, UI_INSTRUCTION } from './ui-stream.ts';
 
 const table = {
   type: 'comparison_table',
   props: { headers: ['Option', 'Value'], rows: [['A', '1']] },
 };
+
+const diagram = {
+  type: 'diagram',
+  props: {
+    kind: 'architecture',
+    title: 'Access boundaries',
+    nodes: [
+      { id: 'issuer', label: 'Issuer {admin}' },
+      { id: 'domain', label: 'Service "domain"' },
+    ],
+    edges: [{ from: 'issuer', to: 'domain', label: 'Assigns rights' }],
+  },
+};
+
+const interactive = {
+  type: 'interactive',
+  props: {
+    title: 'Settings',
+    summary: 'Adjust the level.',
+    state: [{ key: 'level', type: 'number', initial: 1, min: 0, max: 10 }],
+    nodes: [{ id: 'input', type: 'slider', key: 'level', label: 'Level', step: 1 }],
+  },
+};
+
+function frame(block: unknown) {
+  return `<ui>${JSON.stringify(block)}</ui>`;
+}
+
+it.each([
+  ['comparison', table],
+  ['diagram', diagram],
+  ['interactive', interactive],
+] as const)('emits the chosen %s block as soon as the opening closes', (kind, block) => {
+  const stream = createStructuredUiStream();
+  const opening = `{ \n "presentation" : ${JSON.stringify({ kind, frame: frame(block) })}`;
+  expect([...opening].flatMap((character) => stream.push(character))).toEqual([
+    { kind: 'widget', block },
+  ]);
+  expect(stream.push(', "segments":["Explanation."]}')).toEqual([
+    { kind: 'text', text: 'Explanation.' },
+  ]);
+  expect(stream.finish()).toEqual([]);
+});
+
+it.each([
+  { kind: 'diagram' },
+  { kind: 'diagram', frame: frame(table) },
+  { kind: 'diagram', frame: '<ui>not JSON</ui>' },
+  { kind: 'diagram', frame: `<ui>${'a'.repeat(100_000)}</ui>` },
+  { kind: 'unknown', frame: frame(diagram) },
+  { kind: 'text', frame: frame(diagram) },
+  'not an object',
+  null,
+])('keeps the explanation when the primary presentation is invalid', (presentation) => {
+  const stream = createStructuredUiStream();
+  expect(stream.push(JSON.stringify({ presentation, segments: ['Still readable.'] }))).toEqual([
+    { kind: 'widget', block: null },
+    { kind: 'text', text: 'Still readable.' },
+  ]);
+  expect(stream.finish()).toEqual([]);
+});
+
+it('allows a plain presentation and does not fabricate a block on a tool-only turn', () => {
+  const stream = createStructuredUiStream();
+  expect(stream.push('{"presentation":{"kind":"text"},"segments":["A definition."]}')).toEqual([
+    { kind: 'text', text: 'A definition.' },
+  ]);
+  expect(stream.finish()).toEqual([]);
+  expect(createStructuredUiStream().finish()).toEqual([]);
+});
+
+it('bounds malformed opening depth and handles truncated opening records', () => {
+  const deep = createStructuredUiStream();
+  expect(deep.push(`{"presentation":${'['.repeat(17)}`)).toEqual([{ kind: 'widget', block: null }]);
+  expect(deep.finish()).toEqual([]);
+  const truncated = createStructuredUiStream();
+  expect(truncated.push('{"presentation":{"kind":"diagram","frame":"<ui>')).toEqual([]);
+  expect(truncated.finish()).toEqual([{ kind: 'widget', block: null }]);
+});
 
 it('emits complete segments before the enclosing JSON arrives', () => {
   const stream = createStructuredUiStream();
@@ -52,7 +131,14 @@ it('accepts plain Markdown from a provider that ignores the response format', ()
 });
 
 it('selects the structured format only when advertised and fits the catalog to the request budget', () => {
-  expect(planUiOutput(100_000, true)?.responseSchema).toBeDefined();
+  expect(planUiOutput(100_000, true)?.responseSchema).toBe(STRUCTURED_UI_SCHEMA);
+  expect(Object.keys(STRUCTURED_UI_SCHEMA.properties)).toEqual(['presentation', 'segments']);
+  expect(
+    STRUCTURED_UI_SCHEMA.properties.presentation.anyOf.map(({ required }) => required),
+  ).toEqual([['kind'], ['kind', 'frame'], ['kind', 'frame'], ['kind', 'frame']]);
+  expect(
+    planUiOutput(estimateTokens([UI_INSTRUCTION]) - 1, true)?.responseSchema?.required,
+  ).toEqual(['segments']);
   expect(planUiOutput(100_000, false)?.responseSchema).toBeUndefined();
   expect(planUiOutput(estimateTokens([COMPACT_UI_INSTRUCTION]), true)?.instruction).toBe(
     COMPACT_UI_INSTRUCTION,
