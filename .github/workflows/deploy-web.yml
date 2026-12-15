@@ -45,10 +45,13 @@ jobs:
         working-directory: apps/client
         run: |
           if grep -R -E -q 'service_role|ENCRYPTION_KEYS|postgres://|GOOGLE_OAUTH_CLIENT_SECRET|synthetic\.supabase|your-project\.supabase' dist; then
+            for pattern in 'service_role' 'ENCRYPTION_KEYS' 'postgres://' 'GOOGLE_OAUTH_CLIENT_SECRET' 'synthetic\.supabase' 'your-project\.supabase'; do
+              grep -R -l -E "$pattern" dist | sed "s|^|matched pattern ${pattern} in |" || true
+            done
             echo 'The web export contains a private or placeholder value.' >&2
             exit 1
           fi
-          grep -R -q 'chat.72-56-89-122.sslip.io' dist
+          grep -R -q 'chat.agent-gabena.site' dist
       - name: Publish the static release
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
