@@ -1504,3 +1504,14 @@ Checks: `tsc --noEmit` on `apps/client` and `packages/agent-runtime` passed. Not
 ## Release — UX polish — 2026-11-25
 
 Runtime and web release `20261125T202558Z` from commit `706b226`, archive sha256 `3a55d87c8a399533ab7ec264a89f7106b867a4155eb5c29b83483f693ed15489`. Previous `20261124T164805Z` kept for rollback. No migration. Install exit 0; readiness database and queue ok; anonymous profile 401; home 200; both services active. Hosted bundle contains Conversation missing copy; worker `execute.ts` has the suggestions-not-a-tool and conversation-language prompt lines. Not verified in a signed-in browser session.
+
+## Attach: web drag-drop + native camera/library — 2026-12-15 (local, release pending)
+
+Owner report: drag-and-drop rejected on web; iPhone `+` opened Files only (no gallery/camera).
+
+Implemented:
+- Web: `composer-frame.web.tsx` accepts drag-and-drop of allowed files onto the composer (same upload path as paste/`+`).
+- Native: `+` opens `Alert` with Take photo / Photo library / Choose file; camera and library via `expo-image-picker`; files still via DocumentPicker.
+- Shared allow-list in `upload-allow.ts`; `expo-image-picker` plugin + permission copy in `app.json`.
+
+Checks: `pnpm --filter @ai-chat/client typecheck` passed; `vitest` `apps/client/src/upload.test.ts` 2 passed; Playwright `pasted into the composer` + `dropped onto the composer` — 4 passed (desktop + mobile-web). Native camera/library needs a rebuilt iOS/Android binary for permission strings. Not verified on a physical iPhone yet.

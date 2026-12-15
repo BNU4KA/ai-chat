@@ -21,6 +21,7 @@ credentials.json
 *.keystore
 
 .local/
+.tools/
 /apps/client/ios/
 /apps/client/android/
 

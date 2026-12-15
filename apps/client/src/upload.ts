@@ -1,63 +1,77 @@
 import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { File as NativeFile } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import { api, json } from './api';
 import type { FileRecord } from './types';
-export type PickedFile = {
-  name: string;
-  mime: string;
-  blob: { size: number; arrayBuffer: () => Promise<ArrayBuffer> };
-};
-const extensionByMime: Record<string, string> = {
-  'image/jpeg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp',
-  'image/gif': '.gif',
-  'application/msword': '.doc',
-  'application/pdf': '.pdf',
-  'text/plain': '.txt',
-  'text/markdown': '.md',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
-};
-const allowedName = /\.(pdf|txt|md|doc|docx|png|jpe?g|webp|gif)$/i;
-export function fileNameForUpload(name: string, mime: string): string {
-  const cleaned = name.replace(/[\\/\u0000-\u001f\u007f]/g, '_').trim() || 'file';
-  if (allowedName.test(cleaned)) return cleaned;
-  const ext = extensionByMime[mime];
-  return ext ? `${cleaned}${ext}` : cleaned;
+import {
+  extensionForMime,
+  finishPickedFile,
+  uploadFileTypes,
+  type PickedFile,
+} from './upload-allow';
+
+export type { PickedFile } from './upload-allow';
+export {
+  fileNameForUpload,
+  isAllowedBrowserFile,
+  pickedFromBrowserFile,
+} from './upload-allow';
+
+async function fromNativeUri(name: string, mime: string, uri: string): Promise<PickedFile> {
+  return finishPickedFile(name, mime, new NativeFile(uri));
 }
-const fileTypes = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'application/msword',
-  'application/pdf',
-  'text/plain',
-  'text/markdown',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-];
+
+async function fromImageAsset(asset: ImagePicker.ImagePickerAsset): Promise<PickedFile> {
+  const mime = asset.mimeType ?? 'image/jpeg';
+  const name = asset.fileName ?? `photo-${Date.now()}${extensionForMime(mime)}`;
+  if (Platform.OS === 'web') {
+    const response = await fetch(asset.uri);
+    const blob = await response.blob();
+    return finishPickedFile(name, mime, blob);
+  }
+  return fromNativeUri(name, mime, asset.uri);
+}
+
 export async function pickFile(): Promise<PickedFile | null> {
   const result = await DocumentPicker.getDocumentAsync({
     multiple: false,
     copyToCacheDirectory: true,
-    type: fileTypes,
+    type: uploadFileTypes,
   });
   if (result.canceled) return null;
   const asset = result.assets[0]!;
   const blob = Platform.OS === 'web' ? asset.file : new NativeFile(asset.uri);
   if (!blob) throw new Error('File could not be opened.');
-  if (blob.size > 20 * 1024 * 1024) throw new Error('Choose a file smaller than 20 MiB.');
   const mime =
     asset.mimeType ?? (/\.md$/i.test(asset.name) ? 'text/markdown' : 'application/octet-stream');
-  const name = fileNameForUpload(asset.name, mime);
-  if (!allowedName.test(name))
-    throw new Error(
-      'Choose a photo (JPG, PNG, WebP, GIF), Word document (DOC, DOCX), PDF, TXT, or Markdown file.',
-    );
-  return { name, mime, blob };
+  return finishPickedFile(asset.name, mime, blob);
 }
+
+export async function pickFromLibrary(): Promise<PickedFile | null> {
+  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!permission.granted) throw new Error('Photo library permission is required to attach a photo.');
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    quality: 1,
+    allowsMultipleSelection: false,
+  });
+  if (result.canceled) return null;
+  return fromImageAsset(result.assets[0]!);
+}
+
+export async function pickFromCamera(): Promise<PickedFile | null> {
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) throw new Error('Camera permission is required to take a photo.');
+  const result = await ImagePicker.launchCameraAsync({
+    mediaTypes: ['images'],
+    quality: 1,
+  });
+  if (result.canceled) return null;
+  return fromImageAsset(result.assets[0]!);
+}
+
 export async function uploadPicked(picked: PickedFile, chat: string | (() => Promise<string>)) {
   const { blob } = picked;
   const chatId = typeof chat === 'function' ? await chat() : chat;

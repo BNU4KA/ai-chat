@@ -527,6 +527,16 @@ async function pasteImage(page: Page, name: string) {
   }, name);
 }
 
+async function dropImage(page: Page, name: string) {
+  await page.getByTestId('composer-frame').evaluate((element, fileName) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], fileName, { type: 'image/png' }));
+    element.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: data }));
+    element.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+  }, name);
+}
+
 test('an image pasted into the composer is attached to the next message', async ({ context, page }) => {
   await seed(context);
   const f = await fixture(page);
@@ -544,7 +554,31 @@ test('an image pasted into the composer is attached to the next message', async 
   await page.getByRole('button', { name: 'Choose model' }).click();
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   await pasteImage(page, 'pasted.png');
-  await expect(page.getByRole('img', { name: 'pasted.png' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
+  await page.getByLabel('Message', { exact: true }).fill('What is in this picture?');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  expect((f.submissions[0]!.body as { file_ids: string[] }).file_ids).toHaveLength(1);
+});
+
+test('an image dropped onto the composer is attached to the next message', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.route('https://synthetic.supabase.co/preview.png', (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0O0AAAAASUVORK5CYII=',
+        'base64',
+      ),
+    }),
+  );
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await dropImage(page, 'dropped.png');
+  await expect(page.getByRole('button', { name: 'Remove dropped.png' })).toBeVisible();
   await page.getByLabel('Message', { exact: true }).fill('What is in this picture?');
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();

@@ -30,6 +30,14 @@
       "@react-native-google-signin/google-signin",
       "expo-document-picker",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to access your photos so you can attach them to chats.",
+          "cameraPermission": "Allow $(PRODUCT_NAME) to use the camera so you can take a photo for a chat.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#ffffff",

@@ -14,6 +14,7 @@ import {
   type ComponentRef,
 } from 'react';
 import {
+  Alert,
   Keyboard,
   Linking,
   Platform,
@@ -23,8 +24,8 @@ import {
   useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native';
-import { KeyboardAvoidingView, KeyboardStickyView } from 'react-native-keyboard-controller';
-import Animated, { FadeInDown, LayoutAnimationConfig } from 'react-native-reanimated';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
+import Animated, { FadeInDown, LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
@@ -68,7 +69,8 @@ import { ReasoningEffortButton } from './reasoning-effort';
 import { MessageRow } from './message-row';
 import { collapseAttempts } from './visible-messages';
 import { usePinnedChats } from './pinned-chats';
-import { fileNameForUpload, pickFile, uploadPicked, type PickedFile } from './upload';
+import { pickedFromBrowserFile, type PickedFile } from './upload-allow';
+import { pickFile, pickFromCamera, pickFromLibrary, uploadPicked } from './upload';
 import type { Conversation, DocumentDraft, Message, Run, FileRecord, Snapshot } from './types';
 
 type OptimisticSend = { text: string; users: number };
@@ -91,7 +93,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 60,
   },
-  thread: { flexGrow: 1, gap: 16 },
+  thread: { gap: 16 },
   optimisticUser: { alignSelf: 'flex-end', maxWidth: '78%', gap: 6 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
@@ -187,18 +189,23 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const router = useRouter();
   const cache = useQueryClient();
   const { colors: c, isDark } = useTheme();
-  const { language } = useLocale();
+  const { language, t } = useLocale();
   const width = useWindowDimensions().width;
   const wide = width >= 1024;
   const inset = useSafeAreaInsets();
   const sidebarTransition = useSidebarTransition();
   const [drawer, setDrawer] = useState(false);
   const [dockHeight, setDockHeight] = useState(120);
-  const onDockLayout = useCallback((event: LayoutChangeEvent) => {
-    const next = Math.round(event.nativeEvent.layout.height);
-    setDockHeight((prev) => (prev === next ? prev : next));
-  }, []);
-  const stickyOffset = useMemo(() => ({ closed: 0, opened: -inset.bottom }), [inset.bottom]);
+  const dockPadding = useSharedValue(136);
+  const onDockLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const next = Math.round(event.nativeEvent.layout.height);
+      dockPadding.value = next + 16;
+      setDockHeight((prev) => (prev === next ? prev : next));
+    },
+    [dockPadding],
+  );
+  const stickyOffset = useMemo(() => ({ closed: 0, opened: inset.bottom }), [inset.bottom]);
   const headerOffset = HEADER_HEIGHT + inset.top;
   const fades = useMemo(
     () => ({
@@ -760,20 +767,17 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     scroll.current?.scrollTo({ y: Math.max(0, y - 30), animated: false });
   }, []);
 
-  async function upload(picked?: File) {
+  async function upload(picked?: File, source: 'file' | 'camera' | 'library' = 'file') {
     setUploading(true);
     setError(null);
     try {
       const chosen = picked
-        ? {
-            name: fileNameForUpload(
-              picked.name || `pasted-${Date.now()}`,
-              picked.type || 'image/png',
-            ),
-            mime: picked.type || 'image/png',
-            blob: picked,
-          }
-        : await pickFile();
+        ? pickedFromBrowserFile(picked)
+        : source === 'camera'
+          ? await pickFromCamera()
+          : source === 'library'
+            ? await pickFromLibrary()
+            : await pickFile();
       if (!chosen) return;
       if (selectedFiles.length + localFiles.length >= 5) return;
       if (!id) {
@@ -841,6 +845,31 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const onPasteFile = useCallback((file: File) => {
     void uploadRef.current(file);
   }, []);
+  const onAttachPress = useCallback(() => {
+    if (Platform.OS === 'web') {
+      void uploadRef.current();
+      return;
+    }
+    Alert.alert(t('Attach photos or files'), undefined, [
+      { text: t('Take photo'), onPress: () => void uploadRef.current(undefined, 'camera') },
+      { text: t('Photo library'), onPress: () => void uploadRef.current(undefined, 'library') },
+      { text: t('Choose file'), onPress: () => void uploadRef.current(undefined, 'file') },
+      { text: t('Cancel'), style: 'cancel' },
+    ]);
+  }, [t]);
+  const onDropFiles = useCallback(
+    (files: File[]) => {
+      void (async () => {
+        let left = 5 - selectedFiles.length - localFiles.length;
+        for (const file of files) {
+          if (left <= 0) break;
+          await uploadRef.current(file);
+          left -= 1;
+        }
+      })();
+    },
+    [localFiles.length, selectedFiles.length],
+  );
   const getDraft = useCallback(() => draftRef.current, []);
   const sidebarActions = useMemo(
     () => ({
@@ -912,7 +941,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         attachmentCount >= 5 ||
         capabilities.data?.tools.files !== 'available'
       }
-      onPress={() => void upload()}
+      onPress={onAttachPress}
       style={({ hovered, pressed }) => ({
         width: 36,
         height: 36,
@@ -1116,7 +1145,18 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           ))}
         </ScrollView>
       )}
-      <ComposerFrame focused={composerFocused} compact={!stackedComposer}>
+      <ComposerFrame
+        focused={composerFocused}
+        compact={!stackedComposer}
+        onDropFiles={
+          capabilities.data?.tools.files === 'available' &&
+          !uploading &&
+          !running &&
+          attachmentCount < 5
+            ? onDropFiles
+            : undefined
+        }
+      >
         <View style={{ gap: stackedComposer ? 8 : 0, position: 'relative' }}>
           <View
             style={{
@@ -1499,18 +1539,16 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
         <View style={styles.column}>
           {isHome ? (
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'web' ? undefined : 'padding'}
-              style={styles.column}
-            >
+            <>
             <ScrollView
+              style={styles.column}
               contentContainerStyle={{
                 flexGrow: 1,
                 justifyContent: 'center',
                 alignItems: 'center',
                 paddingHorizontal: wide ? 24 : 12,
                 paddingTop: headerOffset,
-                paddingBottom: (wide ? 88 : 24) + inset.bottom,
+                paddingBottom: dockHeight + 16,
               }}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode={dismissMode}
@@ -1522,10 +1560,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 style={{
                   width: '100%',
                   maxWidth: 680,
-                  marginBottom: 24,
                   alignItems: 'center',
-                  flexGrow: 1,
-                  flexShrink: 1,
                   justifyContent: 'center',
                 }}
               >
@@ -1543,24 +1578,33 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   {homeGreetingNode}
                 </Text>
               </Pressable>
-              {composer}
             </ScrollView>
-            </KeyboardAvoidingView>
+            <KeyboardStickyView
+              enabled={Platform.OS !== 'web'}
+              offset={stickyOffset}
+              onLayout={onDockLayout}
+              style={[styles.dock, fades.dock, { paddingBottom: inset.bottom }]}
+            >
+              {composer}
+            </KeyboardStickyView>
+            </>
           ) : (
             <>
               <ChatScrollView
                 ref={scroll}
                 style={styles.column}
                 keyboardLiftBehavior="whenAtEnd"
-                offset={0}
+                offset={inset.bottom}
+                extraContentPadding={dockPadding}
+                automaticallyAdjustContentInsets={false}
+                contentInsetAdjustmentBehavior="never"
                 contentContainerStyle={{
                   paddingHorizontal: wide ? 24 : 14,
                   paddingTop: headerOffset + 16,
-                  paddingBottom: dockHeight + 16,
+                  paddingBottom: Platform.OS === 'web' ? dockHeight + 16 : 16,
                   maxWidth: 792,
                   width: '100%',
                   alignSelf: 'center',
-                  flexGrow: 1,
                 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={dismissMode}
@@ -1573,7 +1617,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 }}
                 scrollEventThrottle={150}
                 onContentSizeChange={() => {
-                  if (atBottom && !params.message) scroll.current?.scrollToEnd({ animated: false });
+                  if (atBottom && !params.message && !composerFocused) {
+                    scroll.current?.scrollToEnd({ animated: false });
+                  }
                 }}
               >
               <Pressable
