@@ -8,7 +8,7 @@ import { splitStreamTail } from './smooth-text';
 import { useTheme } from './theme';
 
 const parser = new MarkdownIt({ html: false, linkify: false, breaks: true });
-const webSelect = Platform.OS === 'web' ? ({ userSelect: 'text' as const }) : null;
+const webSelect = Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null;
 
 export function safeUrl(value: string) {
   try {

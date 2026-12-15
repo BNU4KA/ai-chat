@@ -373,6 +373,6 @@ const styles = StyleSheet.create({
   editButtonLabel: { fontSize: 14, fontWeight: '600' },
   bubble: { gap: 10, paddingHorizontal: 18, paddingVertical: 11, borderRadius: 22 },
   body: { gap: 10 },
-  selectable: { userSelect: 'text' },
+  selectable: { userSelect: 'text' } as object,
   content: { gap: 6 },
 });
