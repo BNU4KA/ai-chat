@@ -2076,3 +2076,8 @@ On Node 26.13.0, `pnpm typecheck`, `pnpm lint`, `pnpm test` (126), and
 passed six desktop/mobile-web cases, including wrapped Cyrillic labels,
 non-overlapping markers at a self-loop, and keyboard focus on the details
 toggle. Native rendering was not rechecked.
+
+The worker prompt now also recommends a compact diagram for short definition
+questions when relationships or boundaries are central to the concept.
+Agent-runtime typecheck, lint, and all 126 unit tests passed on Node 26.13.0.
+Live model behavior for this follow-up has not been verified.
