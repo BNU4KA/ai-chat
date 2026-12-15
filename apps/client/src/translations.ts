@@ -3,6 +3,8 @@ export const russian: Record<string, string> = {
   'Allow rich components in new chat responses. This may use more tokens.':
     'Разрешить дополнительные компоненты в новых ответах. Это может увеличить расход токенов.',
   'Interactive block unavailable.': 'Интерактивный блок недоступен.',
+  'Show diagram details': 'Показать детали схемы',
+  'Hide diagram details': 'Скрыть детали схемы',
   'Review Gmail draft': 'Проверить черновик Gmail',
   'Review these values. The draft is created only after you approve the Gmail action.':
     'Проверьте данные. Черновик будет создан только после подтверждения действия в Gmail.',

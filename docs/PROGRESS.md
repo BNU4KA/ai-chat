@@ -2057,3 +2057,22 @@ The image paste and send scenario (`--grep 'an image pasted into the composer'`)
 also passed on desktop and mobile web.
 On Node 26.13.0, client typecheck, ESLint, `git diff --check`, and `pnpm test`
 (126 tests) passed. This fix is client-only; no migration is needed.
+
+## GUI-03 presentation follow-up — 2026-12-16
+
+The UI prompt now ties component selection to the user's goal even if no
+format was named: diagrams for structure and interactions, comparison tables
+for multiple criteria, charts for available data, and widgets for useful
+what-if calculations, practice, or task tracking. Markdown remains valid
+when a block adds no value. The compact fallback still offers only tables
+and code.
+
+Graph diagrams use wrapping native text for wider nodes and numbered edge
+labels with expandable text details. The existing protocol, saved messages,
+and vector renderer are unchanged. Live model output was not checked.
+On Node 26.13.0, `pnpm typecheck`, `pnpm lint`, `pnpm test` (126), and
+`git diff --check` passed. The Playwright filter
+`--grep 'Generative UI (playground composes|diagram wraps|vector has)'`
+passed six desktop/mobile-web cases, including wrapped Cyrillic labels,
+non-overlapping markers at a self-loop, and keyboard focus on the details
+toggle. Native rendering was not rechecked.

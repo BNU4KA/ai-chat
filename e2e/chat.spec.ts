@@ -1547,10 +1547,63 @@ test('the Generative UI playground composes a simulator, quiz, checklist, and di
   await expect(repeatStatus).toHaveText('');
   const architecture = page.getByTestId('generative-ui-diagram-architecture');
   const sequence = page.getByTestId('generative-ui-diagram-sequence');
+  await expect(architecture.getByText('API', { exact: true })).toBeVisible();
+  await expect(architecture.getByText('Nodes: Client, API, Store', { exact: true })).toHaveCount(0);
+  const details = architecture.getByRole('button', { name: 'Show diagram details' });
+  await details.click();
   await expect(architecture.getByText('API → Store', { exact: true })).toBeVisible();
   await expect(architecture.getByText('Nodes: Client, API, Store', { exact: true })).toBeVisible();
-  await expect(sequence.getByText('Client → API: Query', { exact: true })).toBeVisible();
+  const collapse = architecture.getByRole('button', { name: 'Hide diagram details' });
+  await expect(collapse).toBeFocused();
+  await collapse.click();
+  await expect(architecture.getByText('Nodes: Client, API, Store', { exact: true })).toHaveCount(0);
+  await sequence.getByRole('button', { name: 'Show diagram details' }).click();
+  await expect(sequence.getByText('1. Client → API: Query', { exact: true })).toBeVisible();
   await expect(sequence.locator('svg path')).toHaveCount(7);
+});
+
+test('a branching Generative UI diagram wraps long labels in the chat', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  const runtime = 'Исполняющая среда Java Card';
+  f.setCompletedWidget({
+    version: 1, blocks: [{
+      type: 'diagram', id: 'card-layers', props: {
+        kind: 'architecture', title: 'Слои смарт-карты',
+        nodes: [
+          { id: 'applet', label: 'Апплет' },
+          { id: 'api', label: 'Java Card API' },
+          { id: 'runtime', label: runtime },
+        ],
+        edges: [
+          { from: 'applet', to: 'api', label: 'Вызовы API' },
+          { from: 'applet', to: 'runtime', label: 'Управление жизненным циклом' },
+          { from: 'api', to: 'api', label: 'Локальный вызов' },
+          { from: 'api', to: 'runtime', label: 'Обращение к среде' },
+        ],
+      },
+    }],
+  });
+  await page.goto(`/chat/${chatId}`);
+  const graph = page.getByTestId('generative-ui-diagram-architecture');
+  const label = graph.getByText(runtime, { exact: true });
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((node) =>
+    node.clientHeight > 17 && node.clientHeight === node.scrollHeight,
+  )).toBe(true);
+  const markers = graph.locator('svg circle');
+  await expect(markers).toHaveCount(4);
+  const distance = await markers.evaluateAll((circles) => {
+    const [loop, link] = circles.slice(2);
+    if (!loop || !link) return 0;
+    return Math.hypot(
+      Number(loop.getAttribute('cx')) - Number(link.getAttribute('cx')),
+      Number(loop.getAttribute('cy')) - Number(link.getAttribute('cy')),
+    );
+  });
+  expect(distance).toBeGreaterThanOrEqual(18);
+  await graph.getByRole('button', { name: 'Show diagram details' }).click();
+  await expect(graph.getByText(`2. Апплет → ${runtime}: Управление жизненным циклом`)).toBeVisible();
 });
 
 test('conversation sidebar collapses on desktop and opens as an edge drawer on mobile', async ({
