@@ -963,7 +963,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     files.data?.some((file) => file.id === fileId && file.status === 'ready'),
   );
   const attachmentCount = selectedFiles.length + localFiles.length;
-  const canSend =
+  const canSendReply =
     !busy &&
     !uploading &&
     !!credential.data?.configured &&
@@ -971,8 +971,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     !incompatible &&
     !imageIncompatible &&
     fileReady &&
-    !localFiles.length &&
-    (shape.hasText || selectedFiles.length > 0);
+    !localFiles.length;
+  const canSend = canSendReply && (shape.hasText || selectedFiles.length > 0);
   canSendRef.current = canSend;
 
   const webEnabled = activeTools.includes('web');
@@ -1164,6 +1164,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       {suggestionsVisible && (
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           testID="reply-suggestions"
           contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
@@ -1173,8 +1174,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               key={text}
               accessibilityRole="button"
               accessibilityLabel={`Send reply: ${text}`}
+              disabled={!canSendReply}
               onPress={() => {
-                if (!canSendRef.current) return;
+                if (!canSendReply) return;
                 setDraft(text);
                 void handlers.current.send();
               }}
@@ -1186,6 +1188,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 borderWidth: 1,
                 borderColor: c.border,
                 backgroundColor: pressed || hovered ? c.hover : c.raised,
+                opacity: canSendReply ? 1 : 0.5,
               })}
             >
               <Text translate={false} numberOfLines={1} style={{ fontSize: 14, color: c.text }}>
