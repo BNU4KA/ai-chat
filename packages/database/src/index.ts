@@ -9,3 +9,4 @@ export { purgeConversation, recoverExpiredRuns } from './cleanup.ts';
 export * from './files.ts';
 export * from './workspace.ts';
 export * from './document-drafts.ts';
+export * from './ui-media.ts';

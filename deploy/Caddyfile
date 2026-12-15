@@ -1,3 +1,8 @@
+(ai_chat_csp) {
+    @ai_chat_html path *.html
+    header @ai_chat_html Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: {args[0]}; media-src 'self' blob: {args[0]}; connect-src 'self' {args[0]}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
 chat.72-56-89-122.sslip.io {
     encode zstd gzip
     header {
@@ -24,6 +29,7 @@ chat.72-56-89-122.sslip.io {
         route {
             try_files {path} /index.html
             header /index.html Cache-Control "no-cache"
+            import ai-chat-origin.conf
             file_server
         }
     }

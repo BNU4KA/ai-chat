@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { bookingForm, calculator } from '../apps/client/src/generative-ui/examples';
 const owner = '10000000-0000-4000-8000-000000000001';
 const chatId = '20000000-0000-4000-8000-000000000002';
 const userId = '30000000-0000-4000-8000-000000000003';
@@ -49,8 +50,10 @@ async function fixture(
   evidenceSources: Record<string, unknown>[] = [],
   generatesFile = false,
 ) {
+  let supportsTools = true;
   let profileLocale = initialLocale;
   let profileVersion = 1;
+  let generativeUi = false;
   let chat: {
     id: string;
     title: string;
@@ -103,6 +106,7 @@ async function fixture(
     if (path === '/v1/profile') {
       if (method === 'PATCH') {
         profileLocale = req.postDataJSON().locale ?? profileLocale;
+        generativeUi = req.postDataJSON().generative_ui ?? generativeUi;
         profileVersion++;
       }
       return data({
@@ -111,6 +115,7 @@ async function fixture(
         theme: 'system',
         timezone: 'Europe/Warsaw',
         locale: profileLocale,
+        generative_ui: generativeUi,
         version: profileVersion,
         created_at: time,
         updated_at: time,
@@ -136,7 +141,7 @@ async function fixture(
         {
           id: 'synthetic/model',
           name: 'Synthetic Model',
-          supports_tools: true,
+          supports_tools: supportsTools,
           supports_images: true,
           context_length: 32000,
           input_price_per_million_usd: '1',
@@ -361,6 +366,21 @@ async function fixture(
   return {
     submissions,
     chatPatches,
+    setCompletedWidget(ui: unknown, toolCapable = true) {
+      supportsTools = toolCapable;
+      chat = {
+        id: chatId, title: 'Synthetic widget', model_id: 'synthetic/model',
+        enabled_tools: supportsTools ? [] : ['web'], version: 1, created_at: time, updated_at: time,
+      };
+      messages = [{
+        id: assistantId, conversation_id: chatId, run_id: null, seq: '1', role: 'assistant',
+        content: 'Synthetic widget', status: 'complete', file_ids: [], created_at: time, ui,
+      }];
+    },
+    setRunOutput(lastEventSeq: string, patch: Record<string, unknown>, complete = false) {
+      run = { ...run, status: complete ? 'completed' : 'running', last_event_seq: lastEventSeq };
+      messages[1] = { ...messages[1], ...patch, status: complete ? 'complete' : 'pending' };
+    },
     snapshot: () => ({
       run,
       assistant_message: messages[1],
@@ -728,6 +748,808 @@ test('settings expose separate Google consent and require typed account-deletion
   await expect(remove).toBeEnabled();
 });
 
+test('Generative UI streams blocks and restores them after the toggle is disabled', async ({
+  context,
+  page,
+}) => {
+  await seed(context);
+  const f = await fixture(page);
+  const prefix = `${'Comparison details. '.repeat(60)}\n\nEnd of comparison intro.\n`;
+  const table = {
+    id: 'widget-0',
+    type: 'comparison_table',
+    props: { headers: ['Option', 'Value'], rows: [['Alpha', '1']] },
+  };
+  const code = {
+    id: 'widget-2',
+    type: 'code',
+    props: { language: 'js', source: `const answer = 1;\n${'// more detail\n'.repeat(60)}` },
+  };
+  const editor = {
+    id: 'widget-1',
+    type: 'developer',
+    props: { kind: 'editor', source: 'const draft = 1;' },
+  };
+  const markdown = { id: 'markdown-0', type: 'markdown', props: { text: prefix } };
+  const tableText = '\n\n| Option | Value |\n| --- | --- |\n| Alpha | 1 |\n\n';
+  const editorText = '\n\n```editor\nconst draft = 1;\n```\n\n';
+  const codeText = `\n\n\`\`\`js\n${code.props.source}\n\`\`\`\n\n`;
+  const finalContent = prefix + tableText + editorText + codeText + 'Finished.';
+  let release = () => {};
+  const continueStream = new Promise<void>((resolve) => { release = resolve; });
+  const event = (seq: number, type: string, payload: Record<string, unknown>) =>
+    `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({
+      run_id: runId, seq: String(seq), type, timestamp: time, payload,
+    })}\n\n`;
+  const delta = (seq: number, text: string, projection = false) =>
+    event(seq, 'message.delta', { message_id: assistantId, delta: text, projection_only: projection });
+  const block = (seq: number, value: Record<string, unknown>) =>
+    event(seq, 'message.ui.block', { message_id: assistantId, version: 1, block: value });
+  await page.route(`http://localhost:3001/v1/runs/${runId}/events?*`, async (route) => {
+    if (new URL(route.request().url()).searchParams.get('after_seq') === '0') {
+      f.setRunOutput('6', { content: prefix + tableText + editorText, ui: { version: 1, blocks: [markdown, table, editor] } });
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: event(1, 'run.started', { assistant_message_id: assistantId }) +
+          delta(2, prefix) + block(3, table) + block(3, table) + delta(4, tableText, true) +
+          block(5, editor) + delta(6, editorText, true),
+      });
+    }
+    await continueStream;
+    f.setRunOutput('10', {
+      content: finalContent,
+      ui: { version: 1, blocks: [
+        markdown, table, editor, code, { id: 'markdown-4', type: 'markdown', props: { text: 'Finished.' } },
+      ] },
+    }, true);
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: block(7, code) + delta(8, codeText, true) + delta(9, 'Finished.') +
+        event(10, 'run.completed', { assistant_message_id: assistantId, final_content: finalContent }),
+    });
+  });
+  await page.goto('/settings');
+  const toggle = page.getByRole('switch', { name: 'Generative UI' });
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription(
+    'Allow rich components in new chat responses. This may use more tokens.',
+  );
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Compare options and show code');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const draft = page.getByRole('textbox', { name: 'Edit code' });
+  const thread = page.getByTestId('chat-thread-scroll');
+  try {
+    await expect(
+      page.getByTestId('generative-ui-comparison_table').getByRole('cell', { name: 'Alpha' }),
+    ).toBeVisible();
+    expect(await page.getByText('End of comparison intro.', { exact: true }).isVisible()).toBe(true);
+    await expect(page.getByTestId('streaming-cursor')).toBeVisible();
+    await expect(page.getByTestId('generative-ui-code')).toHaveCount(0);
+    await expect(draft).toBeVisible();
+    await thread.evaluate((viewport) => { viewport.scrollTop = viewport.scrollHeight; });
+    await draft.fill('const draft = 2;');
+    await expect(draft).toBeInViewport();
+  } finally {
+    release();
+  }
+  await expect(page.getByTestId('generative-ui-code')).toBeVisible();
+  await expect(draft).toBeInViewport();
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue('const draft = 2;');
+  await expect(page.getByText('Finished.', { exact: true })).toBeVisible();
+  const chatUrl = page.url();
+  await page.goto('/settings');
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.goto(chatUrl);
+  await expect(page.getByRole('table', { name: 'Response table' })).toHaveCount(1);
+  await expect(page.getByTestId('generative-ui-code')).toBeVisible();
+});
+
+test('Generative UI resumes following the stream after focus leaves an open calendar', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  const calendar = { id: 'widget-0', type: 'interactive', props: bookingForm };
+  const longCode = { id: 'widget-1', type: 'code', props: { language: 'text', source: 'New output\n'.repeat(90) } };
+  const event = (seq: number, type: string, payload: Record<string, unknown>) =>
+    `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({
+      run_id: runId, seq: String(seq), type, timestamp: time, payload,
+    })}\n\n`;
+  const block = (seq: number, value: Record<string, unknown>) =>
+    event(seq, 'message.ui.block', { message_id: assistantId, version: 1, block: value });
+  let release = () => {};
+  const allowOutput = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`http://localhost:3001/v1/runs/${runId}/events?*`, async (route) => {
+    if (new URL(route.request().url()).searchParams.get('after_seq') === '0') {
+      f.setRunOutput('2', { content: bookingForm.summary, ui: { version: 1, blocks: [calendar] } });
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: event(1, 'run.started', { assistant_message_id: assistantId }) + block(2, calendar),
+      });
+    }
+    await allowOutput;
+    f.setRunOutput('4', {
+      content: bookingForm.summary, ui: { version: 1, blocks: [calendar, longCode] },
+    }, true);
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: block(3, longCode) +
+        event(4, 'run.completed', { assistant_message_id: assistantId, final_content: bookingForm.summary }),
+    });
+  });
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Show a calendar');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const calendarButton = page.getByRole('button', { name: /^Pickup date:/ });
+  const thread = page.getByTestId('chat-thread-scroll');
+  const distanceFromEnd = () => thread.evaluate((viewport) =>
+    viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop);
+  try {
+    await calendarButton.click();
+    await expect(calendarButton).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('button', { name: 'Reset pickup' }).focus();
+    await thread.evaluate((viewport) => { viewport.scrollTop = viewport.scrollHeight; });
+    await expect.poll(distanceFromEnd).toBeLessThan(5);
+  } finally {
+    release();
+  }
+  await expect(page.getByTestId('generative-ui-code')).toBeVisible();
+  await expect(calendarButton).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(distanceFromEnd).toBeLessThan(5);
+});
+
+test('a late theme conflict does not undo a saved Generative UI preference', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  let releaseTheme = () => {};
+  const themeResponse = new Promise<void>((resolve) => { releaseTheme = resolve; });
+  let releaseRefresh = () => {};
+  const refreshResponse = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  let holdRefresh = false;
+  await page.route('http://localhost:3001/v1/profile', async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET' && holdRefresh) await refreshResponse;
+    if (request.method() !== 'PATCH' || request.postDataJSON().theme !== 'dark') return route.fallback();
+    await themeResponse;
+    holdRefresh = true;
+    return route.fulfill({
+      status: 409,
+      headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+      json: { error: { code: 'VERSION_CONFLICT', message: 'Profile was updated' } },
+    });
+  });
+  await page.goto('/settings');
+  const toggle = page.getByRole('switch', { name: 'Generative UI' });
+  await expect(toggle).toBeEnabled();
+  const themeRequest = page.waitForRequest((request) =>
+    request.url().endsWith('/v1/profile') &&
+    request.method() === 'PATCH' && request.postDataJSON().theme === 'dark',
+  );
+  try {
+    await page.getByRole('button', { name: 'Dark', exact: true }).click();
+    await themeRequest;
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    releaseTheme();
+    await expect(page.getByText('Profile was updated', { exact: true })).toBeVisible();
+    await expect(toggle).toBeChecked();
+  } finally {
+    releaseTheme();
+    releaseRefresh();
+  }
+});
+
+test('Generative UI submits only the reviewed form text through authenticated chat', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget({
+    version: 1, blocks: [{
+      id: 'widget-0',
+      type: 'interactive',
+      props: {
+        title: 'Synthetic form',
+        summary: 'Only the chosen answer is sent.',
+        state: [
+          { key: 'included', type: 'text', initial: '', maxLength: 40 },
+          { key: 'excluded', type: 'text', initial: '', maxLength: 40 },
+        ],
+        nodes: [
+          { id: 'included_input', type: 'text_input', key: 'included', label: 'Included answer' },
+          { id: 'excluded_input', type: 'text_input', key: 'excluded', label: 'Private draft' },
+          { id: 'review', type: 'submit', label: 'Review follow-up', prompt: 'Summarize this form', fields: ['included'] },
+        ],
+      },
+    }],
+  });
+  await page.goto(`/chat/${chatId}`);
+  const composer = page.getByLabel('Message', { exact: true });
+  await composer.fill('Preserve this composer draft');
+  await page.getByRole('textbox', { name: 'Included answer' }).fill('Synthetic selected text');
+  await page.getByRole('textbox', { name: 'Private draft' }).fill('Synthetic unsubmitted text');
+  await page.getByRole('button', { name: 'Review follow-up' }).click();
+  await expect(page.getByText(/"included": "Synthetic selected text"/)).toBeVisible();
+  expect(f.submissions).toHaveLength(0);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Review follow-up' })).toBeFocused();
+  expect(f.submissions).toHaveLength(0);
+  await page.getByRole('button', { name: 'Review follow-up' }).click();
+  const submission = page.waitForRequest((req) => req.method() === 'POST' && /\/messages$/.test(req.url()));
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  const request = await submission;
+  expect(request.headers().authorization).toMatch(/^Bearer /);
+  expect(request.headers()['idempotency-key']).toBeTruthy();
+  expect(request.postDataJSON()).toEqual({
+    client_message_id: expect.any(String),
+    text: 'Summarize this form\n\n{\n  "included": "Synthetic selected text"\n}',
+    file_ids: [],
+  });
+  await expect(composer).toHaveValue('Preserve this composer draft');
+});
+
+test('Generative UI gallery loads signed images only on demand and survives reload', async ({ context, page }) => {
+  test.setTimeout(60_000);
+  await seed(context);
+  const f = await fixture(page);
+  const gallery = randomUUID();
+  const image = randomUUID();
+  const path = `http://localhost:3001/v1/messages/${assistantId}/image-galleries/${gallery}`;
+  const headers = { 'access-control-allow-origin': 'http://localhost:8092' };
+  let ready = false;
+  let galleryError = 0;
+  let deliveredError = 0;
+  let deliveries = 0;
+  const downloads = new Set<string>();
+  await page.route(path, async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    if (galleryError) {
+      const status = galleryError;
+      await route.fulfill({
+        status,
+        headers,
+        json: { error: { code: 'GALLERY_ERROR', message: 'Gallery request failed' } },
+      });
+      deliveredError = status;
+      return;
+    }
+    return route.fulfill({
+      headers,
+      json: { data: ready ? {
+        status: 'ready',
+        images: [{ id: image, caption: 'Fern frond', source: 'publisher.example', width: 240, height: 160 }],
+      } : { status: 'pending' } },
+    });
+  });
+  await page.route(`${path}/images/${image}`, async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    deliveries++;
+    expect(await route.request().headerValue('authorization')).toMatch(/^Bearer /);
+    return route.fulfill({
+      headers,
+      json: { data: { url: `https://synthetic.supabase.co/signed/fern?${deliveries}`, expires_at: new Date().toISOString() } },
+    });
+  });
+  await page.route('https://synthetic.supabase.co/signed/fern?*', (route) => {
+    const revision = new URL(route.request().url()).search;
+    downloads.add(revision);
+    if (revision === '?1') return route.fulfill({ status: 503 });
+    return route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLuoAAAAASUVORK5CYII=', 'base64'),
+    });
+  });
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Show fern photos');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  f.setRunOutput('3', {
+    content: 'Image gallery: Fern photos',
+    ui: { version: 1, blocks: [
+      { id: 'widget-0', type: 'image_gallery', props: { title: 'Fern photos', gallery_id: gallery } },
+      { id: 'widget-1', type: 'image_gallery', props: { title: 'Unavailable gallery', gallery_id: null } },
+    ] },
+  }, true);
+  await page.reload();
+  await expect(page.getByText('Finding images…')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Fern photos', level: 2 })).toBeVisible();
+  await expect(page.getByText('Image gallery unavailable.')).toBeVisible();
+  ready = true;
+  const show = page.getByRole('button', { name: 'Show images' });
+  await expect(show).toBeVisible();
+  expect(deliveries).toBe(0);
+  expect(downloads.size).toBe(0);
+  await show.click();
+  const hide = page.getByRole('button', { name: 'Hide images' });
+  await expect(hide).toBeFocused();
+  await expect(hide).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('button', { name: 'Retry image' }).click();
+  await expect(page.getByRole('img', { name: 'Fern frond' })).toBeVisible();
+  await expect(page.getByText('Loading image…')).toHaveCount(0);
+  await expect(page.getByText('Source: publisher.example')).toBeVisible();
+  expect([...downloads]).toEqual(['?1', '?2']);
+  const refresh = async (status: number) => {
+    galleryError = status;
+    await expect.poll(async () => {
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+      return deliveredError;
+    }).toBe(status);
+    await page.evaluate(() => new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    ));
+  };
+  await refresh(503);
+  await expect(page.getByRole('img', { name: 'Fern frond' })).toBeVisible();
+  expect(deliveries).toBe(2);
+  await refresh(403);
+  await expect(page.getByText('Image gallery unavailable.')).toHaveCount(2);
+  await expect(page.getByRole('img', { name: 'Fern frond' })).toHaveCount(0);
+  galleryError = 0;
+  await page.reload();
+  await expect(show).toBeVisible();
+  expect(deliveries).toBe(2);
+  await show.click();
+  await expect(page.getByRole('img', { name: 'Fern frond' })).toBeVisible();
+  expect(deliveries).toBe(3);
+});
+
+test('Generative UI blocks incompatible model submissions but allows reviewed Gmail drafts', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget({
+    version: 1, blocks: [{
+      id: 'widget-0',
+      type: 'interactive',
+      props: {
+        title: 'Synthetic Gmail action',
+        summary: 'The draft stays unsent.',
+        state: [],
+        nodes: [{
+          id: 'follow_up', type: 'submit', label: 'Review follow-up', prompt: 'Summarize this form', fields: [],
+        }, {
+          id: 'review', type: 'create_mail_draft',
+          args: { to: [{ address: 'synthetic@example.test' }], subject: 'Draft subject', body_text: 'Draft body' },
+        }],
+      },
+    }],
+  }, false);
+  await page.goto(`/chat/${chatId}`);
+  await page.getByRole('button', { name: 'Review follow-up' }).click();
+  const toolError = page.getByText('This model does not support the selected tools. Choose another model or turn off tools.', { exact: true });
+  await expect(toolError).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(toolError).toHaveCount(1);
+  await page.getByRole('button', { name: 'Review Gmail draft' }).click();
+  await expect(page.getByText(/"subject": "Draft subject"/)).toBeVisible();
+  expect(f.submissions).toHaveLength(0);
+  const submission = page.waitForRequest((req) => req.method() === 'POST' && /\/messages$/.test(req.url()));
+  await page.getByRole('button', { name: 'Request Gmail approval' }).click();
+  const request = await submission;
+  expect(request.headers().authorization).toMatch(/^Bearer /);
+  expect(request.headers()['idempotency-key']).toBeTruthy();
+  expect(request.postDataJSON()).toEqual({
+    client_message_id: expect.any(String),
+    text: '',
+    file_ids: [],
+    widget_action: { message_id: assistantId, block_id: 'widget-0', action_id: 'review' },
+  });
+});
+
+test('a Generative UI calculator updates locally and restores values on reload', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Build a calculator');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  f.setRunOutput('3', {
+    content: calculator.summary,
+    ui: { version: 1, blocks: [{
+      id: 'widget-0', type: 'interactive', props: {
+        ...calculator,
+        state: [
+          ...calculator.state.map((field) => field.key === 'price' ? { ...field, max: 27 } : field),
+          { key: 'show_notes', type: 'boolean', initial: true },
+        ],
+        nodes: [
+          ...calculator.nodes.map((node) => node.type === 'chart' ? {
+          ...node,
+          style: 'line',
+          points: [
+            node.points[0],
+            { label: 'Unavailable', value: [
+              { type: 'literal', value: 1 }, { type: 'literal', value: 0 }, { type: 'op', op: '/' },
+            ] },
+            ...node.points.slice(1),
+          ],
+          } : node.type === 'data_table' ? {
+            ...node,
+            rows: [...node.rows, ['[literal](https://example.test/) | <b>safe</b>', 'A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P']],
+          } : node.id === 'assumptions' ? {
+            ...node,
+            when: [{ type: 'read', key: 'show_notes' }],
+          } : node),
+          {
+            id: 'hide_notes', parent: 'assumptions', type: 'button', label: 'Hide assumptions',
+            set: [{ key: 'show_notes', value: [{ type: 'literal', value: false }] }],
+          },
+          {
+            id: 'show_notes', parent: 'costs', type: 'button', label: 'Show assumptions',
+            set: [{ key: 'show_notes', value: [{ type: 'literal', value: true }] }],
+          },
+        ],
+      },
+    }] },
+  }, true);
+  await page.reload();
+  const total = page.getByTestId('widget-value-estimate');
+  const quantity = page.getByRole('slider', { name: 'Quantity' });
+  const price = page.getByRole('slider', { name: 'Unit price' });
+  await expect(total).toHaveText('20 USD');
+  await quantity.press('ArrowRight');
+  await price.press('ArrowRight');
+  await expect(total).toHaveText('45 USD');
+  await expect(page.getByTestId('widget-chart').getByText('Total: 45')).toBeVisible();
+  await expect(page.getByTestId('widget-chart').getByText('Unavailable: —')).toBeVisible();
+  await expect(page.getByTestId('widget-chart').locator('svg circle')).toHaveCount(2);
+  await price.press('End');
+  await expect(total).toHaveText('81 USD');
+  await page.reload();
+  await expect(total).toHaveText('81 USD');
+  await expect(price).toHaveAttribute('aria-valuetext', '27');
+  await price.press('ArrowLeft');
+  await expect(total).toHaveText('75 USD');
+  await page.getByRole('button', { name: 'Reset calculator' }).click();
+  await expect(total).toHaveText('20 USD');
+  const exact = page.getByRole('textbox', { name: 'Service fee' });
+  const budget = page.getByRole('combobox', { name: 'Budget' });
+  const breakdown = page.getByRole('table', { name: 'Cost breakdown' });
+  await expect(breakdown.getByRole('cell', { name: '[literal](https://example.test/) | <b>safe</b>', exact: true })).toBeVisible();
+  await expect(breakdown.getByRole('link')).toHaveCount(0);
+  await expect(breakdown.getByRole('cell', { name: 'A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P', exact: true })).toHaveCSS('width', '245px');
+  const scroller = page.getByLabel('Scrollable table').filter({ has: breakdown });
+  await expect(scroller).toHaveAttribute('tabindex', '0');
+  await scroller.focus();
+  await expect(scroller).toBeFocused();
+  await scroller.press('ArrowRight');
+  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await exact.fill('101');
+  await exact.press('Enter');
+  await expect(page.getByText('Enter a number from 0 to 100.')).toBeVisible();
+  await expect(total).toHaveText('20 USD');
+  await page.getByRole('button', { name: 'Reset calculator' }).click();
+  await expect(page.getByText('Enter a number from 0 to 100.')).toHaveCount(0);
+  await expect(exact).toHaveValue('0');
+  await exact.fill('45,5');
+  await exact.press('Tab');
+  await expect(total).toHaveText('65.5 USD');
+  await expect(page.getByText('Above budget.', { exact: true })).toBeVisible();
+  await budget.selectOption('100');
+  await expect(page.getByText('Above budget.', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('widget-chart').getByText('Budget: 100')).toBeVisible();
+  await expect(breakdown.getByRole('row', { name: 'Budget 100' })).toBeVisible();
+  await expect(breakdown.getByRole('row', { name: 'Total 65.5' })).toBeVisible();
+  const tabs = page.getByRole('tablist', { name: 'Estimate details' });
+  const costs = tabs.getByRole('tab', { name: 'Breakdown' });
+  const assumptions = tabs.getByRole('tab', { name: 'Assumptions' });
+  await costs.press('ArrowRight');
+  await expect(assumptions).toBeFocused();
+  await expect(assumptions).toHaveAttribute('aria-selected', 'true');
+  await expect(breakdown).toBeHidden();
+  const formula = page.getByRole('button', { name: 'Formula', exact: true });
+  await expect(formula).toHaveAttribute('aria-expanded', 'false');
+  await formula.press('Enter');
+  await expect(formula).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('region', { name: 'Formula' })).toContainText('Multiply the quantity');
+  await assumptions.press('Home');
+  await expect(costs).toBeFocused();
+  await expect(breakdown.getByRole('row', { name: 'Total 65.5' })).toBeVisible();
+  await costs.press('End');
+  await expect(formula).toHaveAttribute('aria-expanded', 'true');
+  await formula.click();
+  await expect(page.getByRole('region', { name: 'Formula' })).toBeHidden();
+  await page.getByRole('button', { name: 'Hide assumptions' }).press('Enter');
+  await expect(assumptions).toHaveCount(0);
+  await expect(costs).toBeFocused();
+  await expect(costs).toHaveAttribute('aria-selected', 'true');
+  const restoreNotes = page.getByRole('button', { name: 'Show assumptions' });
+  await restoreNotes.press('Enter');
+  await expect(assumptions).toHaveAttribute('aria-selected', 'false');
+  await expect(costs).toHaveAttribute('aria-selected', 'true');
+  await expect(restoreNotes).toBeFocused();
+  await page.reload();
+  await expect(exact).toHaveValue('45.5');
+  await expect(budget).toHaveValue('100');
+  expect(f.submissions).toHaveLength(1);
+});
+
+test('deleting a conversation removes its interactive state before the list refresh', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  let deleted = false;
+  let releaseRefresh = () => {};
+  const refresh = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  await page.route('http://localhost:3001/v1/conversations**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === `/v1/conversations/${chatId}` && request.method() === 'DELETE') {
+      deleted = true;
+      return route.fulfill({ json: { data: {} } });
+    }
+    if (deleted && path === '/v1/conversations' && request.method() === 'GET') {
+      await refresh;
+      return route.fulfill({ json: { data: [], next_cursor: null } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Build a calculator');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  f.setRunOutput('3', {
+    content: calculator.summary,
+    ui: { version: 1, blocks: [{ id: 'widget-0', type: 'interactive', props: calculator }] },
+  }, true);
+  await page.reload();
+  await page.getByRole('slider', { name: 'Quantity' }).press('ArrowRight');
+  const stored = () => page.evaluate((id) => sessionStorage.getItem(`generative-ui:${id}`), owner);
+  await expect.poll(stored).toContain(chatId);
+  await page.getByRole('button', { name: 'Conversation menu' }).click();
+  await page.getByRole('button', { name: 'Delete conversation', exact: true }).click();
+  try {
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete conversation', exact: true }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('slider', { name: 'Quantity' })).toHaveCount(0);
+    await expect.poll(async () => (await stored())?.includes(chatId) ?? false).toBe(false);
+  } finally {
+    releaseRefresh();
+  }
+});
+
+test('the Generative UI vector has a visible description and only trusted SVG shapes', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/ui-playground');
+  const vector = page.getByTestId('generative-ui-diagram-vector');
+  await expect(vector.getByRole('heading', { name: 'Mountain sunrise', level: 2 })).toBeVisible();
+  await expect(
+    vector.getByText('The sun rises behind two peaks above a horizontal trail.'),
+  ).toBeVisible();
+  const svg = vector.locator('svg');
+  await expect(svg).toBeVisible();
+  await expect(svg).toHaveAttribute('aria-hidden', 'true');
+  await expect(svg.locator('rect')).toHaveCount(1);
+  await expect(svg.locator('circle')).toHaveCount(1);
+  await expect(svg.locator('path')).toHaveCount(3);
+  await expect(svg.locator('image, foreignObject, use, script, a')).toHaveCount(0);
+});
+
+test('the Generative UI playground previews actions without sending a request', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/ui-playground');
+  await page.getByRole('textbox', { name: 'Demo note' }).fill('For the demo only');
+  await page.getByRole('button', { name: 'Review demo note' }).click();
+  await expect(page.getByText(/"note": "For the demo only"/)).toBeVisible();
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(page.getByText('Demo confirmed locally. No request was sent.')).toBeVisible();
+  await page.getByRole('button', { name: 'Review Gmail draft' }).click();
+  await expect(page.getByText(/demo@example.test/)).toBeVisible();
+  await page.getByRole('button', { name: 'Request Gmail approval' }).click();
+  expect(f.submissions).toHaveLength(0);
+});
+
+test('the Generative UI playground composes a simulator, quiz, checklist, and diagrams', async ({ context, page }, testInfo) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/ui-playground');
+  const artifacts = page.getByTestId('generative-ui-developer');
+  await expect(artifacts).toHaveCount(4);
+  await expect(artifacts.nth(0)).toContainText('"status": "ready"');
+  const diff = artifacts.nth(1);
+  const removed = diff.getByText('-timeout = 5', { exact: true });
+  const added = diff.getByText('+timeout = 10', { exact: true });
+  await expect(removed).toBeVisible();
+  await expect(added).toBeVisible();
+  const removalColor = await removed.evaluate((element) => getComputedStyle(element).color);
+  const additionColor = await added.evaluate((element) => getComputedStyle(element).color);
+  await expect(diff.getByText('--- Old comment', { exact: true })).toHaveCSS('color', removalColor);
+  await expect(diff.getByText('+++ New value', { exact: true })).toHaveCSS('color', additionColor);
+  await expect(diff.getByText('--- a/config.sql', { exact: true })).not.toHaveCSS('color', removalColor);
+  const terminal = artifacts.nth(2);
+  const terminalSource = 'Example output:\n12 checks passed\n<ready> \n\n';
+  expect(await terminal.getByTestId('code-source').textContent()).toBe(terminalSource);
+  await expect(terminal.locator('ready')).toHaveCount(0);
+  await expect(artifacts.getByRole('button', { name: 'Copy code' })).toHaveCount(3);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await terminal.getByRole('button', { name: 'Copy code' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(terminalSource);
+  const tree = page.getByTestId('generative-ui-file_tree');
+  const src = tree.getByRole('button', { name: 'src' });
+  const server = tree.getByRole('button', { name: 'server' });
+  await expect(src).toHaveAttribute('aria-expanded', 'false');
+  await expect(tree.getByText('README.md', { exact: true })).toBeVisible();
+  await src.press('Enter');
+  await expect(src).toHaveAttribute('aria-expanded', 'true');
+  await expect(tree.getByText('assets/', { exact: true })).toBeVisible();
+  await expect(tree.getByText('router.ts', { exact: true })).toBeHidden();
+  await server.click();
+  await expect(tree.getByText('router.ts', { exact: true })).toBeVisible();
+  await src.click();
+  await expect(tree.getByText('router.ts', { exact: true })).toBeHidden();
+  const editor = page.getByRole('textbox', { name: 'Edit code' });
+  const reset = page.getByRole('button', { name: 'Reset draft' });
+  const edited = '<script>literal</script>\nconst timeout = 10;\n';
+  await expect(reset).toBeDisabled();
+  await editor.fill(edited);
+  await expect(editor).toHaveValue(edited);
+  await page.getByRole('button', { name: 'Copy draft' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(edited);
+  await reset.click();
+  await expect(editor).toHaveValue('const timeout = 5;');
+  await expect(page.getByRole('heading', { name: 'Release guide', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Before publishing', level: 3 })).toBeVisible();
+  await expect(page.getByText('Verify the candidate', { exact: true })).toHaveCSS('font-weight', '700');
+  const steps = page.getByRole('list').filter({ hasText: 'Review the release notes.' });
+  expect(await steps.evaluate((element) => element.tagName)).toBe('OL');
+  await expect(steps.getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByText('<ready>', { exact: true })).toBeVisible();
+  await expect(page.locator('ready')).toHaveCount(0);
+  const recovery = page.getByRole('switch', { name: 'Show recovery note' });
+  const note = page.getByText('Example recovery note.', { exact: true });
+  await expect(note).toBeHidden();
+  await recovery.click();
+  await expect(note).toBeVisible();
+  await expect(page.getByText('If validation fails, restore the previous release.')).toHaveCSS('font-style', 'italic');
+  const briefTitle = page.getByRole('textbox', { name: 'Brief title' });
+  const briefNote = page.getByRole('textbox', { name: 'Brief note' });
+  const titleHint = page.getByText('Add a title to identify your brief.');
+  const noteLength = page.getByTestId('widget-value-note_length');
+  await expect(titleHint).toBeVisible();
+  await expect(briefTitle).toHaveAttribute('maxlength', '40');
+  await expect(briefNote).toHaveAttribute('maxlength', '160');
+  await briefTitle.fill('Private draft title');
+  const noteText = ' one\n<ready> ';
+  await briefNote.fill(noteText);
+  await expect(briefNote).toHaveValue(noteText);
+  const briefPreview = page.getByRole('table', { name: 'Brief preview' });
+  const previewCell = briefPreview.getByRole('cell');
+  await expect.poll(() => previewCell.textContent()).toBe(noteText);
+  await expect(previewCell).toHaveCSS('white-space', 'pre-wrap');
+  await expect(briefPreview.locator('ready')).toHaveCount(0);
+  await expect(titleHint).toBeHidden();
+  await expect(noteLength).toHaveText(String(noteText.length));
+  const previousInput = await briefNote.elementHandle();
+  await page.getByRole('button', { name: 'Reset brief' }).click();
+  await expect(briefNote).toHaveValue('');
+  expect(await previousInput.evaluate((element) => element.isConnected)).toBe(false);
+  await previousInput.dispose();
+  await expect(briefTitle).toHaveValue('');
+  await expect(noteLength).toHaveText('0');
+  await expect(titleHint).toBeVisible();
+  const pickup = page.getByRole('button', { name: /^Pickup date:/ });
+  const pickupWindow = page.getByRole('combobox', { name: 'Pickup window' });
+  const reminder = page.getByRole('checkbox', { name: 'Show pickup reminder' });
+  await pickupWindow.selectOption({ label: 'Afternoon' });
+  await expect(page.getByTestId('widget-value-pickup_time')).toHaveText('14');
+  await reminder.press('Space');
+  await expect(reminder).toBeChecked();
+  await expect(page.getByText('Bring the order confirmation.', { exact: true })).toBeVisible();
+  await pickup.press('Enter');
+  await expect(pickup).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Previous month' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Monday, February 26, 2024' })).toBeDisabled();
+  const leapDay = page.getByRole('button', { name: 'Thursday, February 29, 2024' });
+  await leapDay.click();
+  await expect(leapDay).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('widget-value-pickup_summary')).toHaveText('2024-02-29');
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await expect(page.getByText('March 2024', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next month' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Reset pickup' }).click();
+  await expect(pickup).toHaveAttribute('aria-expanded', 'false');
+  await expect(pickupWindow).toHaveValue('9');
+  await expect(reminder).not.toBeChecked();
+  const handoverSteps = page.getByRole('list', { name: 'Handover steps' });
+  const currentStep = handoverSteps.locator('[aria-current="step"]');
+  const handoverFacts = page.getByRole('table', { name: 'Release facts' });
+  await expect(page.getByRole('heading', { name: 'Release facts', level: 3 })).toBeVisible();
+  const handoverBadge = page.getByText('Ready for verification', { exact: true });
+  await expect(currentStep).toContainText('Stage package');
+  await expect(handoverBadge).toBeHidden();
+  await page.getByRole('slider', { name: 'Handover step' }).press('End');
+  await expect(currentStep).toContainText('Verify release');
+  await expect(handoverSteps.getByText('Complete', { exact: true })).toHaveCount(2);
+  await expect(handoverFacts.getByRole('row').filter({ hasText: 'Phase' })).toContainText('3');
+  await expect(handoverBadge).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Release history' })).toContainText('09:15 UTC');
+  await editor.fill(edited);
+  await page.reload();
+  await expect(editor).toHaveValue('const timeout = 5;');
+  await expect(page.getByTestId('widget-group-overview')).toHaveCSS(
+    'flex-direction',
+    testInfo.project.name === 'desktop' ? 'row' : 'column',
+  );
+  const scatter = page.getByTestId('widget-chart').filter({ hasText: 'Quantity (x) and cost in USD (y)' });
+  const dots = scatter.locator('svg circle');
+  await expect(dots).toHaveCount(2);
+  const reference = dots.nth(1);
+  const previousReferenceX = Number(await reference.getAttribute('cx'));
+  const previousReferenceY = Number(await reference.getAttribute('cy'));
+  await expect(scatter.getByText('Estimate: x 2, y 20')).toBeVisible();
+  await page.getByRole('slider', { name: 'Order size' }).press('ArrowRight');
+  await expect(scatter.getByText('Estimate: x 3, y 30')).toBeVisible();
+  expect(Number(await reference.getAttribute('cx'))).toBeLessThan(previousReferenceX);
+  expect(Number(await reference.getAttribute('cy'))).toBeGreaterThan(previousReferenceY);
+  const pie = page.getByTestId('widget-chart').filter({ hasText: 'Monday request share' });
+  const heat = page.getByRole('table', { name: 'Daily request volume' });
+  const apiMonday = heat.getByRole('row').filter({ hasText: 'API' }).getByRole('cell').first();
+  const shade = apiMonday.locator('[aria-hidden="true"]');
+  const volume = page.getByRole('slider', { name: 'Monday API requests' });
+  const slice = pie.locator('svg path').first();
+  await expect(slice).toHaveAttribute('d', /A 60 60 .*A 60 60 /);
+  await expect(pie.getByText('API: 2 (50%)')).toBeVisible();
+  await expect(apiMonday).toHaveText('2');
+  await expect(shade).toHaveCSS('position', 'absolute');
+  await expect(shade).toHaveCSS('opacity', '0.1');
+  await expect(heat.getByRole('row').filter({ hasText: 'Worker' }).getByRole('cell').last()).toHaveText('—');
+  const previousSlice = await slice.getAttribute('d');
+  await volume.press('End');
+  await expect(pie.getByText('API: 8 (80%)')).toBeVisible();
+  expect(await slice.getAttribute('d')).not.toBe(previousSlice);
+  await expect(apiMonday).toHaveText('8');
+  await expect(shade).toHaveCSS('opacity', '0.38');
+  await volume.press('Home');
+  await expect(pie.locator('svg circle')).toHaveCount(1);
+  await expect(pie.getByText('API: 0 (0%)')).toBeVisible();
+  await expect(apiMonday).toHaveText('0');
+  const start = page.getByRole('button', { name: 'Start job' });
+  const stop = page.getByRole('button', { name: 'Stop job' });
+  await expect(stop).toBeDisabled();
+  await start.click();
+  await expect(start).toBeDisabled();
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  await stop.click();
+  await expect(page.getByText('Stop job', { exact: true })).toHaveCount(2);
+  await page.getByRole('button', { name: '7', exact: true }).click();
+  await expect(page.getByTestId('widget-value-score')).toHaveText('1 / 1');
+  await expect(page.getByText(/7 has no divisors/)).toBeVisible();
+  await page.getByRole('switch', { name: 'Run tests' }).click();
+  await expect(page.getByTestId('widget-value-progress')).toHaveText('1 / 2');
+  await expect(page.getByRole('progressbar', { name: 'Completion' })).toHaveAttribute('aria-valuenow', '1');
+  const prices = page.getByTestId('widget-value-monthly_price');
+  const archived = page.getByRole('switch', { name: 'Show archived plans' });
+  const current = page.getByRole('switch', { name: 'Show current plans' });
+  const repeatStatus = page.getByTestId('widget-repeat-status');
+  await expect(repeatStatus).toHaveAttribute('aria-live', 'polite');
+  await expect(repeatStatus).toHaveText('');
+  await expect(prices).toHaveText(['18 USD', '30 USD']);
+  await expect(page.getByText('Legacy plan', { exact: true })).toBeHidden();
+  await page.getByRole('slider', { name: 'Seat count' }).press('ArrowRight');
+  await expect(prices).toHaveText(['27 USD', '45 USD']);
+  await archived.click();
+  await expect(page.getByText('Legacy plan', { exact: true })).toBeVisible();
+  await expect(prices).toHaveText(['27 USD', '45 USD', '18 USD']);
+  await archived.click();
+  await expect(prices).toHaveText(['27 USD', '45 USD']);
+  await current.click();
+  await expect(prices).toHaveCount(0);
+  await expect(repeatStatus).toHaveText('No matching items.');
+  await expect(current).toBeFocused();
+  await current.click();
+  await expect(prices).toHaveText(['27 USD', '45 USD']);
+  await expect(repeatStatus).toHaveText('');
+  const architecture = page.getByTestId('generative-ui-diagram-architecture');
+  const sequence = page.getByTestId('generative-ui-diagram-sequence');
+  await expect(architecture.getByText('API → Store', { exact: true })).toBeVisible();
+  await expect(architecture.getByText('Nodes: Client, API, Store', { exact: true })).toBeVisible();
+  await expect(sequence.getByText('Client → API: Query', { exact: true })).toBeVisible();
+  await expect(sequence.locator('svg path')).toHaveCount(7);
+});
+
 test('conversation sidebar collapses on desktop and opens as an edge drawer on mobile', async ({
   context,
   page,
@@ -980,17 +1802,13 @@ test('Russian auto locale and profile override persist on the ChatGPT home layou
   await seed(context);
   await fixture(page, undefined, 'auto');
   await page.goto('/');
-  await expect(page.getByText('Готов к работе.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Что будем делать сегодня/)).toBeVisible();
   await expect(page.getByLabel('Сообщение', { exact: true })).toHaveAttribute(
     'placeholder',
     "Спросите it's kawasaki, bitches",
   );
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
-  if (test.info().project.name === 'mobile-web') {
-    await page.getByRole('button', { name: 'Открыть историю', exact: true }).click();
-  }
-  await page.getByRole('button', { name: 'Настройки', exact: true }).last().click();
-  await expect(page.getByTestId('settings-modal')).toBeVisible();
+  await page.goto('/settings');
   await expect(page.getByText('Язык', { exact: true })).toBeVisible();
   await page.getByRole('radio', { name: 'English', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'English', exact: true })).toHaveAttribute(
@@ -1006,8 +1824,12 @@ test('Russian auto locale and profile override persist on the ChatGPT home layou
   await page.getByRole('radio', { name: 'Automatic', exact: true }).click();
   await expect(page.getByText('Настройки', { exact: true })).toBeVisible();
   await page.getByRole('radio', { name: 'English', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'English', exact: true })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
   await page.getByRole('button', { name: 'Back to conversations', exact: true }).click();
-  await expect(page.getByText('Ready when you are.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/What are we doing today/)).toBeVisible();
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.screenshot({ path: test.info().outputPath('chatgpt-home.png'), animations: 'disabled' });
 });

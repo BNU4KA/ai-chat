@@ -101,6 +101,11 @@ Google, then enter the personal OpenRouter key in the app. There is no shared op
 fallback. Set `TAVILY_API_KEY` to enable web search; optional services stay unavailable when
 unconfigured. Restart the processes after changing `.env`.
 
+Public image galleries are separately disabled by default. To enable them, apply
+migration `0017_ui_image_galleries.sql`, set `IMAGE_SEARCH_ENABLED=true` on the worker,
+and configure the Tavily key and the same private Supabase Storage bucket used for files.
+See [Generative UI image search](GENERATIVE_UI.md#gui-03-trusted-image-search) for limits and behavior.
+
 On a physical phone use the development machine's LAN address for `EXPO_PUBLIC_API_URL`
 and add the required origins to `CLIENT_ORIGINS`. `localhost` on a phone is the phone itself.
 An HTTPS API is required for production.

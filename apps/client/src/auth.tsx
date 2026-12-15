@@ -1,5 +1,7 @@
 import { clearComposerDrafts } from './composer-drafts';
 import {clearDraftTransfer} from './draft-transfer';
+import { clearWidgetState } from './generative-ui/persistence';
+import { flushWidgetState } from './generative-ui/persistence-storage';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
@@ -22,7 +24,10 @@ export function AuthProvider({children}: {children: ReactNode}) {
       if (user.current !== undefined && user.current !== (next?.user.id ?? null)) {
         cache.clear();
         clearDraftTransfer();
-        if (user.current) clearComposerDrafts(user.current);
+        if (user.current) {
+          clearComposerDrafts(user.current);
+          clearWidgetState(user.current);
+        }
       }
       user.current = next?.user.id ?? null;
       setSession(next); setReady(true);
@@ -31,6 +36,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
     const {data} = supabase.auth.onAuthStateChange((_event, next) => {authEvent=true;update(next);});
     const subscription = AppState.addEventListener('change', (state) => {
       if (Platform.OS !== 'web') {
+        flushWidgetState();
         if (state === 'active') supabase?.auth.startAutoRefresh(); else supabase?.auth.stopAutoRefresh();
       }
     });
@@ -40,7 +46,10 @@ export function AuthProvider({children}: {children: ReactNode}) {
     const owner = user.current;
     cache.clear();
     clearDraftTransfer();
-    if (owner) clearComposerDrafts(owner);
+    if (owner) {
+      clearComposerDrafts(owner);
+      clearWidgetState(owner);
+    }
     if (supabase) await supabase.auth.signOut({scope: 'local'});
     setSession(null);
   }

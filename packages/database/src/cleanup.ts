@@ -1,4 +1,5 @@
 import { withWorker } from './pool.ts';
+import { galleryCleanup } from './ui-media.ts';
 
 export type RemoveObjects = (keys: string[]) => Promise<void>;
 
@@ -25,10 +26,11 @@ export async function purgeConversation(
       'select object_key,created_at from files where conversation_id = $1 and owner_id = $2',
       [conversationId, ownerId],
     );
+    const galleries = await galleryCleanup(tx, ownerId, conversationId);
     return {
-      keys: files.rows.map((row) => String(row.object_key)),
+      keys: [...files.rows.map((row) => String(row.object_key)), ...galleries.keys],
       expires: Math.max(
-        0,
+        galleries.expires,
         ...files.rows.map((row) => new Date(String(row.created_at)).getTime() + 2 * 60 * 60 * 1000),
       ),
     };
@@ -51,6 +53,13 @@ export async function purgeConversation(
     await tx.query(
       `delete from outbox where owner_id = $2 and topic = 'run.execute'
       and payload->>'runId' in (select id::text from runs where conversation_id = $1 and owner_id = $2)`,
+      args,
+    );
+    await tx.query(
+      `delete from outbox where owner_id = $2 and topic = 'image-gallery' and payload->>'id' in (
+         select g.id::text from ui_image_galleries g join messages m on m.id = g.message_id
+         where m.conversation_id = $1 and g.owner_id = $2
+       )`,
       args,
     );
     await tx.query(

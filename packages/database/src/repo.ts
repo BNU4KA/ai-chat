@@ -6,6 +6,9 @@ import {
   codePointLength,
   truncateCodePoints,
   type ToolGroup,
+  type WidgetActionRef,
+  uiDocumentSchema,
+  validateWidget,
 } from '@ai-chat/contracts';
 import { credentialAad } from './crypto.ts';
 import type { Tx } from './pool.ts';
@@ -56,14 +59,15 @@ function usageOf(value: unknown): UsageRow {
   };
 }
 
-async function lockProfile(tx: Tx, ownerId: string): Promise<void> {
+async function lockProfile(tx: Tx, ownerId: string): Promise<boolean> {
   const found = await tx.query(
-    'select id,deletion_requested_at from profiles where id = $1 for update',
+    'select id,deletion_requested_at,generative_ui from profiles where id = $1 for update',
     [ownerId],
   );
   if (!found.rowCount) throw new AppError(404, 'NOT_FOUND', 'Profile not found');
   if (found.rows[0]?.deletion_requested_at)
     throw new AppError(404, 'NOT_FOUND', 'Profile not found');
+  return found.rows[0]?.generative_ui === true;
 }
 
 export async function ensureProfile(
@@ -118,7 +122,13 @@ export async function getProfile(ownerId: string): Promise<Row> {
 export async function updateProfile(
   ownerId: string,
   version: number,
-  patch: { displayName?: string | null; theme?: string; timezone?: string; locale?: string },
+  patch: {
+    displayName?: string | null;
+    theme?: string;
+    timezone?: string;
+    locale?: string;
+    generativeUi?: boolean;
+  },
 ): Promise<Row> {
   return withOwner(ownerId, async (tx) => {
     const current = await tx.query('select * from profiles where id = $1 for update', [ownerId]);
@@ -132,7 +142,7 @@ export async function updateProfile(
     }
     const row = current.rows[0] as Row;
     const updated = await tx.query(
-      `update profiles set display_name = $2, theme = $3, timezone = $4, locale = $5,
+      `update profiles set display_name = $2, theme = $3, timezone = $4, locale = $5, generative_ui = $6,
          version = version + 1, updated_at = now()
        where id = $1 returning *`,
       [
@@ -141,6 +151,7 @@ export async function updateProfile(
         patch.theme ?? row.theme,
         patch.timezone ?? row.timezone,
         patch.locale ?? row.locale,
+        patch.generativeUi ?? row.generative_ui,
       ],
     );
     return updated.rows[0] as Row;
@@ -871,6 +882,7 @@ function messageFrom(row: Row, fileIds: string[], branch?: BranchInfo) {
     seq: String(row.seq),
     role: String(row.role) as 'user' | 'assistant',
     content: String(row.content),
+    ui: row.ui == null ? undefined : uiDocumentSchema.safeParse(row.ui).data,
     status: String(row.status) as 'pending' | 'complete' | 'partial' | 'failed' | 'cancelled',
     file_ids: fileIds,
     branch,
@@ -910,29 +922,27 @@ export async function createMessageRun(
     contextLength?: number | null;
     maxOutputTokens?: number | null;
     supportsTools?: boolean;
+    supportsResponseSchema?: boolean;
     googleSubject?: string;
     googleIntegrationId?: string;
     inputPrice?: string | null;
     outputPrice?: string | null;
     scheduleOccurrenceId?: string;
     reasoningEfforts?: string[];
+    widgetAction?: WidgetActionRef;
   },
 ): Promise<CreatedRun> {
-  if (!input.text.trim() && input.fileIds.length === 0) {
+  if (input.widgetAction && (input.text !== '' || input.fileIds.length > 0)) {
+    throw new AppError(422, 'VALIDATION_ERROR', 'A widget tool request cannot contain message text or attachments');
+  }
+  if (!input.widgetAction && !input.text.trim() && input.fileIds.length === 0) {
     throw new AppError(422, 'VALIDATION_ERROR', 'A message needs text or a ready file');
   }
   if (codePointLength(input.text) > LIMITS.messageCodePoints) {
     throw new AppError(422, 'VALIDATION_ERROR', 'Message is too long');
   }
   return withOwner(ownerId, async (tx) => {
-    const requestHash = sha256(
-      JSON.stringify({
-        conversationId,
-        clientMessageId: input.clientMessageId,
-        text: input.text,
-        fileIds: [...input.fileIds].sort(),
-      }),
-    );
+    const requestHash = messageRequestHash(conversationId, input);
     const replay = await claimIdempotency(
       tx,
       ownerId,
@@ -943,7 +953,7 @@ export async function createMessageRun(
     if (replay) {
       return { replayed: true, status: replay.status, body: replay.body as CreatedRun['body'] };
     }
-    await lockProfile(tx, ownerId);
+    const generativeUi = await lockProfile(tx, ownerId);
     if (input.scheduleOccurrenceId) {
       const occurrence = (
         await tx.query(
@@ -967,6 +977,43 @@ export async function createMessageRun(
     if (!conversation.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     const chat = conversation.rows[0] as Row;
     if (!chat.model_id) throw new AppError(422, 'VALIDATION_ERROR', 'Choose a model first');
+    let widgetDraft: {
+      args: unknown;
+      googleSubject: string;
+      googleIntegrationId: string;
+    } | undefined;
+    if (input.widgetAction) {
+      const { message_id, block_id, action_id } = input.widgetAction;
+      const origin = (
+        await tx.query(
+          `select ui from messages where id=$1 and owner_id=$2 and conversation_id=$3
+             and role='assistant' and status='complete' and id in (select active_message_ids($3))`,
+          [message_id, ownerId, conversationId],
+        )
+      ).rows[0];
+      const block = uiDocumentSchema.safeParse(origin?.ui).data?.blocks.find(({ id }) => id === block_id);
+      const action = block?.type === 'interactive' && validateWidget(block.props)
+        ? block.props.nodes.find(({ id }) => id === action_id)
+        : undefined;
+      if (action?.type !== 'create_mail_draft')
+        throw new AppError(404, 'NOT_FOUND', 'Widget action not found');
+      if (!(chat.enabled_tools as string[]).includes('gmail'))
+        throw new AppError(422, 'VALIDATION_ERROR', 'Enable Gmail in this conversation first');
+      const grant = (
+        await tx.query(
+          `select id,google_subject from integrations where owner_id=$1 and provider='google'
+             and status='connected' and capabilities->'gmail' = 'true'::jsonb`,
+          [ownerId],
+        )
+      ).rows[0];
+      if (!grant?.google_subject)
+        throw new AppError(422, 'INTEGRATION_REAUTH_REQUIRED', 'Connect Gmail in Settings');
+      widgetDraft = {
+        args: action.args,
+        googleSubject: String(grant.google_subject),
+        googleIntegrationId: String(grant.id),
+      };
+    }
     const busy = await tx.query(
       `select id from runs where conversation_id = $1 and status in ${ACTIVE}`,
       [conversationId],
@@ -1007,7 +1054,7 @@ export async function createMessageRun(
     await tx.query(
       `insert into messages (id, owner_id, conversation_id, seq, role, content, status, client_message_id)
        values ($1, $2, $3, $4, 'user', $5, 'complete', $6)`,
-      [userId, ownerId, conversationId, nextSeq, input.text, input.clientMessageId],
+      [userId, ownerId, conversationId, nextSeq, widgetDraft ? 'Requested review of a Gmail draft.' : input.text, input.clientMessageId],
     );
     await tx.query(
       `insert into messages (id, owner_id, conversation_id, seq, role, content, status)
@@ -1017,8 +1064,8 @@ export async function createMessageRun(
     const runInsert = await tx.query(
       `insert into runs (
          id, owner_id, conversation_id, user_message_id, assistant_message_id, attempt, status,
-         model_id, tool_snapshot, credential_version
-       ) values ($1, $2, $3, $4, $5, 1, 'queued', $6, $7::jsonb, $8) returning *`,
+         model_id, tool_snapshot, credential_version, checkpoint
+       ) values ($1, $2, $3, $4, $5, 1, 'queued', $6, $7::jsonb, $8, $9::jsonb) returning *`,
       [
         runId,
         ownerId,
@@ -1027,13 +1074,14 @@ export async function createMessageRun(
         assistantId,
         chat.model_id,
         JSON.stringify({
-          groups: chat.enabled_tools,
+          groups: widgetDraft ? ['gmail'] : chat.enabled_tools,
           model_id: chat.model_id,
           contextLength: input.contextLength ?? null,
           maxOutputTokens: input.maxOutputTokens,
           supportsTools: input.supportsTools,
-          googleSubject: input.googleSubject,
-          googleIntegrationId: input.googleIntegrationId,
+          supportsResponseSchema: input.supportsResponseSchema,
+          googleSubject: widgetDraft?.googleSubject ?? input.googleSubject,
+          googleIntegrationId: widgetDraft?.googleIntegrationId ?? input.googleIntegrationId,
           inputPrice: input.inputPrice,
           outputPrice: input.outputPrice,
           budgetUsd: chat.budget_usd,
@@ -1042,10 +1090,16 @@ export async function createMessageRun(
               ? String(chat.reasoning_effort)
               : null,
           researchMode: chat.research_mode,
+          generativeUi,
           keySource: runKey.source,
           managedKeyId: runKey.managedKeyId,
+          widgetTool: widgetDraft ? 'create_mail_draft' : undefined,
+          widgetAction: input.widgetAction,
         }),
         runKey.version,
+        JSON.stringify(widgetDraft ? {
+          pendingCalls: [{ id: 'widget-draft', name: 'create_mail_draft', arguments: JSON.stringify(widgetDraft.args) }],
+        } : {}),
       ],
     );
     await tx.query(`update messages set run_id = $2 where id = any($1::uuid[])`, [
@@ -1161,7 +1215,7 @@ export async function listRuns(ownerId: string, conversationId: string, limit: n
 }
 
 export async function getSnapshot(ownerId: string, runId: string) {
-  return withOwner(ownerId, async (tx) => loadSnapshot(tx, runId));
+  return withOwner(ownerId, (tx) => loadSnapshot(tx, runId), true);
 }
 
 async function loadSnapshot(tx: Tx, runId: string) {
@@ -1425,6 +1479,7 @@ export async function decideApproval(
 type AttemptModelMeta = {
   contextLength: number | null;
   maxOutputTokens?: number | null;
+  supportsResponseSchema?: boolean;
   googleSubject?: string;
   googleIntegrationId?: string;
   inputPrice?: string | null;
@@ -1436,6 +1491,7 @@ async function startAttempt(
   ownerId: string,
   user: Row,
   chat: Row,
+  generativeUi: boolean,
   modelMeta?: AttemptModelMeta,
 ) {
   const activeUser = await tx.query(
@@ -1479,6 +1535,7 @@ async function startAttempt(
         ...modelMeta,
         budgetUsd: chat.budget_usd,
         researchMode: chat.research_mode,
+        generativeUi,
         keySource: runKey.source,
         managedKeyId: runKey.managedKeyId,
       }),
@@ -1514,7 +1571,7 @@ export async function editMessage(
       requestHash,
     );
     if (replay) return { replayed: true, status: replay.status, body: replay.body };
-    await lockProfile(tx, ownerId);
+    const generativeUi = await lockProfile(tx, ownerId);
     await takeRate(tx, ownerId, 'runs', 'minute', LIMITS.runsPerMinute);
     const message = await tx.query(
       `select * from messages where id = $1 and id in (select active_message_ids(conversation_id)) for update`,
@@ -1571,7 +1628,7 @@ export async function editMessage(
     const user = (
       await tx.query('select * from messages where id = $1', [editedId])
     ).rows[0] as Row;
-    const body = await startAttempt(tx, ownerId, user, conversation.rows[0] as Row, modelMeta);
+    const body = await startAttempt(tx, ownerId, user, conversation.rows[0] as Row, generativeUi, modelMeta);
     await finishIdempotency(tx, ownerId, 'POST /messages/edit', idempotencyKey, 202, body);
     return { replayed: false, status: 202, body };
   });
@@ -1706,7 +1763,7 @@ export async function retryMessage(
       requestHash,
     );
     if (replay) return { replayed: true, status: replay.status, body: replay.body };
-    await lockProfile(tx, ownerId);
+    const generativeUi = await lockProfile(tx, ownerId);
     await takeRate(tx, ownerId, 'runs', 'minute', LIMITS.runsPerMinute);
     const message = await tx.query(`select * from messages where id = $1 for update`, [messageId]);
     if (!message.rowCount || message.rows[0]?.role !== 'user') {
@@ -1740,7 +1797,7 @@ export async function retryMessage(
     ) {
       throw new AppError(422, 'VALIDATION_ERROR', 'Wait until the previous run finishes');
     }
-    const body = await startAttempt(tx, ownerId, user, conversation.rows[0] as Row, modelMeta);
+    const body = await startAttempt(tx, ownerId, user, conversation.rows[0] as Row, generativeUi, modelMeta);
     await finishIdempotency(tx, ownerId, 'POST /messages/retry', idempotencyKey, 202, body);
     return { replayed: false, status: 202, body };
   });
@@ -1866,7 +1923,7 @@ async function cancelKeyRuns(tx: Tx, owner: string, version: number) {
 
 export function messageRequestHash(
   conversationId: string,
-  input: { clientMessageId: string; text: string; fileIds: string[] },
+  input: { clientMessageId: string; text: string; fileIds: string[]; widgetAction?: WidgetActionRef },
 ) {
   return sha256(
     JSON.stringify({
@@ -1874,6 +1931,9 @@ export function messageRequestHash(
       clientMessageId: input.clientMessageId,
       text: input.text,
       fileIds: [...input.fileIds].sort(),
+      widgetAction: input.widgetAction && [
+        input.widgetAction.message_id, input.widgetAction.block_id, input.widgetAction.action_id,
+      ],
     }),
   );
 }

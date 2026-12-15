@@ -227,8 +227,11 @@ function MessageRowView({
           ) : (
             <LiveMessageContent
               runId={runId}
+              scope={`${message.conversation_id}:${message.id}`}
               text={message.content}
+              ui={message.ui}
               pending={pending}
+              actionsEnabled={message.status === 'complete'}
               onCitation={runId ? citation : undefined}
             />
           )}

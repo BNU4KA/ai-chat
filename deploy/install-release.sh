@@ -7,6 +7,10 @@ release=${2:?Pass a unique release ID}
 if [[ ! ${release} =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then echo 'Invalid release ID.' >&2; exit 1; fi
 command -v caddy >/dev/null
 [[ -s /etc/ai-chat/server.env && -s /etc/ai-chat/supabase-ca.crt ]]
+if [[ ! -s /etc/caddy/conf.d/ai-chat-origin.conf ]]; then
+  echo 'Set the exact Supabase origin in /etc/caddy/conf.d/ai-chat-origin.conf (see docs/DEPLOYMENT.md).' >&2
+  exit 1
+fi
 [[ -x /opt/ai-chat/toolchain/node/bin/node && -x /opt/ai-chat/toolchain/pnpm/bin/pnpm ]]
 if ! id aichat >/dev/null 2>&1; then useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin aichat; fi
 install -d -m 0755 /opt/ai-chat /opt/ai-chat/releases /srv/ai-chat /srv/ai-chat/releases

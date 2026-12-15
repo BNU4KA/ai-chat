@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { probeOpenRouterUi } from '../../../scripts/probe-openrouter-ui.ts';
 import { createOpenRouterModel, fetchModelCatalog } from './openrouter.ts';
 
 async function complete(sse: string, onDelta: (text: string) => Promise<void> = async () => {}) {
@@ -53,6 +54,77 @@ it('decodes CRLF, comments, Unicode, and terminal accounting frames', async () =
   );
   expect(result.text).toBe('Hello 🌍');
   expect(result.usage.input_tokens).toBe(2);
+});
+
+it('compares identical prompts with and without the UI catalog using streamed usage', async () => {
+  const requests: { model: string; messages: { content: string }[] }[] = [];
+  const model = createOpenRouterModel(async (_url, init) => {
+    const request = JSON.parse(String(init?.body)) as (typeof requests)[number];
+    requests.push(request);
+    const rich = requests.length === 4;
+    const chunks = rich
+      ? [
+          'Start\n<u',
+          'i>{"type":"comparison_table","props":{"headers":["Name","Setup"],"rows":[["SQLite","Local"]]}}</ui>\n',
+          '<ui>invalid</ui>\nEnd',
+        ]
+      : ['Plain Markdown'];
+    const events = chunks.map((content) => ({ choices: [{ delta: { content } }] }));
+    return new Response(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') +
+        `data: {"usage":{"prompt_tokens":${rich ? 42 : 10},"completion_tokens":12}}\n\n` +
+        'data: [DONE]\n\n',
+    );
+  });
+  const samples = [];
+  for await (const sample of probeOpenRouterUi(model, 'synthetic', 'synthetic/model')) {
+    samples.push(sample);
+  }
+  expect(requests.map((request) => request.model)).toEqual(Array(4).fill('synthetic/model'));
+  for (const [off, on] of [[requests[0]!, requests[1]!], [requests[2]!, requests[3]!]]) {
+    expect(on.messages.slice(1)).toEqual(off.messages.slice(1));
+    expect(off.messages[0]?.content).not.toContain('Block schemas:');
+    expect(on.messages[0]?.content).toContain('Block schemas:');
+  }
+  expect(samples.slice(0, 3).map((sample) => sample.blocks)).toEqual([[], [], []]);
+  expect(samples[3]).toMatchObject({
+    generativeUi: true,
+    blocks: ['comparison_table'],
+    blocksBeforeEnd: 1,
+    hasText: true,
+    invalidFrames: 1,
+    input_tokens: 42,
+    output_tokens: 12,
+    extra_input_tokens: 32,
+    extra_output_tokens: 0,
+  });
+});
+
+it('requests strict streaming JSON only in structured mode without a second request', async () => {
+  const requests: Record<string, unknown>[] = [];
+  const model = createOpenRouterModel(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    if (requests.length === 2) return new Response('', { status: 400 });
+    return new Response('data: {"choices":[{"delta":{"content":"Text"}}]}\n\ndata: [DONE]\n\n');
+  });
+  const samples = probeOpenRouterUi(model, 'synthetic', 'synthetic/model', {
+    supportsResponseSchema: true,
+  });
+  expect((await samples.next()).value).toMatchObject({ mode: 'markdown' });
+  await expect(samples.next()).rejects.toMatchObject({ code: 'PROVIDER_ERROR', submitted: true });
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).not.toHaveProperty('response_format');
+  expect(requests[1]).toMatchObject({
+    stream: true,
+    provider: { require_parameters: true },
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        strict: true,
+        schema: { required: ['segments'] },
+      },
+    },
+  });
 });
 
 it('uses provider input modalities to distinguish photo-capable models', async () => {

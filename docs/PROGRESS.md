@@ -1521,3 +1521,528 @@ Checks: `pnpm --filter @ai-chat/client typecheck` passed; `vitest` `apps/client/
 Owner report: sending while a file was still loading showed an optimistic message without the file, then "Wait until every attachment is ready".
 
 Fix: attach/paste/drop always uploads into a chat (creates one on home); Send stays disabled while uploading or any selected file is not `ready`; Enter/suggestions respect the same gate; the optimistic user bubble is only shown after files are ready (with a short ready poll before POST).
+
+## GUI-01 — Opt-in streamed Generative UI — 2026-12-15 (local)
+
+Settings → General adds a synchronized Generative UI switch, off by default. A run
+pins the current preference; disabled runs do not send a UI catalog. Enabled runs
+can mix Markdown, validated comparison tables, and inert highlighted code before
+generation completes. Ordered blocks and stable IDs are persisted separately from
+the legacy Markdown projection. Invalid model frames render as a readable fallback.
+Run snapshots use a consistent database view of content and the SSE cursor; the
+client rejects stale snapshots, deduplicates replay, and reconnects on sequence gaps.
+
+Verification on macOS, Node 24.2.0: `pnpm typecheck`, `pnpm lint`, `pnpm test`
+(89), `pnpm test:integration` (68 against disposable PostgreSQL 15.20), and
+`pnpm build` passed.
+`pnpm test:e2e --grep 'Generative UI|Markdown preserves table columns|settings expose'`
+passed all six cases, covering the switch, incremental blocks, duplicate events, reconnect, history after
+disabling, Markdown, and the settings dialog on desktop and mobile web. The two
+other targeted scenarios (persisted answer and reply suggestions) failed with
+the same assertions on both the working copy and clean `3379b47` in both browser
+projects. No live model or native-device check was run.
+
+Apply `0016_generative_ui.sql` before updating API and worker. No new external
+credentials are required for GUI-01. Nothing was deployed. Next: GUI-02, recursive
+composition and local interactive state; later phases cover local model routing,
+media, and release verification.
+
+GUI-01 follow-up: a failed preference save no longer restores a stale profile over
+another successful save. Structured widgets reveal preceding Markdown in full before
+display, and the settings switch exposes its token-use description to assistive
+technology. Query structural sharing is retained while rejecting stale SSE snapshots.
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (89), and `pnpm build` passed.
+`pnpm test:e2e --grep 'Generative UI|Markdown preserves table columns|settings expose|Russian auto locale'`
+passed all 10 cases on desktop and mobile web, including a delayed theme conflict
+and persisted locale changes. The native accessibility hint was not device-tested.
+
+## GUI-02A — Local interactive widgets and diagrams — 2026-12-15 (local)
+
+The opt-in catalog now supports nested interactive blocks with bounded state,
+derived expressions, controls, atomic local transitions, progress, and reactive
+bar/line/area charts. Six diagram presets use automatic layout and trusted SVG
+primitives. The development-only `/ui-playground` demonstrates a calculator,
+simulator, quiz, checklist, and diagrams. The same version 1 document streams
+and persists through the existing pipeline; no new dependencies, migration, or
+credentials are needed beyond GUI-01. In web, inputs restore after reload in the
+same tab; native inputs are in-memory only.
+
+Verification on macOS: `pnpm typecheck`, `pnpm lint`, `pnpm test` (95),
+`pnpm build`, and `git diff --check` passed. `pnpm test:integration` passed 68
+tests on disposable PostgreSQL 15.20, including persisted interactive SSE
+blocks. `pnpm test:e2e --grep 'Generative UI|Markdown preserves table columns'`
+passed all 10 targeted tests on desktop and mobile web, covering streaming,
+compatibility, local updates, reload, and the playground. No native device,
+live model, or production checks ran. Nothing was deployed.
+
+Next: finish GUI-02 coverage for additional primitives and persistent native
+inputs before GUI-03 model routing, backend actions, and media.
+
+GUI-02A follow-up: sliders share endpoint-aware stops across platforms; deleted
+conversations clear widget state and leave the active view before list refresh.
+Charts preserve missing categories and break line and area paths at gaps.
+Parallel diagram edges use separate lanes, and the text alternative includes
+isolated nodes. No configuration or migration changes.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (97), `pnpm build`, and
+`git diff --check` passed on macOS. The Playwright filter
+`Generative UI|deleting a conversation removes|Markdown preserves table columns`
+passed all 12 cases on desktop and mobile web. Native-device testing remains open.
+
+## GUI-02B — Native widget input persistence — 2026-12-15 (local)
+
+iOS and Android now save bounded, account-scoped widget inputs in the app document
+directory using the installed Expo filesystem package. Writes coalesce during
+interaction and flush when the app leaves the foreground. Relaunch revalidates
+saved values; deletion and account changes clear the affected values and cancel
+pending writes. Web retains its existing reload-in-tab behavior. No dependencies,
+backend changes, migration, or credentials are required.
+
+The native adapter unit test uses a mock filesystem to verify coalescing, reload,
+interrupted replacement, size limits, isolation, and deletion. On macOS,
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (98), `pnpm build`, and `git diff --check`
+passed. `pnpm test:e2e --grep 'Generative UI|deleting a conversation removes'` passed
+all 10 desktop and mobile web cases. Expo JavaScript exports for `ios` and `android`
+passed; an installed app relaunch on a simulator or physical device was not tested.
+
+Next: extend the GUI-02 component catalog and cover native relaunch on-device.
+Cross-device widget-state sync remains out of this increment.
+
+GUI-02B follow-up: native storage no longer replaces the active file. It writes
+the other generation and restores the newest valid one. Cleanup commits a
+snapshot without the deleted inputs before purging the previous generation.
+Failed writes and purges retry with bounded delays and on app-state changes.
+An unreadable store is distinguished from an empty store during cleanup; when
+conversation-scoped filtering is impossible, it attempts to clear that account's
+local widget state. Persistent filesystem failure can still prevent durable cleanup.
+After the follow-up, `pnpm typecheck`, `pnpm lint`, `pnpm test` (98), `pnpm build`,
+`git diff --check`, the 10 targeted browser tests, and both native Expo JS exports
+passed again. The native storage test injects write, read, and deletion failures.
+
+## GUI-02C — Exact numeric input and single choice — 2026-12-15 (local)
+
+The version 1 catalog adds `number_input` and `choice`. Numeric drafts stay
+transient and commit validated values on blur or submit. Choice fields enforce
+the declared values for user actions, button transitions, and restored state.
+The playground calculator uses a service fee and budget selector to update its
+chart and conditional warning without another model call. No migration,
+dependency, or external configuration changes.
+
+On macOS, `pnpm typecheck`, `pnpm lint`, `pnpm test` (99), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL 15.20; the streamed controls round-trip with the version 1 document.
+`pnpm test:e2e --grep 'Generative UI|deleting a conversation removes'` passed 10
+desktop/mobile-web cases including invalid numeric input, local chart updates,
+and reload. Expo JS exports for iOS and Android passed. Installed app and live
+model behavior were not exercised.
+
+Next: expand GUI-02 composition and tabular components and verify the native
+workflow on-device before marking the phase complete.
+
+GUI-02C follow-up: reset also clears numeric drafts and validation feedback.
+Numeric commits from a pre-reset input are ignored, even if blur arrives late.
+Selecting an already active choice is a no-op and does not add a log entry.
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (99), `pnpm build`, and
+`git diff --check` passed. The calculator and playground filter passed all
+four desktop/mobile-web tests, and both native Expo JS exports passed.
+
+## GUI-02D — Reactive tables and adaptive groups — 2026-12-16 (local)
+
+The version 1 catalog adds `data_table` nodes with literal and computed cells,
+and optional two-column group layout that stacks in narrower containers.
+The playground calculator updates its cost breakdown with local inputs.
+Tables reuse the existing text-escaped Markdown renderer, give the table a
+specific accessible name, and preserve the saved widget summary for older
+clients. No migration, dependency, or external configuration changes.
+
+On macOS, `pnpm typecheck`, `pnpm lint`, `pnpm test` (100), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL 15.20, including SSE and storage round-trip for the updated widget.
+`pnpm test:e2e --grep 'Generative UI|deleting a conversation removes|Markdown preserves table columns'`
+passed all 12 desktop/mobile-web cases, with bound cells, inert markup, both
+layout modes, and Markdown compatibility. Expo JavaScript exports for iOS and
+Android passed; installed app and live model behavior were not exercised.
+
+Next: extend composition with tabs and accordions, and verify device behavior.
+
+## GUI-02E — Tabs and accordion sections — 2026-12-16 (local)
+
+The version 1 catalog now supports `tabs` and `accordion` group layouts with
+bounded, labeled section groups. The calculator demonstrates a live breakdown
+tab and nested calculation notes. Web tabs use roving focus and arrow, Home,
+and End keys; accordion buttons expose their expanded state. Hidden panels stay
+mounted, retaining widget inputs and local navigation when revisited. No
+dependencies, migration, or external configuration changes.
+
+On macOS, `pnpm typecheck`, `pnpm lint`, `pnpm test` (101), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL 15.20 and verified navigation groups in the stored SSE document.
+`pnpm test:e2e --grep 'Generative UI|deleting a conversation removes|Markdown preserves table columns'`
+passed all 12 desktop/mobile-web cases, including keyboard focus, collapsed
+panel visibility, and preservation of calculator and accordion state. Expo
+JavaScript exports for iOS and Android passed; installed app and live model
+behavior were not exercised.
+
+Next: bounded data iteration and native device verification for GUI-02.
+
+GUI-02D follow-up: Markdown table scrollers are keyboard-focusable on web, and
+column sizing uses rendered inline token text instead of Markdown escapes.
+Reactive tables reject whitespace-only labels and headers but allow empty cells.
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (101), `pnpm build`, and
+`git diff --check` passed. The calculator and Markdown table filter passed four
+desktop/mobile-web tests, including actual arrow-key scrolling and column width.
+Safari and native screen readers were not independently exercised.
+
+GUI-02E follow-up: when a selected tab is removed by a condition, the fallback
+selection is retained if the removed tab returns. Web focus moves to the fallback
+tab only when the focused control belonged to the removed tab or panel.
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (101), `pnpm build`, and `git diff --check`
+passed. The calculator and playground filter passed all four desktop/mobile-web
+tests, including removal and restoration of the active section. Both Expo native
+JS exports passed; native-device focus behavior was not verified.
+
+## GUI-02F — Bounded row templates — 2026-12-16 (local)
+
+The version 1 catalog now supports `repeat`: up to eight labeled rows share a
+read-only template. Row bindings are private to each template copy and never
+shadow or enter persisted widget state. Widget inputs can filter rows and
+recompute their metrics without a model call. Validation rejects nested
+repeats and editable descendants, and limits expansion to 96 rendered nodes.
+The playground demonstrates plan prices that react to seat count and an
+archived-plan switch.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (102), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests against
+disposable local PostgreSQL, including model-output parsing, event emission,
+and structured message history with a `repeat` node. The
+`pnpm test:e2e --grep 'Generative UI|deleting a conversation removes|Markdown preserves table columns'`
+filter passed 12 tests in Chromium across desktop and mobile-web projects,
+including keyboard input, row filtering, and local recalculation. Expo `export --platform
+ios --platform android` passed for both JS bundles; installed-app relaunch
+and live model generation were not verified.
+
+GUI-02F accessibility follow-up: the empty filter result updates an existing
+polite live region without moving focus. iOS queues the announcement only when
+the containing sections are visible. Typecheck, lint, 102 unit tests, the web
+build, and both native JS exports passed. The
+`pnpm test:e2e --grep 'Generative UI playground|Generative UI calculator'` filter
+passed four desktop/mobile-web tests, including the empty status and retained
+focus. Native screen-reader announcements were not tested on a device.
+
+Next: extend the remaining GUI-02 catalog and verify state restoration on
+native relaunch. GUI-03 provider and media integration and GUI-04 release
+verification remain open.
+
+## GUI-02G — Reactive scatter charts — 2026-12-16 (local)
+
+Scatter points bind both coordinates to validated widget expressions. The
+renderer plots numeric pairs with trusted SVG primitives and lists coordinates
+as text. Invalid coordinate values do not produce dots. Existing category
+charts keep their original shape. The playground demonstrates a slider that
+updates the plotted order estimate without a model call.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (103), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including structured stream and history persistence of scatter
+points. The Generative UI, conversation deletion and Markdown table Playwright
+filter passed 12 tests in Chromium (desktop/mobile web), including live
+coordinate changes. Expo `export --platform ios --platform android` passed.
+An iOS simulator booted, but the AI Chat development build was not installed;
+the signed-in relaunch scenario was not exercised. No live model call was made.
+
+GUI-02G follow-up: the playground regression asserts the plotted movement on
+both axes. The scatter example remains separate from the calculator fixture.
+The playground and calculator filter passed four desktop/mobile-web tests.
+
+Next: extend the chart catalog with pie charts and heatmaps, and exercise
+native relaunch with an installed development build and a synthetic session.
+
+## GUI-02H — Pie charts and heatmaps — 2026-12-16 (local)
+
+The chart catalog now supports `pie` with up to eight distinct parts and
+`heatmap` with up to four rows and four columns. Both bind to local state.
+The playground demonstrates changing pie shares and heatmap intensities,
+preserving numeric text, and displaying missing heatmap cells explicitly.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (104), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including both chart styles in streamed and saved UI. The
+Generative UI, conversation deletion and Markdown table Playwright filter
+passed 12 tests in Chromium (desktop/mobile web), including changing sector
+geometry, a single-slice circle, and changing heatmap cell text and shading.
+Expo `export --platform ios --platform android` passed. Installed-app relaunch
+and native assistive technology remain unverified; no live provider was used.
+
+GUI-02H follow-up: pie sectors use two arcs to preserve near-full sectors at
+native SVG precision, and long legend labels can shrink beside their swatches.
+Native heatmap cells carry row and column names in their accessibility labels.
+Blank and whitespace-padded category names are rejected. Typecheck, lint,
+104 unit tests, 68 integration tests, the web build, and both native JS exports
+passed. The playground and calculator filter passed four desktop/mobile-web
+tests. Native screen-reader behavior was not verified on a device.
+
+Next: extend the remaining GUI-02 content and developer component catalog and
+verify native relaunch with a development build and a synthetic session.
+
+## GUI-02I — Developer artifacts — 2026-12-16 (local)
+
+The standalone V1 `developer` block renders JSON, a unified diff, or inert
+terminal output through the existing copyable code surface. The JSON formatter
+preserves numeric precision, key order, duplicate keys, and literal escapes.
+Validation bounds source, output, nesting and tokens, rejects unsupported
+controls, and preserves a fenced fallback. The playground covers all three
+kinds. No artifact can run commands, scripts, or tools.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (105), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including a formatted developer block in streamed and saved UI.
+The Generative UI, conversation deletion and Markdown table Playwright filter
+passed 12 tests in Chromium (desktop/mobile web); the final diff-renderer
+change was additionally covered by four playground/calculator tests.
+Expo `export --platform ios --platform android` passed. Native relaunch
+and live model generation were not verified.
+
+GUI-02I follow-up: structured artifacts render and copy the normalized source
+directly, preserving trailing whitespace and line breaks. Unified diff coloring
+tracks hunk line counts so changes that resemble file headers retain their
+addition or removal color. Typecheck, lint, 105 unit tests, the web build, and
+both native JS exports passed. Four desktop/mobile-web playground and
+calculator tests passed, including exact Chromium clipboard contents and hunk
+colors.
+
+Next: add the remaining GUI-02 developer components, including file trees and
+a non-executing editor, and verify native relaunch.
+
+## GUI-02J — File trees and local editor — 2026-12-16 (local)
+
+The `file_tree` block shows a bounded hierarchy with keyboard-operable folder
+disclosures, inert file names, and a fenced Markdown outline. It cannot access
+a filesystem. The `developer` editor provides copy and reset for a transient
+plain-text draft; editing cannot run code, change the stored message, or make
+a model request. The playground demonstrates both blocks.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (106), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including both new blocks in the stream and stored history. The
+Generative UI, conversation deletion and Markdown table Playwright filter
+passed 12 tests in Chromium (desktop/mobile web), including nested folder
+visibility, exact editor clipboard contents, reset and restoration of the
+original source after reload. Expo `export --platform ios --platform android`
+passed; installed-app relaunch remains unverified.
+
+GUI-02J follow-up: the shared file-tree schema now rejects invalid hierarchies
+at model parsing, SSE ingestion, and history loading. Chat suspends automatic
+scroll-to-end while a widget editor is focused and restores normal follow
+behavior on blur or unmount. Typecheck, lint, 106 unit tests, 68 integration
+tests, the web build, and both native JS exports passed. Four targeted
+desktop/mobile-web tests passed, including streaming new blocks while the
+focused editor stays visible and retains its draft. Native keyboard behavior
+was not tested on a device.
+
+Next: extend the reusable content and form controls in GUI-02 and verify
+native relaunch. GUI-03 providers and media remain open.
+
+## GUI-02K — Composable content — 2026-12-16 (local)
+
+Widget text supports headings, paragraphs, quotes and captions. Ordered and
+unordered lists, dividers and literal rich-text spans compose with groups,
+repeat templates and visibility conditions. The release guide in the
+playground combines these primitives with a toggle that reveals a note.
+Model strings are rendered as text and cannot introduce HTML or links.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (107), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including streamed and persisted widgets with content nodes. The
+Generative UI, conversation deletion and Markdown table Playwright filter
+passed 12 tests in Chromium (desktop/mobile web), including semantics,
+formatting, literal markup and conditional visibility. Expo exports for iOS
+and Android passed; native screen-reader and relaunch tests remain outstanding.
+
+GUI-02K follow-up: web widget titles and subheadings expose levels two and
+three; ordered and unordered lists use native HTML list elements. Blank
+headings fail the shared schema without changing existing paragraph behavior.
+Typecheck, lint, 107 unit tests, 68 integration tests, the web build, and both
+native JS exports passed. Four targeted desktop/mobile-web tests passed,
+including heading levels and ordered-list markup.
+
+Next: extend form controls and verify native relaunch.
+
+## GUI-02L — Transient form inputs — 2026-12-16 (local)
+
+The `text_input` node binds to a bounded `text` field and supports single-line
+and multiline entry. Expressions compare strings with `eq` or count UTF-16
+units with `length`; other numeric operators do not coerce strings. Drafts are
+never persisted, restored, logged, or sent to the model. The release brief in
+the playground demonstrates reactive feedback and reset. The code editor,
+numeric input and text input share focus protection in a streaming chat.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (108), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including text field definitions in streamed and saved UI. The
+Generative UI, conversation deletion and Markdown table Playwright filter
+passed 12 tests in Chromium (desktop/mobile web), including live multiline
+input, conditional feedback and reset. Expo iOS and Android JS exports passed.
+Native keyboard and installed-app relaunch behavior were not verified.
+
+GUI-02L follow-up: reset replaces the text input instance so delayed events
+from the previous input cannot restore the draft. Model button actions that
+write any persisted field cannot depend on transient text directly or via
+derived values, enabled conditions, or ancestor visibility. Typecheck, lint,
+109 unit tests, 68 integration tests, the web build, and both native JS exports
+passed. Four desktop/mobile-web tests passed, including replacement of the
+input element after reset. Late native events were not reproduced on a device.
+
+Next: extend choice and date controls and verify native relaunch.
+
+## GUI-02M — Select, checkbox, and date controls — 2026-12-16 (local)
+
+Choice fields can use a select instead of radios, and boolean fields can use a
+checkbox instead of a switch. Web uses native HTML select and checkbox
+elements. The date field uses a bounded Gregorian calendar with date-only UTC
+arithmetic, leap-day validation, and no calendar or backend access. Selected
+dates are transient, like text fields, and are not logged or restored.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (110), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including date and select definitions in streaming and history.
+The Generative UI, conversation deletion and Markdown table Playwright filter
+passed 12 tests in Chromium (desktop/mobile web), including keyboard checkbox
+activation, changing the select, leap day, date boundaries and reset. Both
+Expo native JS exports passed. Native interaction and relaunch remain
+unverified on an installed build.
+
+GUI-02M follow-up: transient conditions cannot gate controls that change or
+reset persisted inputs. The selected date exposes a pressed state on web.
+Hidden widget panels release scroll suppression, and the web calendar
+releases it when focus leaves the open control. Typecheck, lint, 110 unit
+tests, 68 integration tests, the web build, and both native JS exports passed.
+Six targeted desktop/mobile-web tests passed, including exposing the selected
+day and resuming stream following after blur. Native screen-reader behavior
+was not verified on a device.
+
+Next: extend the remaining structured data primitives and open GUI-03 for
+provider routing and media integration.
+
+## GUI-02N — Structured facts, timelines, and badges — 2026-12-16 (local)
+
+The widget catalog now includes reactive named facts (`key_value`), descriptive
+status badges, and chronological timelines with an optional reactive
+step-by-step mode. The handover example combines these primitives with a slider:
+changing the step updates the facts, completion states, and status badge
+locally. All three primitives are allowed in bounded read-only repeats.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (111), `pnpm build`, and
+`git diff --check` passed. `pnpm test:integration` passed 68 tests on disposable
+PostgreSQL, including named facts and timeline definitions in streamed and saved
+widgets. The Generative UI, conversation deletion and Markdown table Playwright
+filter passed 14 tests in Chromium (desktop/mobile web), including current-step
+semantics and reactive values. Expo iOS and Android JS exports passed.
+Installed-app relaunch remains unverified.
+
+GUI-02N follow-up: named facts render selectable literal cells preserving
+whitespace and line breaks, with a level-three heading on web. A native
+timeline row presents its number, label, time, details and status as one
+accessibility element. Typecheck, lint, 111 unit tests, the web build and both
+native JS exports passed. Four targeted desktop/mobile-web tests passed,
+including exact multiline values and level-three headings. TalkBack and
+VoiceOver were not run on a device.
+
+Next: GUI-03 provider routing and media integration. Remaining custom vector
+visualization and native verification are tracked separately.
+
+## GUI-03A — OpenRouter usage probe — 2026-12-16 (local)
+
+Direct local model routes are deferred. The live probe compares paired
+synthetic prompts with the Generative UI catalog off and on, using the existing
+OpenRouter streaming adapter and UI frame decoder. It reports provider usage
+and whether valid blocks were decoded before the stream ended.
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (112), and `git diff --check` passed
+on Node 24.2.0 / pnpm 12.18.0. The new synthetic SSE test checks prompt parity,
+early decoding, invalid frames, and usage. Running
+`node --env-file-if-exists=.env scripts/probe-openrouter-ui.ts` exited 1
+with missing configuration and made no network calls. Live usage is blocked
+until an authorized sandbox key and explicit model are supplied. Native
+JSON-schema output was not added by this probe.
+
+Next: run the paired OpenRouter samples when configured; continue GUI-03
+with trusted image search and gallery delivery.
+
+## GUI-03B — Capability-aware OpenRouter streaming — 2026-12-16 (local)
+
+New runs pin whether the fresh model catalog advertises structured output.
+The worker negotiates JSON-schema or framed text before submission, accounts
+for the schema in the context and projected cost, and reduces the catalog or
+uses Markdown when context is tight. Complete structured records feed the
+same V1 validator and persisted SSE events as framed output. Existing tool
+calls and approvals are unchanged. Rejected or interrupted requests are not
+reissued in another format.
+
+The targeted Node 26.13.0 unit check
+`pnpm test packages/agent-runtime/src/structured-ui-stream.test.ts packages/integrations/src/openrouter.test.ts`
+passed all 18 tests. The live probe still exits before sending a request
+without an authorized key and model; live usage remains unverified.
+
+## GUI-03C / GUI-04 — Gallery delivery, reviewed actions, and release checks
+
+The worker can resolve a semantic gallery query through Tavily and stores
+sanitized previews in private Storage. History and SSE carry opaque IDs;
+the browser obtains signed image URLs on demand. A widget can submit a
+reviewed follow-up or form through the existing chat API, or request the
+existing exact-argument approval for a Gmail draft. The procedure does not
+send email. The diagram renderer accepts bounded typed vector shapes without
+raw SVG. The web deployment configuration includes an enforcing CSP.
+
+On Node 26.13.0, `pnpm test:integration` passed 71 tests on disposable
+PostgreSQL, including structured records committed mid-stream, gallery
+ownership, and the authorized widget intent. The production web export
+passed `node deploy/csp-smoke.mjs` in Chromium with synthetic OAuth callback,
+signed media and SSE. Staging has not been updated or verified with the new
+policy. Live OpenRouter and Tavily verification still needs authorized
+sandbox credentials.
+
+On Node 26.13.0, `pnpm typecheck`, `pnpm lint`, `pnpm test` (126),
+`pnpm build`, and `git diff --check` passed. The Generative UI, conversation
+deletion and Markdown Playwright filter covered 22 desktop/mobile-web cases:
+18 passed initially, three hit their overall timeout under build load, and
+one incorrectly assumed Chromium would make exactly one HTTP image request
+per signed URL. The fixture now tracks distinct URLs and consistently fails
+the first signing revision. All eight targeted gallery, calculator, vector,
+and playground cases passed on the rerun with `--timeout 90000`. The gallery
+and vector headings use level two on web, covered by the same rerun.
+
+`expo export --platform ios --platform android` passed on Node 26.13.0.
+The JS exports are not evidence of installed-app state restoration.
+
+The playground now previews both reviewed action types using a local handler
+that neither sends a chat message nor creates a Gmail draft. The two
+`pnpm test:e2e --timeout 90000 --grep 'Generative UI playground previews actions'`
+cases passed on desktop and mobile web; client typecheck and targeted ESLint
+passed after this addition.
+
+The installed iOS and Android debug apps both restored native widget state
+after a process restart: `quantity=7`, `price=25`, `fee=0`, `budget=50`.
+The fresh ARM64 Android debug build also passed an installed-app chat check
+on a Pixel Tablet API 35 emulator: rendered control handlers changed the
+quantity to `3`, and after `am force-stop` and `am start`, reopening the
+synthetic chat restored the quantity and `30 USD` total while the unsent
+composer draft was empty. Gestures and screen readers were not tested.
+On iOS 27.2 only the storage-adapter check passed; the installed build could
+not open the chat because `ExponentImagePicker` was missing. A fresh iOS
+debug build with the image picker linked is still needed for the chat check.
+
+GUI-03/04 review follow-up: gallery images have native accessibility labels
+without duplicate web image roles. The gallery keeps open previews during
+temporary status failures and removes them when access is denied. Gallery
+and action controls keep or restore keyboard focus, and reviewed follow-ups
+explain known model incompatibilities without disabling Gmail draft approval.
+On Node 26.13.0, `pnpm test` passed 126 tests. Targeted Playwright runs
+passed eight form, draft and playground cases, plus the two gallery cases
+after correcting the web image role, on desktop and mobile web.
+`node_modules/.bin/eslint .`,
+`node_modules/.bin/tsc --noEmit --project apps/client/tsconfig.json`, and
+`git diff --check` passed.
+
+Next: run the OpenRouter probe with a sandbox key, verify the live image
+provider with private Storage configured, and exercise the enforcing CSP
+on an authorized staging deployment.

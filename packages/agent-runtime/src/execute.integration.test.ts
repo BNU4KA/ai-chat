@@ -13,14 +13,17 @@ import {
   credentialAad,
   decideApproval,
   ensureProfile,
+  eventsAfter,
   getConversation,
   getPool,
   getSnapshot,
   lastFour,
+  listMessages,
   loadKeyring,
   migrate,
   saveOpenRouter,
   seal,
+  updateProfile,
   withOwner,
 } from '@ai-chat/database';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -106,6 +109,246 @@ it('stores reply suggestions separately and removes the block from a completed a
     return found.rows[0]?.suggestions;
   });
   expect(stored).toEqual(['Make it shorter', 'Add an example']);
+});
+
+it('commits structured OpenRouter segments incrementally without exposing transport JSON', async () => {
+  const owner = randomUUID();
+  const profile = await ensureProfile(owner, { displayName: 'UI', avatarUrl: null, timezone: 'UTC' });
+  const key = 'sk-or-test-key-structured';
+  const sealed = seal(loadKeyring(process.env.ENCRYPTION_KEYS), key, credentialAad(owner, 'openrouter', 1));
+  await saveOpenRouter(owner, 0, { ...sealed, lastFour: lastFour(key) });
+  await updateProfile(owner, Number(profile.version), { generativeUi: true });
+  const conversation = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
+  const created = await createMessageRun(owner, conversation.id, randomUUID(), {
+    clientMessageId: randomUUID(),
+    text: 'Show a comparison',
+    fileIds: [],
+    contextLength: 100_000,
+    supportsResponseSchema: true,
+  });
+  const runId = created.body.run.id;
+  await executeRun(runId, {
+    now: () => new Date(), ports: {}, loadKey: async () => ({ version: 1, apiKey: key }),
+    model: {
+      supportsResponseSchema: true,
+      async complete(request) {
+        expect(request.responseSchema).toMatchObject({ required: ['segments'] });
+        expect(request.tools.map(({ name }) => name)).toContain('ask_user');
+        const table = '<ui>{"type":"comparison_table","props":{"headers":["Option","Value"],"rows":[["A","1"]]}}</ui>';
+        const prefix = `{"segments":["Start\\n",${JSON.stringify(table)},`;
+        await request.onDelta(prefix);
+        const live = (await getSnapshot(owner, runId)).assistant_message;
+        expect(live.ui?.blocks.map(({ type }) => type)).toEqual(['markdown', 'comparison_table']);
+        expect(live.content).not.toContain('segments');
+        expect(live.content).not.toContain('<ui>');
+        await request.onDelta('"Done."]}');
+        return scriptedModel([{ text: '' }]).complete(request);
+      },
+    },
+  });
+  const finished = await getSnapshot(owner, runId);
+  expect(finished.run.status).toBe('completed');
+  expect(finished.assistant_message.content).toContain('Done.');
+});
+
+it('pins Generative UI per run and persists ordered blocks before the model completes', async () => {
+  const owner = randomUUID();
+  const profile = await ensureProfile(owner, { displayName: 'UI', avatarUrl: null, timezone: 'UTC' });
+  expect(profile.generative_ui).toBe(false);
+  const key = 'sk-or-test-key-generative';
+  const ring = loadKeyring(process.env.ENCRYPTION_KEYS);
+  const sealed = seal(ring, key, credentialAad(owner, 'openrouter', 1));
+  await saveOpenRouter(owner, 0, { ...sealed, lastFour: lastFour(key) });
+  const conversation = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
+  const makeRun = () => createMessageRun(owner, conversation.id, randomUUID(), {
+    clientMessageId: randomUUID(),
+    text: 'Compare the options',
+    fileIds: [],
+    contextLength: 100_000,
+  });
+  const loadKey = async () => ({ version: 1, apiKey: key });
+  const disabled = await makeRun();
+  const enabled = await updateProfile(owner, Number(profile.version), { generativeUi: true });
+  const plain = scriptedModel([{ text: 'Plain reply.' }]);
+  await executeRun(disabled.body.run.id, {
+    now: () => new Date(), ports: {}, loadKey,
+    model: {
+      async complete(request) {
+        expect(JSON.stringify(request.messages)).not.toContain('Block schemas:');
+        return plain.complete(request);
+      },
+    },
+  });
+  expect((await getSnapshot(owner, disabled.body.run.id)).assistant_message.ui).toBeUndefined();
+
+  const active = await makeRun();
+  const runId = active.body.run.id;
+  await updateProfile(owner, Number(enabled.version), { generativeUi: false });
+  const initial = 'Comparison:\n<ui>{"type":"comparison_table","props":{"headers":["Option","Value"],"rows":[["A","1"]]}}</ui>\n';
+  const controls = {
+    title: 'Cost settings',
+    summary: 'Set a service fee and select a budget.',
+    state: [
+      { key: 'fee', type: 'number', initial: 0, min: 0, max: 100 },
+      { key: 'notes', type: 'text', initial: '', multiline: true, maxLength: 80 },
+      { key: 'start_date', type: 'date', min: '2024-02-28', max: '2024-03-01', initial: '2024-02-29' },
+      { key: 'budget', type: 'choice', initial: 50, options: [
+        { value: 50, label: 'Standard' },
+        { value: 100, label: 'Extended' },
+      ] },
+    ],
+    nodes: [
+      { id: 'costs', type: 'group', layout: 'tabs', label: 'Cost settings' },
+      { id: 'settings', parent: 'costs', type: 'group', layout: 'columns', label: 'Inputs' },
+      { id: 'fee_input', parent: 'settings', type: 'number_input', label: 'Service fee', key: 'fee' },
+      { id: 'budget_input', parent: 'settings', type: 'choice', appearance: 'select', label: 'Budget', key: 'budget' },
+      { id: 'notes_input', parent: 'settings', type: 'text_input', label: 'Budget notes', key: 'notes' },
+      { id: 'date_input', parent: 'settings', type: 'date_input', label: 'Start date', key: 'start_date' },
+      { id: 'results', parent: 'costs', type: 'group', label: 'Results', layout: 'accordion' },
+      { id: 'breakdown', parent: 'results', type: 'group', label: 'Breakdown' },
+      { id: 'result_title', parent: 'breakdown', type: 'text', appearance: 'heading', text: 'Examples' },
+      { id: 'result_steps', parent: 'breakdown', type: 'list', ordered: true, items: ['Review the costs.'] },
+      {
+        id: 'facts',
+        parent: 'breakdown',
+        type: 'key_value',
+        label: 'Facts',
+        items: [{ label: 'Budget', value: [{ type: 'read', key: 'budget' }] }],
+      },
+      {
+        id: 'cost_history',
+        parent: 'breakdown',
+        type: 'timeline',
+        label: 'Cost history',
+        items: [{ id: 'baseline', label: 'Budget set', at: '09:00 UTC' }],
+      },
+      {
+        id: 'plans',
+        parent: 'breakdown',
+        type: 'repeat',
+        label: 'Plans',
+        keys: ['base_fee'],
+        rows: [{ id: 'standard', label: 'Standard plan', values: [25] }],
+      },
+      {
+        id: 'plan_fee',
+        parent: 'plans',
+        type: 'metric',
+        label: 'Total fee',
+        value: [{ type: 'read', key: 'base_fee' }, { type: 'read', key: 'fee' }, { type: 'op', op: '+' }],
+      },
+      {
+        id: 'cost_points',
+        parent: 'breakdown',
+        type: 'chart',
+        label: 'Budget (x) and fee (y)',
+        style: 'scatter',
+        points: [
+          { label: 'Selected', x: [{ type: 'read', key: 'budget' }], value: [{ type: 'read', key: 'fee' }] },
+          { label: 'Reference', x: [{ type: 'literal', value: 50 }], value: [{ type: 'literal', value: 10 }] },
+        ],
+      },
+      {
+        id: 'fee_share',
+        parent: 'breakdown',
+        type: 'chart',
+        label: 'Fee share',
+        style: 'pie',
+        points: [
+          { label: 'Service', value: [{ type: 'read', key: 'fee' }] },
+          { label: 'Base', value: [{ type: 'literal', value: 25 }] },
+        ],
+      },
+      {
+        id: 'cost_grid',
+        parent: 'breakdown',
+        type: 'chart',
+        label: 'Costs by plan',
+        style: 'heatmap',
+        points: [
+          { row: 'Standard', label: 'Service', value: [{ type: 'read', key: 'fee' }] },
+          { row: 'Standard', label: 'Base', value: [{ type: 'literal', value: 25 }] },
+        ],
+      },
+      {
+        id: 'summary',
+        parent: 'breakdown',
+        type: 'data_table',
+        label: 'Costs',
+        headers: ['Item', 'Value'],
+        rows: [
+          ['Fee', [{ type: 'read', key: 'fee' }]],
+          ['Budget', [{ type: 'read', key: 'budget' }]],
+        ],
+      },
+    ],
+  };
+  const tail = '<ui>{"type":"code","props":{"language":"js","source":"const a = 1;"}}</ui>\n' +
+    `<ui>${JSON.stringify({ type: 'interactive', props: controls })}</ui>\n` +
+    `<ui>${JSON.stringify({ type: 'developer', props: { kind: 'json', source: '{"ready":true}' } })}</ui>\n` +
+    `<ui>${JSON.stringify({ type: 'file_tree', props: { entries: [{ id: 'src', kind: 'directory', name: 'src' }, { id: 'entry', parent: 'src', kind: 'file', name: 'index.ts' }] } })}</ui>\n` +
+    `<ui>${JSON.stringify({ type: 'developer', props: { kind: 'editor', source: 'const ready = true;' } })}</ui>\n` +
+    'Done.\n<suggestions>["More"]</suggestions>';
+  const script = scriptedModel([{ text: '' }]);
+  let observedWhileGenerating = false;
+  await executeRun(runId, {
+    now: () => new Date(), ports: {}, loadKey,
+    model: {
+      async complete(request) {
+        expect(JSON.stringify(request.messages)).toContain('Block schemas:');
+        await request.onDelta(initial.slice(0, 27));
+        await request.onDelta(initial.slice(27));
+        const mid = await getSnapshot(owner, runId);
+        expect(mid.run.status).toBe('running');
+        expect(mid.assistant_message.ui?.blocks.map(({ type }) => type)).toEqual([
+          'markdown', 'comparison_table',
+        ]);
+        expect(await eventsAfter(owner, runId, BigInt(mid.run.last_event_seq))).toEqual([]);
+        observedWhileGenerating = true;
+        await withOwner(owner, async (tx) => {
+          const before = await tx.query('select content from messages where id = $1', [
+            mid.assistant_message.id,
+          ]);
+          await request.onDelta(tail);
+          const cursor = await tx.query('select max(seq) as seq from run_events where run_id = $1', [
+            runId,
+          ]);
+          expect(before.rows[0]?.content).toBe(mid.assistant_message.content);
+          expect(cursor.rows[0]?.seq).toBe(mid.run.last_event_seq);
+        }, true);
+        return script.complete(request);
+      },
+    },
+  });
+  expect(observedWhileGenerating).toBe(true);
+  const final = await getSnapshot(owner, runId);
+  expect(final.run.status).toBe('completed');
+  expect(final.assistant_message.ui?.blocks.map(({ type }) => type)).toEqual([
+    'markdown', 'comparison_table', 'code', 'interactive', 'developer', 'file_tree', 'developer', 'markdown',
+  ]);
+  expect(final.assistant_message.ui?.blocks[3]).toMatchObject({ type: 'interactive', props: controls });
+  expect(final.assistant_message.content).toContain('| A | 1 |');
+  expect(final.assistant_message.content).not.toContain('<ui>');
+  expect(final.assistant_message.suggestions).toEqual(['More']);
+  const history = await listMessages(owner, conversation.id, 50, null);
+  expect(history.items.at(-1)?.ui).toEqual(final.assistant_message.ui);
+  const events = await eventsAfter(owner, runId, 0n);
+  const uiEvents = events.filter(({ type }) => type === 'message.ui.block');
+  expect(uiEvents).toHaveLength(6);
+  expect(uiEvents[2]?.payload).toMatchObject({
+    version: 1,
+    block: final.assistant_message.ui?.blocks[3],
+  });
+  expect(uiEvents[3]?.payload).toMatchObject({
+    version: 1,
+    block: final.assistant_message.ui?.blocks[4],
+  });
+  expect(final.assistant_message.ui?.blocks[4]).toMatchObject({
+    type: 'developer', props: { kind: 'json', source: '{\n  "ready": true\n}' },
+  });
+  expect(uiEvents[4]?.payload).toMatchObject({ version: 1, block: final.assistant_message.ui?.blocks[5] });
+  expect(uiEvents[5]?.payload).toMatchObject({ version: 1, block: final.assistant_message.ui?.blocks[6] });
+  await expect(getSnapshot(ownerB, runId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 });
 
 it('names a chat after its first exchange with the title model and keeps the first message otherwise', async () => {
@@ -243,6 +486,92 @@ function dependencies(model: ModelAdapter, ports: AgentDeps['ports'] = {}): Agen
     loadKey: async () => ({ version: 1, apiKey: 'synthetic' }),
   };
 }
+
+it('resolves an owned widget draft and executes its exact arguments only after approval', async () => {
+  const f = await fixture(['gmail']);
+  await executeRun(f.runId, dependencies(scriptedModel([{ text: 'Review a draft.' }])));
+  const origin = (await getSnapshot(f.owner, f.runId)).assistant_message.id;
+  const args = { to: [{ address: 'synthetic@example.test' }], subject: 'Review', body_text: 'Exact draft' };
+  await workerQuery(async (tx) => {
+    await tx.query('update messages set ui=$2::jsonb where id=$1', [
+      origin,
+      JSON.stringify({
+        version: 1,
+        blocks: [{
+          id: 'widget-0',
+          type: 'interactive',
+          props: {
+            title: 'Review a draft',
+            summary: 'Synthetic Gmail action',
+            state: [],
+            nodes: [{ id: 'review', type: 'create_mail_draft', args }],
+          },
+        }],
+      }),
+    ]);
+  });
+  const widgetAction = { message_id: origin, block_id: 'widget-0', action_id: 'review' };
+  const input = { clientMessageId: randomUUID(), text: '', fileIds: [], widgetAction };
+  const anotherChat = await createConversation(f.owner, { modelId: 'synthetic/model', enabledTools: ['gmail'] });
+  await expect(createMessageRun(f.owner, anotherChat.id, randomUUID(), input)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  const foreign = await fixture(['gmail']);
+  await expect(createMessageRun(foreign.owner, foreign.chat.id, randomUUID(), input)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  await expect(createMessageRun(f.owner, f.chat.id, randomUUID(), input)).rejects.toMatchObject({ code: 'INTEGRATION_REAUTH_REQUIRED' });
+  const grant = randomUUID();
+  await workerQuery((tx) => tx.query(
+    `insert into integrations (id,owner_id,provider,google_subject,capabilities,status)
+       values ($1,$2,'google','synthetic','{"gmail":true}'::jsonb,'connected')`,
+    [grant, f.owner],
+  ));
+  await expect(createMessageRun(f.owner, f.chat.id, randomUUID(), {
+    ...input, widgetAction: { ...widgetAction, action_id: 'send_mail' },
+  })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  const key = randomUUID();
+  const created = await createMessageRun(f.owner, f.chat.id, key, input);
+  expect((await createMessageRun(f.owner, f.chat.id, key, input)).body.run.id).toBe(created.body.run.id);
+  await expect(createMessageRun(f.owner, f.chat.id, key, {
+    ...input, widgetAction: { ...widgetAction, action_id: 'different' },
+  })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+
+  const model = vi.fn(async () => result('Unexpected model request'));
+  const createDraft = vi.fn(async () => ({ ok: true, data: { id: 'synthetic-draft' } }));
+  const deps = {
+    ...dependencies({ complete: model }, { createDraft }),
+    authorizeTool: vi.fn(async () => grant),
+  };
+  const runId = created.body.run.id;
+  await executeRun(runId, deps);
+  const pending = await getSnapshot(f.owner, runId);
+  expect(pending.run.status).toBe('waiting_approval');
+  const approval = pending.approvals[0]!;
+  expect(approval.structured_preview).toMatchObject(args);
+  expect(createDraft).not.toHaveBeenCalled();
+  await expect(decideApproval(f.owner, approval.id, 'approve', '0'.repeat(64))).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  await decideApproval(f.owner, approval.id, 'approve', approval.args_hash);
+  await executeRun(runId, deps);
+  await executeRun(runId, deps);
+  expect(createDraft).toHaveBeenCalledExactlyOnceWith(args);
+  expect(deps.authorizeTool).toHaveBeenCalledTimes(2);
+  expect(model).not.toHaveBeenCalled();
+  expect((await getSnapshot(f.owner, runId)).assistant_message.content).toBe('Gmail draft created.');
+
+  const second = await createMessageRun(f.owner, f.chat.id, randomUUID(), {
+    ...input, clientMessageId: randomUUID(),
+  });
+  const secondId = second.body.run.id;
+  await executeRun(secondId, deps);
+  const next = (await getSnapshot(f.owner, secondId)).approvals[0]!;
+  await decideApproval(f.owner, next.id, 'approve', next.args_hash);
+  deps.authorizeTool.mockResolvedValueOnce(randomUUID());
+  await executeRun(secondId, deps);
+  expect(createDraft).toHaveBeenCalledTimes(1);
+  expect(model).not.toHaveBeenCalled();
+  expect((await getSnapshot(f.owner, secondId)).run).toMatchObject({
+    status: 'failed',
+    error_code: 'INTEGRATION_REAUTH_REQUIRED',
+  });
+});
+
 it('does not let duplicate delivery fail another worker with a live lease', async () => {
   const f = await fixture();
   const deps = dependencies({

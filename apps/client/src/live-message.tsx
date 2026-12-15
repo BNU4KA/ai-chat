@@ -1,35 +1,38 @@
 import { StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { ThinkingSkeleton } from './fool-spinner';
-import { StreamingMarkdown } from './streaming-markdown';
+import { GenerativeResponse } from './generative-ui/response';
 import { useTheme } from './theme';
-import { hideSuggestionBlock } from '@ai-chat/contracts';
 import { runQuery } from './use-run';
 import type { Snapshot } from './types';
+import type { UiDocument } from '@ai-chat/contracts';
 
 export interface LiveMessageContentProps {
   runId: string | null;
+  scope: string;
   text: string;
+  ui?: UiDocument;
   pending: boolean;
+  actionsEnabled?: boolean;
   onCitation?: (id: string) => void;
 }
 
-const selectText = (snapshot: Snapshot) => snapshot.assistant_message.content;
+const selectMessage = (snapshot: Snapshot) => snapshot.assistant_message;
 
-export function LiveMessageContent({ runId, text, pending, onCitation }: LiveMessageContentProps) {
+export function LiveMessageContent({ runId, scope, text, ui, pending, actionsEnabled, onCitation }: LiveMessageContentProps) {
   const { colors: c } = useTheme();
   const live = useQuery({
     ...runQuery(runId ?? undefined),
     enabled: false,
-    select: selectText,
+    select: selectMessage,
   }).data;
-  const raw = pending ? live || text : text;
-  const content = pending ? hideSuggestionBlock(raw) : raw;
+  const content = pending ? live?.content || text : text;
+  const document = pending ? live?.ui ?? ui : ui;
 
-  if (!content) return pending ? <ThinkingSkeleton /> : null;
+  if (!content && !document) return pending ? <ThinkingSkeleton /> : null;
   return (
     <View style={styles.content}>
-      <StreamingMarkdown text={content} streaming={pending} onCitation={onCitation} />
+      <GenerativeResponse text={content} ui={document} pending={pending} scope={scope} actionsEnabled={actionsEnabled} onCitation={onCitation} />
       {pending && (
         <View testID="streaming-cursor" style={[styles.cursor, { backgroundColor: c.text }]} />
       )}

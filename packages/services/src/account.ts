@@ -1,4 +1,4 @@
-import {withWorker} from '@ai-chat/database';
+import {galleryCleanup,withWorker} from '@ai-chat/database';
 import {removeStoredObjects,deleteAuthUser} from '@ai-chat/integrations';
 import {revokeConnection} from './google.ts';
 export async function purgeAccount(owner:string){
@@ -7,7 +7,7 @@ export async function purgeAccount(owner:string){
   const busy=await tx.query("select id from runs where owner_id=$1 and lease_token is not null and lease_until>now()",[owner]);if(busy.rowCount)throw new Error('Account tasks are still stopping');
   const google=(await tx.query("select * from encrypted_credentials where owner_id=$1 and provider='google' for update",[owner])).rows[0];
   if(google){await tx.query('insert into integration_revocations(owner_id,ciphertext,nonce,auth_tag,encryption_key_version,credential_version) values($1,$2,$3,$4,$5,$6)',[owner,google.ciphertext,google.nonce,google.auth_tag,google.encryption_key_version,google.credential_version]);await tx.query("delete from encrypted_credentials where owner_id=$1 and provider='google'",[owner]);}
-  const files=await tx.query('select object_key,created_at from files where owner_id=$1',[owner]);return {keys:files.rows.map(row=>String(row.object_key)),expires:Math.max(0,...files.rows.map(row=>new Date(String(row.created_at)).getTime()+2*60*60*1000))};
+  const files=await tx.query('select object_key,created_at from files where owner_id=$1',[owner]);const galleries=await galleryCleanup(tx,owner);return {keys:[...files.rows.map(row=>String(row.object_key)),...galleries.keys],expires:Math.max(galleries.expires,...files.rows.map(row=>new Date(String(row.created_at)).getTime()+2*60*60*1000))};
  });if(!fileKeys)return;
  await removeStoredObjects(fileKeys.keys);
  if(fileKeys.expires>Date.now())throw new Error('Signed upload links are expiring');

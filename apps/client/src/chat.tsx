@@ -38,7 +38,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
-import { ALL_TOOLS } from '@ai-chat/contracts';
+import { ALL_TOOLS, type WidgetActionRef } from '@ai-chat/contracts';
 import { api, apiEnvelope, json } from './api';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
@@ -55,6 +55,9 @@ import {
 import { ConversationDrawer } from './conversation-drawer';
 import { SearchModal } from './search-modal';
 import { SettingsModal, type SettingsTab } from './settings-modal';
+import { FocusedWidgetInputs } from './generative-ui/input-focus';
+import { clearWidgetState } from './generative-ui/persistence';
+import { WidgetActions } from './generative-ui/widget-action';
 import { Markdown } from './markdown';
 import { ApprovalCard } from './approval';
 import { AgentQuestionDock } from './agent-question';
@@ -258,6 +261,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [atBottom, setAtBottom] = useState(true);
+  const [focusedWidgetInputs] = useState(() => new Set<string>());
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const pending = useRef<{ body: string; key: string; clientId: string } | null>(null);
   const sending = useRef(false);
@@ -418,14 +422,24 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     (['web', ...(capabilities.data?.tools.files === 'available' ? (['files'] as const) : [])] as Conversation['enabled_tools']);
   const incompatible =
     !!currentModel && !currentModel.supports_tools && activeTools.length > 0;
+  const historyHasPhotos = (files.data ?? []).some(
+    (file) => file.detected_mime?.startsWith('image/') && listHasFile(file.id),
+  );
+  const photoError = 'This model cannot see photos. Choose a model with photo support.';
+  const toolError = 'This model does not support the selected tools. Choose another model or turn off tools.';
+  const widgetModelError = incompatible
+    ? toolError
+    : historyHasPhotos && currentModel && !currentModel.supports_images
+      ? photoError
+      : undefined;
   const imageIncompatible =
     !!currentModel &&
     !currentModel.supports_images &&
-    (localFiles.some((file) => file.mime.startsWith('image/')) ||
+    (historyHasPhotos || localFiles.some((file) => file.mime.startsWith('image/')) ||
       (files.data ?? []).some(
         (file) =>
           file.detected_mime?.startsWith('image/') &&
-          (selectedFiles.includes(file.id) || listHasFile(file.id)),
+          selectedFiles.includes(file.id),
       ));
 
   function listHasFile(fileId: string) {
@@ -578,22 +592,24 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     throw new Error('Wait until every attachment is ready');
   }
 
-  async function send(override?: string) {
+  async function send(override?: string, widget?: { conversationId: string; action?: WidgetActionRef }) {
+    const overridden = override !== undefined;
+    const toolAction = widget?.action;
     const outgoingText = override ?? draftRef.current;
-    const outgoingFiles = override ? [] : selectedFiles;
-    const outgoingLocal = override ? [] : localFiles;
+    const outgoingFiles = overridden ? [] : selectedFiles;
+    const outgoingLocal = overridden ? [] : localFiles;
     if (
       sending.current ||
       running ||
       uploading ||
+      (widget && (!auth.session || widget.conversationId !== activeId)) ||
       !credential.data?.configured ||
       !(chat.data?.model_id ?? homeModel) ||
-      incompatible ||
-      imageIncompatible ||
-      !fileReady ||
-      (!outgoingText.trim() && !outgoingFiles.length && !outgoingLocal.length)
+      (!widget && (incompatible || imageIncompatible || !fileReady)) ||
+      (widget && !toolAction && widgetModelError) ||
+      (!toolAction && !outgoingText.trim() && !outgoingFiles.length && !outgoingLocal.length)
     )
-      return;
+      return false;
     sending.current = true;
     setBusy(true);
     setError(null);
@@ -603,7 +619,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     haptic();
     const uploadedIds: string[] = [];
     try {
-      const targetId = await ensureChat();
+      const targetId = widget?.conversationId ?? await ensureChat();
       for (const local of outgoingLocal) {
         const file = await uploadPicked(local, targetId);
         uploadedIds.push(file.id);
@@ -616,7 +632,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       await waitFilesReady(targetId, fileIds);
       const users = visibleMessages.filter((message) => message.role === 'user').length;
       if (outgoingText.trim()) setOptimisticUser({ text: outgoingText, users });
-      if (!override) {
+      if (!overridden) {
         setDraft('');
         if (draftOwner) writeComposerDraft(draftOwner, draftSlotId, '');
         setSelectedFiles([]);
@@ -626,7 +642,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         setInputEpoch((n) => n + 1);
         setComposerFocused(false);
       }
-      const body = JSON.stringify({ text: outgoingText, file_ids: fileIds });
+      const body = JSON.stringify({ targetId, text: outgoingText, file_ids: fileIds, widget_action: toolAction });
       if (pending.current?.body !== body)
         pending.current = { body, key: Crypto.randomUUID(), clientId: Crypto.randomUUID() };
       const saved = pending.current;
@@ -634,7 +650,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         `/v1/conversations/${targetId}/messages`,
         json(
           'POST',
-          { client_message_id: saved.clientId, text: outgoingText, file_ids: fileIds },
+          { client_message_id: saved.clientId, text: outgoingText, file_ids: fileIds, widget_action: toolAction },
           undefined,
           saved.key,
         ),
@@ -655,15 +671,17 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         setTimeout(() => composerInput.current?.focus(), 60);
       }
       void cache.invalidateQueries({ queryKey: ['conversations'] });
+      return true;
     } catch (e) {
       setOptimisticUser(null);
-      if (!override) {
+      if (!overridden) {
         setDraft(outgoingText);
         if (draftOwner) writeComposerDraft(draftOwner, activeId ?? 'home', outgoingText);
         setSelectedFiles([...outgoingFiles, ...uploadedIds]);
         setLocalFiles(outgoingLocal.slice(uploadedIds.length));
       }
       setError(e);
+      return false;
     } finally {
       setBusy(false);
       sending.current = false;
@@ -813,10 +831,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (!target) return;
     try {
       await api(`/v1/conversations/${target.id}`, json('DELETE', undefined, target.version));
+      if (target.id === id) void createChat();
+      if (auth.session?.user.id) clearWidgetState(auth.session.user.id, target.id);
+      cache.removeQueries({ queryKey: ['conversation', target.id], exact: true });
+      cache.removeQueries({ queryKey: ['messages', target.id], exact: true });
       setDialog(null);
       setTargetChat(null);
       await cache.invalidateQueries({ queryKey: ['conversations'] });
-      if (target.id === id) void createChat();
     } catch (e) {
       setError(e);
     }
@@ -846,6 +867,19 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (!canSendRef.current) return;
     void handlers.current.send();
   }, []);
+  const submitWidget = useCallback(
+    (conversationId: string, text: string, action?: WidgetActionRef) =>
+      handlers.current.send(text, { conversationId, action }),
+    [],
+  );
+  const widgetActions = useMemo(
+    () => ({
+      submit: submitWidget,
+      disabled: busy || running || uploading || !credential.data?.configured || !chat.data?.model_id,
+      textError: widgetModelError,
+    }),
+    [busy, running, uploading, credential.data?.configured, chat.data?.model_id, submitWidget, widgetModelError],
+  );
   const onComposerText = useCallback(
     (text: string) => {
       const owner = profile.data?.id;
@@ -1102,7 +1136,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         </Button>
       )}
       {incompatible && (
-        <ErrorNotice error="This model does not support the selected tools. Choose another model or turn off tools." />
+        <ErrorNotice error={toolError} />
       )}
       <ErrorNotice error={error} />
       {(!!selectedFiles.length || !!localFiles.length) && (
@@ -1248,7 +1282,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       </ComposerFrame>
 
       {imageIncompatible && (
-        <ErrorNotice error="This model cannot see photos. Choose a model with photo support." />
+        <ErrorNotice error={photoError} />
       )}
     </View>
   );
@@ -1608,6 +1642,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             <>
               <ChatScrollView
                 ref={scroll}
+                testID="chat-thread-scroll"
                 style={styles.column}
                 keyboardLiftBehavior="whenAtEnd"
                 offset={inset.bottom}
@@ -1633,7 +1668,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 }}
                 scrollEventThrottle={150}
                 onContentSizeChange={() => {
-                  if (atBottom && !params.message && !composerFocused) {
+                  if (atBottom && !params.message && !composerFocused && !focusedWidgetInputs.size) {
                     scroll.current?.scrollToEnd({ animated: false });
                   }
                 }}
@@ -1667,6 +1702,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                     </Text>
                   </View>
                 )}
+              <WidgetActions.Provider value={widgetActions}>
+              <FocusedWidgetInputs.Provider value={focusedWidgetInputs}>
               <LayoutAnimationConfig
                 key={`${id ?? 'new'}:${loadingThread}`}
                 skipEntering
@@ -1697,6 +1734,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 />
               ))}
               </LayoutAnimationConfig>
+              </FocusedWidgetInputs.Provider>
+              </WidgetActions.Provider>
               {optimisticUser !== null &&
                 visibleMessages.filter((message) => message.role === 'user').length <=
                   optimisticUser.users && (

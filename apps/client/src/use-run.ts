@@ -1,14 +1,24 @@
 import {useEffect,useState} from 'react';
-import {useQuery,useQueryClient} from '@tanstack/react-query';
+import {replaceEqualDeep,useQuery,useQueryClient} from '@tanstack/react-query';
+import {appendUiText,appendUiWidget,uiBlockEventSchema,uiDocumentSchema} from '@ai-chat/contracts';
 import {api} from './api';
 import {readEvents,type RunEvent} from './stream';
 import type {Snapshot,Approval,ToolCall,AgentQuestionItem} from './types';
 export const activeStatus=(status:string)=>['queued','running','waiting_approval','waiting_input'].includes(status);
 export function applyRunEvent(old:Snapshot,event:RunEvent):Snapshot{
- if(BigInt(event.seq)<=BigInt(old.run.last_event_seq))return old;
+ if(event.run_id!==old.run.id||BigInt(event.seq)<=BigInt(old.run.last_event_seq))return old;
  const value:Snapshot={...old,run:{...old.run,last_event_seq:event.seq},assistant_message:{...old.assistant_message}};
  const p=event.payload;
- if(event.type==='message.delta')value.assistant_message.content+=String(p.delta??'');
+ if(event.type==='message.delta'&&p.message_id===old.assistant_message.id&&typeof p.delta==='string'){
+   value.assistant_message.content+=p.delta;
+   if(old.assistant_message.ui&&p.projection_only!==true)
+     value.assistant_message.ui=appendUiText(old.assistant_message.ui,p.delta);
+ }
+ if(event.type==='message.ui.block'){
+   const incoming=uiBlockEventSchema.safeParse(p);
+   if(incoming.success&&incoming.data.message_id===old.assistant_message.id)
+     value.assistant_message.ui=appendUiWidget(old.assistant_message.ui,old.assistant_message.content,incoming.data.block);
+ }
  if(event.type==='run.started')value.run.status='running';
  if(event.type==='approval.required'){value.run.status='waiting_approval';value.approvals=[...old.approvals.filter(a=>a.id!==p.id),p as unknown as Approval];}
  if(event.type==='question.required'){value.run.status='waiting_input';value.questions=[...(old.questions??[]).filter(q=>q.id!==p.id),p as unknown as AgentQuestionItem];}
@@ -20,32 +30,58 @@ export function applyRunEvent(old:Snapshot,event:RunEvent):Snapshot{
    value.run.status=event.type==='run.completed'?'completed':event.type==='run.cancelled'?'cancelled':'failed';
    value.run.error_code=typeof p.error_code==='string'?p.error_code:null;
    value.assistant_message.content=String(p.final_content??p.partial_content??value.assistant_message.content);
+   if(p.ui!==undefined)value.assistant_message.ui=uiDocumentSchema.safeParse(p.ui).data;
    value.assistant_message.status=value.run.status==='completed'?'complete':value.run.status==='cancelled'?'cancelled':value.assistant_message.content?'partial':'failed';
  }
  return value;
 }
-export const runQuery=(runId:string|undefined)=>({queryKey:['run',runId] as const,queryFn:()=>api<Snapshot>(`/v1/runs/${runId}`)});
-export const withoutLiveText=(s:Snapshot):Snapshot=>activeStatus(s.run.status)?{...s,run:{...s.run,last_event_seq:''},assistant_message:{...s.assistant_message,content:''}}:s;
+function latestSnapshot(old: Snapshot|undefined, fresh: Snapshot) {
+ return old&&BigInt(old.run.last_event_seq)>BigInt(fresh.run.last_event_seq)?old:fresh;
+}
+export const runQuery=(runId:string|undefined)=>({
+ queryKey:['run',runId] as const,
+ queryFn:async({signal}:{signal:AbortSignal})=>{
+   const snapshot=await api<Snapshot>(`/v1/runs/${runId}`,{signal});
+   if(snapshot.assistant_message.ui!==undefined)
+     snapshot.assistant_message.ui=uiDocumentSchema.safeParse(snapshot.assistant_message.ui).data;
+   return snapshot;
+ },
+ structuralSharing:(previous:unknown,next:unknown)=>replaceEqualDeep(
+   previous,
+   next&&typeof next==='object'&&'run'in next
+     ?latestSnapshot(previous as Snapshot|undefined,next as Snapshot)
+     :next,
+ ),
+});
+export const withoutLiveText=(s:Snapshot):Snapshot=>activeStatus(s.run.status)?{...s,run:{...s.run,last_event_seq:''},assistant_message:{...s.assistant_message,content:'',ui:undefined}}:s;
 export function useRun(runId:string|undefined){
  const cache=useQueryClient();const[reconnecting,setReconnecting]=useState(false);
  const query=useQuery({...runQuery(runId),select:withoutLiveText,enabled:!!runId,refetchInterval:q=>q.state.data&&activeStatus(q.state.data.run.status)?5000:false});
  useEffect(()=>{if(!runId)return;const controller=new AbortController();let mounted=true;
  void(async()=>{let delay=1000;while(!controller.signal.aborted){try{
-   const snapshot=await api<Snapshot>(`/v1/runs/${runId}`,{signal:controller.signal});if(!mounted)return;
-   cache.setQueryData(['run',runId],snapshot);if(!activeStatus(snapshot.run.status))break;
+   const incoming=await runQuery(runId).queryFn({signal:controller.signal});if(!mounted)return;
+   const snapshot=cache.setQueryData<Snapshot>(['run',runId],old=>latestSnapshot(old,incoming))??incoming;
+   if(!activeStatus(snapshot.run.status))break;
    setReconnecting(false);
    let queued:RunEvent[]=[];let frame:ReturnType<typeof setTimeout>|null=null;
    const flush=()=>{frame=null;const events=queued;queued=[];if(events.length)cache.setQueryData<Snapshot>(['run',runId],old=>old?events.reduce(applyRunEvent,old):old);};
-   await readEvents(runId,snapshot.run.last_event_seq,controller.signal,event=>{
+   try {await readEvents(runId,snapshot.run.last_event_seq,controller.signal,event=>{
      queued.push(event);
      if(event.type!=='message.delta'){if(frame)clearTimeout(frame);flush();}else if(!frame)frame=setTimeout(flush,32);
      if(event.type==='tool.completed'){void cache.invalidateQueries({queryKey:['run',runId]});void cache.invalidateQueries({queryKey:['conversation']});void cache.invalidateQueries({queryKey:['files']});}
      if(['run.completed','run.failed','run.cancelled'].includes(event.type)){void cache.invalidateQueries({queryKey:['run',runId]});void cache.invalidateQueries({queryKey:['messages']});void cache.invalidateQueries({queryKey:['runs']});void cache.invalidateQueries({queryKey:['conversations']});void cache.invalidateQueries({queryKey:['conversation']});void cache.invalidateQueries({queryKey:['files']});}
-   });
-   if(frame)clearTimeout(frame);flush();
+   });} finally {
+     if(frame)clearTimeout(frame);
+     if(mounted)flush();
+   }
    const current=cache.getQueryData<Snapshot>(['run',runId]);if(current&&!activeStatus(current.run.status))break;
  }catch{if(controller.signal.aborted)break;if(mounted)setReconnecting(true);}
- await new Promise<void>(resolve=>{const timer=setTimeout(resolve,delay);controller.signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});});delay=Math.min(delay*2,10000);
+ await new Promise<void>(resolve=>{
+   function done(){clearTimeout(timer);controller.signal.removeEventListener('abort',done);resolve();}
+   const timer=setTimeout(done,delay);
+   if(controller.signal.aborted)done();
+   else controller.signal.addEventListener('abort',done,{once:true});
+ });delay=Math.min(delay*2,10000);
  }})().finally(()=>{if(mounted)setReconnecting(false);});
  return()=>{mounted=false;controller.abort();};},[cache,runId]);
  return {data:query.data,reconnecting};

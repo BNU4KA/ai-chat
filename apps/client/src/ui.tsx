@@ -14,6 +14,8 @@ export function Button({
   danger = false,
   label,
   quiet = false,
+  expanded,
+  ref,
 }: {
   children: ReactNode;
   onPress: () => void;
@@ -22,12 +24,16 @@ export function Button({
   danger?: boolean;
   label?: string;
   quiet?: boolean;
+  expanded?: boolean;
+  ref?: Ref<ComponentRef<typeof Pressable>>;
 }) {
   const { colors: c } = useTheme();
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      aria-expanded={expanded}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed, hovered }) => ({

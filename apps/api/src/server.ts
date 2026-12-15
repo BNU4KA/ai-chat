@@ -3,6 +3,7 @@ import { registerGoogle } from './google.ts';
 import { googleStatus } from '@ai-chat/services';
 import { googleConfigured, GoogleError } from '@ai-chat/integrations';
 import { registerFiles } from './files.ts';
+import { registerImageGalleries } from './ui-media.ts';
 import { storageConfigured, verifySupabaseUser } from '@ai-chat/integrations';
 import { modelCatalog, validateChatModel } from '@ai-chat/services';
 import { randomUUID } from 'node:crypto';
@@ -211,6 +212,7 @@ export function buildServer(): FastifyInstance {
       theme: body.theme,
       timezone: body.timezone,
       locale: body.locale,
+      generativeUi: body.generative_ui,
     });
     return { data: profileDto(row, request.claims) };
   });
@@ -395,32 +397,36 @@ export function buildServer(): FastifyInstance {
     const params = request.params as { id: string };
     const body = messageCreateSchema.parse(request.body);
     const key = idempotencyOf(request);
+    const input = {
+      clientMessageId: body.client_message_id,
+      text: body.text,
+      fileIds: body.file_ids,
+      widgetAction: body.widget_action,
+    };
     const replay = await requestReplay(
       request.ownerId,
       'POST /messages',
       key,
-      messageRequestHash(params.id, {
-        clientMessageId: body.client_message_id,
-        text: body.text,
-        fileIds: body.file_ids,
-      }),
+      messageRequestHash(params.id, input),
     );
     if (replay) {
       reply.header('idempotent-replayed', 'true').status(replay.status);
       return { data: replay.body };
     }
-    const model = await validateChatModel(request.ownerId, params.id, body.file_ids);
-    const created = await createMessageRun(request.ownerId, params.id, idempotencyOf(request), {
-      clientMessageId: body.client_message_id,
-      text: body.text,
-      fileIds: body.file_ids,
-      contextLength: model.contextLength,
-      maxOutputTokens: model.maxOutputTokens,
-      supportsTools: model.supportsTools,
-      reasoningEfforts: model.reasoningEfforts,
-      googleSubject: model.googleSubject,
-      googleIntegrationId: model.googleIntegrationId,
-      inputPrice:model.inputPrice,outputPrice:model.outputPrice,
+    const model = body.widget_action
+      ? undefined
+      : await validateChatModel(request.ownerId, params.id, body.file_ids);
+    const created = await createMessageRun(request.ownerId, params.id, key, {
+      ...input,
+      contextLength: model?.contextLength,
+      maxOutputTokens: model?.maxOutputTokens,
+      supportsTools: model?.supportsTools,
+      supportsResponseSchema: model?.supportsResponseSchema,
+      reasoningEfforts: model?.reasoningEfforts,
+      googleSubject: model?.googleSubject,
+      googleIntegrationId: model?.googleIntegrationId,
+      inputPrice: model?.inputPrice,
+      outputPrice: model?.outputPrice,
     });
     if (created.replayed) reply.header('idempotent-replayed', 'true');
     reply.status(created.status);
@@ -595,6 +601,7 @@ export function buildServer(): FastifyInstance {
   registerAdmin(app);
   registerWorkspace(app,versionOf);
   registerFiles(app, versionOf);
+  registerImageGalleries(app);
   registerGoogle(app, versionOf);
   return app;
 }
@@ -619,6 +626,7 @@ function profileDto(row: Record<string, unknown>, claims: AccessClaims) {
     locale: row.locale === 'en' || row.locale === 'ru' ? row.locale : 'auto',
     timezone: String(row.timezone),
     theme: row.theme,
+    generative_ui: row.generative_ui === true,
     version: Number(row.version),
     created_at: new Date(String(row.created_at)).toISOString(),
     updated_at: new Date(String(row.updated_at)).toISOString(),

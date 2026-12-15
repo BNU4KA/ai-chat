@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ComponentRef } from 'react';
 import {
   Animated,
   Easing,
@@ -7,6 +7,7 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -16,15 +17,18 @@ import { Pressable, Text } from './locale-ui';
 import { useLocale, type LanguageChoice } from './locale';
 import { useAuth } from './auth';
 import { useTheme, type ThemeChoice } from './theme';
-import { useCredential, useProfile } from './queries';
+import { saveProfilePreferences, useCredential, useProfile } from './queries';
 import { api, json } from './api';
 import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
 import { Button, Copy, ErrorNotice, Field } from './ui';
 import { showToast } from './toast';
 import { TimezonePickerModal, deviceTimezone } from './timezone-picker';
-import type { Integration, Profile } from './types';
+import type { Integration } from './types';
 
 export type SettingsTab = 'general' | 'key' | 'connections' | 'data' | 'account';
+
+const generativeUiDescription =
+  'Allow rich components in new chat responses. This may use more tokens.';
 
 const tabs: { id: SettingsTab; label: string; icon: ChatGptIconName }[] = [
   { id: 'general', label: 'General', icon: 'settings' },
@@ -37,10 +41,12 @@ const tabs: { id: SettingsTab; label: string; icon: ChatGptIconName }[] = [
 function SettingRow({
   label,
   description,
+  descriptionId,
   children,
 }: {
   label: string;
   description?: string;
+  descriptionId?: string;
   children: React.ReactNode;
 }) {
   const { colors: c } = useTheme();
@@ -56,7 +62,9 @@ function SettingRow({
       <View style={{ gap: 2 }}>
         <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>{label}</Text>
         {description && (
-          <Text style={{ fontSize: 12, color: c.muted, lineHeight: 18 }}>{description}</Text>
+          <Text nativeID={descriptionId} style={{ fontSize: 12, color: c.muted, lineHeight: 18 }}>
+            {description}
+          </Text>
         )}
       </View>
       {children}
@@ -75,9 +83,19 @@ export function SettingsContent({
   const { choice, saveLanguage, t } = useLocale();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [languageBusy, setLanguageBusy] = useState(false);
+  const [generativeUiBusy, setGenerativeUiBusy] = useState(false);
   const cache = useQueryClient();
   const auth = useAuth();
+  const ownerId = auth.session?.user.id;
   const profile = useProfile();
+  const generativeUiDescriptionId = useId();
+  const describeSwitch = useCallback(
+    (node: ComponentRef<typeof Switch> | null) => {
+      if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement)
+        node.setAttribute('aria-describedby', generativeUiDescriptionId);
+    },
+    [generativeUiDescriptionId],
+  );
   const saved = useCredential();
   const { setChoice, colors: c, isDark } = useTheme();
   const wide = useWindowDimensions().width >= 720;
@@ -129,39 +147,38 @@ export function SettingsContent({
   }
 
   async function appearance(theme: ThemeChoice) {
-    if (!profile.data) return;
-    const previous = profile.data;
-    setChoice(theme);
-    cache.setQueryData(['profile'], { ...previous, theme });
+    if (!profile.data || profile.data.id !== ownerId) return;
     try {
-      const updated = await api<Profile>(
-        '/v1/profile',
-        json('PATCH', { theme }, previous.version),
-      );
-      cache.setQueryData(['profile'], updated);
+      const current = await saveProfilePreferences(cache, profile.data, { theme });
+      if (current && current.id === ownerId) setChoice(current.theme);
       showToast('Appearance updated.');
     } catch (e) {
-      setChoice(previous.theme);
-      cache.setQueryData(['profile'], previous);
       setError(e);
     }
   }
 
+  const saveGenerativeUi = useCallback(
+    async (enabled: boolean) => {
+      if (!profile.data || profile.data.id !== ownerId || generativeUiBusy) return;
+      setGenerativeUiBusy(true);
+      setError(null);
+      try {
+        await saveProfilePreferences(cache, profile.data, { generative_ui: enabled });
+      } catch (e) {
+        setError(e);
+      } finally {
+        setGenerativeUiBusy(false);
+      }
+    },
+    [cache, generativeUiBusy, ownerId, profile.data],
+  );
+
   async function saveTimezone(next = timezone) {
-    if (!profile.data) return;
-    const previous = profile.data;
-    setTimezone(next);
-    cache.setQueryData(['profile'], { ...previous, timezone: next });
+    if (!profile.data || profile.data.id !== ownerId) return;
     try {
-      const updated = await api<Profile>(
-        '/v1/profile',
-        json('PATCH', { timezone: next }, previous.version),
-      );
-      cache.setQueryData(['profile'], updated);
+      await saveProfilePreferences(cache, profile.data, { timezone: next });
       showToast('Timezone saved.');
     } catch (e) {
-      setTimezone(previous.timezone);
-      cache.setQueryData(['profile'], previous);
       setError(e);
     }
   }
@@ -362,6 +379,22 @@ export function SettingsContent({
                     </Button>
                   ))}
                 </View>
+              </SettingRow>
+
+              <SettingRow
+                label="Generative UI"
+                description={generativeUiDescription}
+                descriptionId={generativeUiDescriptionId}
+              >
+                <Switch
+                  ref={describeSwitch}
+                  accessibilityLabel={t('Generative UI')}
+                  accessibilityHint={Platform.select({ native: t(generativeUiDescription) })}
+                  disabled={!profile.data || generativeUiBusy}
+                  onValueChange={saveGenerativeUi}
+                  style={generativeUiStyles.toggle}
+                  value={profile.data?.generative_ui === true}
+                />
               </SettingRow>
 
               <SettingRow
@@ -617,6 +650,8 @@ export function SettingsContent({
     </View>
   );
 }
+
+const generativeUiStyles = StyleSheet.create({ toggle: { alignSelf: 'flex-start' } });
 
 export function SettingsModal({
   visible,

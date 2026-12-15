@@ -17,4 +17,18 @@ describe('canonical fixtures', () => {
     const body = JSON.parse(readFileSync(resolve(fixtures, 'event-delta.json'), 'utf8'));
     expect(eventEnvelopeSchema.parse(body).type).toBe('message.delta');
   });
+
+  it('accepts only a reference for a widget tool request', () => {
+    const uuid = '11111111-1111-4111-8111-111111111111';
+    const ref = { message_id: uuid, block_id: 'widget-0', action_id: 'review' };
+    const request = { client_message_id: uuid, text: '', file_ids: [], widget_action: ref };
+    expect(messageCreateSchema.safeParse(request).success).toBe(true);
+    for (const invalid of [
+      { ...request, text: 'Replacement' },
+      { ...request, file_ids: [uuid] },
+      { ...request, widget_action: { ...ref, args: {} } },
+      { ...request, widget_action: { ...ref, approved: true } },
+      { ...request, widget_action: { ...ref, tool: 'send_mail' } },
+    ]) expect(messageCreateSchema.safeParse(invalid).success).toBe(false);
+  });
 });

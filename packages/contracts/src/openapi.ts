@@ -102,6 +102,8 @@ export function applicationOpenApi() {
   route('/v1/conversations/{id}/messages', 'get', 'messageSchema', undefined, true);
   route('/v1/conversations/{id}/messages', 'post', undefined, 'messageCreateSchema');
   route('/v1/messages/{id}/retry', 'post');
+  route('/v1/messages/{message}/image-galleries/{gallery}', 'get', 'galleryStatusSchema');
+  route('/v1/messages/{message}/image-galleries/{gallery}/images/{image}', 'get', 'galleryDeliverySchema');
   route('/v1/conversations/{id}/runs', 'get', 'runSchema', undefined, true);
   route('/v1/runs/{id}', 'get');
   route('/v1/runs/{id}/cancel', 'post', 'runSchema', 'cancelRunSchema');

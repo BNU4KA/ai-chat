@@ -134,3 +134,16 @@ See PROGRESS and verification/WORKSPACE_EXPANSION.md before resuming; do not rec
 Review correction (2026-11-12): six regressions fixed and guarded by automated checks; shared
 workspace styling checked against Settings in light/dark desktop/mobile views. Resume from the
 remaining live/native/release gates, using the latest progress and verification evidence.
+
+## Generative UI
+
+Follow the approved expansion in [GENERATIVE_UI.md](GENERATIVE_UI.md).
+
+1. GUI-01: opt-in settings, V1 protocol, Markdown/table/code, incremental delivery,
+   snapshot consistency, and backward-compatible history.
+2. GUI-02: recursive registry, charts and diagrams, safe expression and state
+   evaluation, interactive controls, widget persistence, and the playground.
+3. GUI-03: capability-aware OpenRouter output, authorized actions, and trusted
+   asynchronous media. Direct local model routes are deferred by the owner.
+4. GUI-04: full acceptance and security suite, native verification, CSP, and
+   deployment and rollback documentation.

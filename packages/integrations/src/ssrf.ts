@@ -5,6 +5,7 @@ const BLOCKED_HOSTS = new Set(['metadata.google.internal', 'metadata.google.com'
 
 export function isPrivateAddress(address: string): boolean {
   const ip = address.toLowerCase().replace(/^\[|\]$/g, '');
+  if (ip.includes('%')) return true;
   const family = isIP(ip);
   if (family === 6) {
     // WHATWG URLs canonicalize dotted IPv4-mapped literals to hexadecimal IPv6.
@@ -28,11 +29,8 @@ export function isPrivateAddress(address: string): boolean {
     return (
       (first & 0xe000) !== 0x2000 ||
       first === 0x2002 ||
-      (first === 0x2001 &&
-        (second === 0 ||
-          second === 0xdb8 ||
-          (second & 0xfff0) === 0x10 ||
-          (second & 0xfff0) === 0x20))
+      (first === 0x3fff && second < 0x1000) ||
+      (first === 0x2001 && (second < 0x0200 || second === 0xdb8))
     );
   }
   if (family !== 4) return true;
@@ -45,6 +43,7 @@ export function isPrivateAddress(address: string): boolean {
     (a === 169 && b === 254) ||
     (a === 172 && b! >= 16 && b! <= 31) ||
     (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)))) ||
+    (a === 192 && b === 88 && c === 99) ||
     (a === 100 && b! >= 64 && b! <= 127) ||
     (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
@@ -60,7 +59,8 @@ export async function resolvePublic(url: URL): Promise<string> {
   const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
   if (port !== 80 && port !== 443) throw new Error('Only ports 80 and 443 are allowed');
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (BLOCKED_HOSTS.has(host) || host.endsWith('.local') || host.endsWith('.internal')) {
+  const label = host.replace(/\.$/, '');
+  if (BLOCKED_HOSTS.has(label) || label.endsWith('.local') || label.endsWith('.internal')) {
     throw new Error('That address is blocked');
   }
   if (!isIP(host) && !/^[a-z0-9.-]+$/.test(host)) throw new Error('Hostname is not allowed');
