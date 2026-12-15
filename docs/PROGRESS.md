@@ -2081,3 +2081,20 @@ The worker prompt now also recommends a compact diagram for short definition
 questions when relationships or boundaries are central to the concept.
 Agent-runtime typecheck, lint, and all 126 unit tests passed on Node 26.13.0.
 Live model behavior for this follow-up has not been verified.
+
+## GUI-05 — Presentation selection in the same model request
+
+The full structured-output catalog now asks the model to choose text,
+comparison, diagram, or interactive before drafting the answer. The worker
+streams a valid primary block as soon as the opening closes. A missing or
+mismatched frame gives the existing unavailable block while valid explanation
+segments still render. Plain, compact, and framed fallbacks are preserved.
+The change does not add provider calls or change API, database, or client
+contracts.
+
+On Node 26.13.0, `pnpm typecheck`, `pnpm lint`, `pnpm test` (139 tests), and
+`git diff --check` passed. `pnpm test:integration` passed 72 tests against
+disposable PostgreSQL, including both valid and invalid diagram openings,
+incremental persistence, and one model request. The strict OpenRouter request
+was verified with a synthetic adapter test; live Haiku format selection and
+rollout are pending.

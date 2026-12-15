@@ -283,14 +283,20 @@ from the automated web checks. Direct local-model routing remains deferred.
 The worker uses the pinned catalog capability from run creation. With
 Generative UI enabled, a fresh `structured_outputs` capability enables
 [OpenRouter's strict `json_schema` streaming request](https://openrouter.ai/docs/guides/features/structured-outputs)
-with parameter-aware routing. Its `segments` array carries Markdown strings
-and individual V1 frames; closed records are validated and delivered before
-the envelope ends.
+with parameter-aware routing. With the full catalog, the response begins
+with a `presentation` object and then carries a `segments` array of Markdown
+strings and individual V1 frames. The model picks `text`, `comparison`,
+`diagram`, or `interactive` before drafting the explanation. A rich choice
+requires a primary `frame`, and the worker validates its V1 payload and
+matching block type. The primary block streams as soon as the opening closes.
+An invalid opening produces the existing unavailable block while subsequent
+valid text still renders. The model can still choose plain text.
 Tool calls are still streamed separately through the normal approval path.
 Incompatible or unverified models use the framed text protocol without
 changing providers. Context-constrained runs use a compact table/code catalog
-or ordinary Markdown if even that does not fit. The worker does not make
-a second request if a submitted structured call fails.
+without the presentation selector, or ordinary Markdown if even that does
+not fit. Choosing or validating a presentation never adds another provider
+request.
 
 ### OpenRouter live probe
 
