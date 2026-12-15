@@ -554,7 +554,7 @@ test('an image pasted into the composer is attached to the next message', async 
   await page.getByRole('button', { name: 'Choose model' }).click();
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   await pasteImage(page, 'pasted.png');
-  await expect(page.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'pasted.png' })).toBeVisible();
   await page.getByLabel('Message', { exact: true }).fill('What is in this picture?');
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
@@ -578,7 +578,7 @@ test('an image dropped onto the composer is attached to the next message', async
   await page.getByRole('button', { name: 'Choose model' }).click();
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   await dropImage(page, 'dropped.png');
-  await expect(page.getByRole('button', { name: 'Remove dropped.png' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'dropped.png' })).toBeVisible();
   await page.getByLabel('Message', { exact: true }).fill('What is in this picture?');
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
@@ -814,7 +814,7 @@ test('a user attaches a photo and a Word file from the start screen and asks abo
     }),
   );
   await page.goto('/');
-  await expect(page.getByText('Ready when you are.')).toBeVisible();
+  await expect(page.getByText(/What are we doing today/)).toBeVisible();
   await page.getByRole('button', { name: 'Choose model' }).click();
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   for (const input of [

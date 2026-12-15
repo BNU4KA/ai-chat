@@ -1515,3 +1515,9 @@ Implemented:
 - Shared allow-list in `upload-allow.ts`; `expo-image-picker` plugin + permission copy in `app.json`.
 
 Checks: `pnpm --filter @ai-chat/client typecheck` passed; `vitest` `apps/client/src/upload.test.ts` 2 passed; Playwright `pasted into the composer` + `dropped onto the composer` — 4 passed (desktop + mobile-web). Native camera/library needs a rebuilt iOS/Android binary for permission strings. Not verified on a physical iPhone yet.
+
+## Block send until attachments are ready — 2026-12-15 (local, release pending)
+
+Owner report: sending while a file was still loading showed an optimistic message without the file, then "Wait until every attachment is ready".
+
+Fix: attach/paste/drop always uploads into a chat (creates one on home); Send stays disabled while uploading or any selected file is not `ready`; Enter/suggestions respect the same gate; the optimistic user bubble is only shown after files are ready (with a short ready poll before POST).

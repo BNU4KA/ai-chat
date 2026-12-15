@@ -245,6 +245,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const canSendRef = useRef(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [inputEpoch, setInputEpoch] = useState(0);
@@ -277,20 +278,23 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   useEffect(() => {
     const owner = profile.data?.id;
     const next = activeId ?? 'home';
+    const keepAttachments = draftSlot.current === 'home' && next === createdChat?.id;
     if (owner && draftSlot.current !== next) writeComposerDraft(owner, draftSlot.current, draftRef.current);
     draftSlot.current = next;
     const transferred = owner ? consumeDraft(owner, next) : null;
     if (owner && transferred) writeComposerDraft(owner, next, transferred);
     setDraft(owner ? (transferred ?? readComposerDraft(owner, next)) : '');
-    setSelectedFiles([]);
-    setLocalFiles([]);
+    if (!keepAttachments) {
+      setSelectedFiles([]);
+      setLocalFiles([]);
+    }
     setOptimisticUser(null);
     setError(null);
     pending.current = null;
     setEditingMessageId(null);
     setPassageOpenId(null);
     setAtBottom(true);
-  }, [activeId, profile.data?.id, setDraft]);
+  }, [activeId, createdChat?.id, profile.data?.id, setDraft]);
 
   useEffect(() => {
     setOpenDraftId(null);
@@ -559,6 +563,21 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     }
   }
 
+  async function waitFilesReady(chatId: string, fileIds: string[]) {
+    if (!fileIds.length) return;
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      const fresh = await api<FileRecord[]>(`/v1/conversations/${chatId}/files`);
+      cache.setQueryData(['files', chatId], fresh);
+      const failed = fileIds.find((fileId) => fresh.find((file) => file.id === fileId)?.status === 'failed');
+      if (failed) throw new Error('Could not read file');
+      if (fileIds.every((fileId) => fresh.some((file) => file.id === fileId && file.status === 'ready')))
+        return;
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    throw new Error('Wait until every attachment is ready');
+  }
+
   async function send(override?: string) {
     const outgoingText = override ?? draftRef.current;
     const outgoingFiles = override ? [] : selectedFiles;
@@ -566,6 +585,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (
       sending.current ||
       running ||
+      uploading ||
       !credential.data?.configured ||
       !(chat.data?.model_id ?? homeModel) ||
       incompatible ||
@@ -578,20 +598,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     setBusy(true);
     setError(null);
     dismissKeyboardOnNative();
-    const users = visibleMessages.filter((message) => message.role === 'user').length;
-    if (outgoingText.trim()) setOptimisticUser({ text: outgoingText, users });
     const draftOwner = profile.data?.id;
     const draftSlotId = activeId ?? 'home';
-    if (!override) {
-      setDraft('');
-      if (draftOwner) writeComposerDraft(draftOwner, draftSlotId, '');
-      setSelectedFiles([]);
-      setLocalFiles([]);
-      setComposerExpanded(false);
-      refocusComposer.current = true;
-      setInputEpoch((n) => n + 1);
-      setComposerFocused(false);
-    }
     haptic();
     const uploadedIds: string[] = [];
     try {
@@ -605,16 +613,18 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         ]);
       }
       const fileIds = [...outgoingFiles, ...uploadedIds];
-      const records = cache.getQueryData<FileRecord[]>(['files', targetId]) ?? [];
-      const notReady = fileIds.some((fileId) => records.find((file) => file.id === fileId)?.status !== 'ready');
-      if (notReady) {
-        setSelectedFiles(fileIds);
-        setLocalFiles(outgoingLocal.slice(uploadedIds.length));
-        setDraft(outgoingText);
-        if (draftOwner) writeComposerDraft(draftOwner, activeId ?? draftSlotId, outgoingText);
-        setOptimisticUser(null);
-        setError(new Error('Wait until every attachment is ready'));
-        return;
+      await waitFilesReady(targetId, fileIds);
+      const users = visibleMessages.filter((message) => message.role === 'user').length;
+      if (outgoingText.trim()) setOptimisticUser({ text: outgoingText, users });
+      if (!override) {
+        setDraft('');
+        if (draftOwner) writeComposerDraft(draftOwner, draftSlotId, '');
+        setSelectedFiles([]);
+        setLocalFiles([]);
+        setComposerExpanded(false);
+        refocusComposer.current = true;
+        setInputEpoch((n) => n + 1);
+        setComposerFocused(false);
       }
       const body = JSON.stringify({ text: outgoingText, file_ids: fileIds });
       if (pending.current?.body !== body)
@@ -780,17 +790,17 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             : await pickFile();
       if (!chosen) return;
       if (selectedFiles.length + localFiles.length >= 5) return;
-      if (!id) {
-        setLocalFiles((old) => [...old, { key: Crypto.randomUUID(), ...chosen }]);
-        return;
-      }
-      const file = await uploadPicked(chosen, id);
+      const chatId = await ensureChat();
+      const file = await uploadPicked(chosen, chatId);
       setSelectedFiles((old) => [...old, file.id]);
-      cache.setQueryData(['files', id], (old: FileRecord[] | undefined) => [
+      cache.setQueryData(['files', chatId], (old: FileRecord[] | undefined) => [
         file,
         ...(old ?? []).filter((item) => item.id !== file.id),
       ]);
-      await cache.invalidateQueries({ queryKey: ['files', id] });
+      await cache.invalidateQueries({ queryKey: ['files', chatId] });
+      if (!activeId && Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `/chat/${chatId}`);
+      }
     } catch (e) {
       setError(e);
     } finally {
@@ -832,7 +842,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       router,
     };
   });
-  const submitComposer = useCallback(() => void handlers.current.send(), []);
+  const submitComposer = useCallback(() => {
+    if (!canSendRef.current) return;
+    void handlers.current.send();
+  }, []);
   const onComposerText = useCallback(
     (text: string) => {
       const owner = profile.data?.id;
@@ -924,7 +937,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     !incompatible &&
     !imageIncompatible &&
     fileReady &&
-    (shape.hasText || attachmentCount > 0);
+    !localFiles.length &&
+    (shape.hasText || selectedFiles.length > 0);
+  canSendRef.current = canSend;
 
   const webEnabled = activeTools.includes('web');
   const webAvailable = capabilities.data?.tools.web === 'available';
@@ -1125,6 +1140,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               accessibilityRole="button"
               accessibilityLabel={`Send reply: ${text}`}
               onPress={() => {
+                if (!canSendRef.current) return;
                 setDraft(text);
                 void handlers.current.send();
               }}
