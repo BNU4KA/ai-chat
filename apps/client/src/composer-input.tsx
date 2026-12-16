@@ -21,6 +21,7 @@ import { Field } from './ui';
 
 export interface ComposerHandle {
   setText: (text: string) => void;
+  focus: () => void;
 }
 
 export interface ComposerInputProps {
@@ -71,6 +72,7 @@ function ComposerInputView({
 
   useImperativeHandle(ref, () => ({
     setText: (text: string) => update(text, false),
+    focus: () => field.current?.focus(),
   }));
 
   useEffect(() => {

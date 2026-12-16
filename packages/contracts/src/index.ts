@@ -32,6 +32,7 @@ export {
   integrationSchema,
   messageCreateSchema,
   messageSchema,
+  prepRetrySchema,
   modelSchema,
   profilePatchSchema,
   profileSchema,
@@ -41,6 +42,21 @@ export {
 } from './schemas.ts';
 export { canonicalJson, codePointLength, truncateCodePoints } from './text.ts';
 export { extractSuggestions, hideSuggestionBlock } from './suggestions.ts';
+export {
+  PREP_BEHAVIOR,
+  emptyPrep,
+  hideModelSuffix,
+  isInterviewGoal,
+  mergePrep,
+  movePrepTopic,
+  normalizePrepTitle,
+  peelAnswerSuffix,
+  prepContextMessage,
+  prepSnapshotSchema,
+  removePrepTopic,
+  resolveAnswerPrep,
+} from './prep.ts';
+export type { PrepProposal, PrepSnapshot, PrepStatus, PrepStep, PrepStepKind, PrepTopic } from './prep.ts';
 export {
   agentQuestionSchema,
   askUserArgsSchema,

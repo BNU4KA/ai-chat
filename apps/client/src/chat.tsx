@@ -45,13 +45,21 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
-import { ALL_TOOLS, type WidgetActionRef } from '@ai-chat/contracts';
+import {
+  ALL_TOOLS,
+  emptyPrep,
+  isInterviewGoal,
+  prepSnapshotSchema,
+  type PrepSnapshot,
+  type WidgetActionRef,
+} from '@ai-chat/contracts';
 import { api, apiEnvelope, json } from './api';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
 import { useLocale } from './locale';
 import { useCredential, useCapabilities, useModels, useProfile } from './queries';
 import { useRun, activeStatus } from './use-run';
+import type { RunEvent } from './stream';
 import { Button, Copy, ErrorNotice, Field, Panel } from './ui';
 import { ConversationMissing } from './conversation-missing';
 import { Dialog } from './dialog';
@@ -68,6 +76,8 @@ import { WidgetActions } from './generative-ui/widget-action';
 import { ApprovalCard } from './approval';
 import { AgentQuestionDock } from './agent-question';
 import { DRAFT_PANEL_WIDTH, DraftLink, DraftPanel } from './draft-panel';
+import { PREP_PANEL_WIDTH, PrepPanel } from './prep-panel';
+import { PrepSteps } from './prep-steps';
 import { Attachment } from './attachment';
 import { ComposerFrame } from './composer-frame';
 import { GreetingName } from './greeting-name';
@@ -102,7 +112,7 @@ const styles = StyleSheet.create({
     zIndex: 60,
   },
   thread: { gap: 16 },
-  composer: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
+  composer: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
   expandedComposer: { maxHeight: '88%' },
@@ -275,6 +285,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [atBottom, setAtBottom] = useState(true);
+  const stickRef = useRef(true);
+  const scrollY = useRef(0);
+  const following = useRef(false);
   const [focusedWidgetInputs] = useState(() => new Set<string>());
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const pending = useRef<{ body: string; key: string; clientId: string } | null>(null);
@@ -393,8 +406,41 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   });
 
   const latest = runs.data?.[0];
-  const snapshot = useRun(latest?.id);
+  const [prep, setPrep] = useState<PrepSnapshot | null>(null);
+  const [prepCollapsed, setPrepCollapsed] = useState(false);
+  const [prepSheet, setPrepSheet] = useState(false);
+  const seenChat = useRef<string | null>(null);
+  const seenChatReady = useRef(false);
+  const chatIdRef = useRef(id);
+  chatIdRef.current = id;
+  const onRunEvent = useCallback((event: RunEvent) => {
+    if (event.type !== 'run.completed') return;
+    if (String(event.payload.conversation_id ?? '') !== (chatIdRef.current ?? '')) return;
+    const parsed = prepSnapshotSchema.safeParse(event.payload.prep);
+    if (!parsed.success) return;
+    setPrep((local) =>
+      local?.mode === 'coach' && parsed.data.mode === 'check' ? { ...parsed.data, mode: 'coach' } : parsed.data,
+    );
+  }, []);
+  const snapshot = useRun(latest?.id, onRunEvent);
   const running = !!latest && activeStatus(snapshot.data?.run.status ?? latest.status);
+  useEffect(() => {
+    const next = id ?? null;
+    if (seenChatReady.current && seenChat.current !== next) {
+      setPrep(null);
+      setPrepCollapsed(false);
+      setPrepSheet(false);
+    }
+    seenChat.current = next;
+    seenChatReady.current = true;
+  }, [id]);
+  const followBottom = useCallback(() => {
+    if (following.current || !stickRef.current || params.message || focusedWidgetInputs.size) return;
+    if (composerFocused && !busy && !running) return;
+    following.current = true;
+    scroll.current?.scrollToEnd({ animated: false });
+    following.current = false;
+  }, [params.message, focusedWidgetInputs, composerFocused, busy, running]);
 
   const wasRunning = useRef(false);
   useEffect(() => {
@@ -548,7 +594,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     } else if (routeId) {
       router.replace('/');
     }
-    dismissKeyboardOnNative();
+    requestAnimationFrame(() => composerInput.current?.focus());
   }
 
   function openChat(conversationId: string) {
@@ -609,7 +655,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     throw new Error('Wait until every attachment is ready');
   }
 
-  async function send(override?: string, widget?: { conversationId: string; action?: WidgetActionRef }) {
+  async function send(
+    override?: string,
+    widget?: { conversationId: string; action?: WidgetActionRef },
+    prepSnapshot?: PrepSnapshot | null,
+  ) {
     const overridden = override !== undefined;
     const toolAction = widget?.action;
     const outgoingText = override ?? draftRef.current;
@@ -656,6 +706,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       file_ids: [],
     };
     setOptimisticSend({ navigation: epoch, usesDraft: !overridden, user, assistant });
+    stickRef.current = true;
     setAtBottom(true);
     if (!overridden) {
       submittedSlot.current = draftSlotId;
@@ -688,7 +739,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       }
       const fileIds = [...outgoingFiles, ...uploadedIds];
       await waitFilesReady(targetId, fileIds);
-      const body = JSON.stringify({ targetId, text: outgoingText, file_ids: fileIds, widget_action: toolAction });
+      const prepBody = prepSnapshot === undefined ? prep : prepSnapshot;
+      const body = JSON.stringify({
+        targetId,
+        text: outgoingText,
+        file_ids: fileIds,
+        widget_action: toolAction,
+        prep: prepBody,
+      });
       if (pending.current?.body !== body)
         pending.current = { body, key: Crypto.randomUUID(), clientId: Crypto.randomUUID() };
       const saved = pending.current;
@@ -696,7 +754,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         `/v1/conversations/${targetId}/messages`,
         json(
           'POST',
-          { client_message_id: saved.clientId, text: outgoingText, file_ids: fileIds, widget_action: toolAction },
+          {
+            client_message_id: saved.clientId,
+            text: outgoingText,
+            file_ids: fileIds,
+            widget_action: toolAction,
+            ...(prepBody ? { prep: prepBody } : {}),
+          },
           undefined,
           saved.key,
         ),
@@ -784,6 +848,25 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     );
   }
 
+  function enterCheck() {
+    const current = prep ?? emptyPrep();
+    const next: PrepSnapshot = {
+      ...current,
+      mode: 'check',
+      criteria: current.criteria.length
+        ? current.criteria
+        : isInterviewGoal(current.goal)
+          ? ['Complexity of the solution', 'Clarity of the solution']
+          : [],
+    };
+    setPrep(next);
+    void send(`Check my current topic. State the criteria, then give one task. ${LANGUAGE_HINT}`, undefined, next);
+  }
+
+  function exitCheck() {
+    setPrep((current) => (current ? { ...current, mode: 'coach' } : current));
+  }
+
   async function stop() {
     if (!latest) return;
     try {
@@ -800,7 +883,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (!user) return;
     setBusy(true);
     try {
-      await api(`/v1/messages/${user.id}/retry`, json('POST', {}, undefined, Crypto.randomUUID()));
+      await api(
+        `/v1/messages/${user.id}/retry`,
+        json('POST', prep ? { prep } : {}, undefined, Crypto.randomUUID()),
+      );
       await cache.invalidateQueries({ queryKey: ['runs', id] });
       await cache.invalidateQueries({ queryKey: ['messages', id] });
     } catch (e) {
@@ -1430,6 +1516,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     '',
   );
 
+  const prepBlocked = Boolean(openDraftId) || workToolsOpen;
+  const showPrepColumn = wide && !prepCollapsed && !prepBlocked;
+  const showPrepSheet = !wide && prepSheet && !prepBlocked;
   const rows = currentSend
     ? [
         ...visibleMessages,
@@ -1478,7 +1567,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         style={{
           flex: 1,
           minWidth: 0,
-          paddingRight: wide && openDraftId ? draftWidth : wide && workToolsOpen ? 420 : 0,
+          paddingRight: wide && openDraftId ? draftWidth : wide && workToolsOpen ? 420 : showPrepColumn ? PREP_PANEL_WIDTH : 0,
           position: 'relative',
         }}
       >
@@ -1541,6 +1630,26 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Progress"
+              onPress={() => {
+                if (prepBlocked) return;
+                if (wide) setPrepCollapsed((value) => !value);
+                else setPrepSheet((value) => !value);
+              }}
+              style={({ hovered, pressed }) => ({
+                height: 34,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: prepBlocked ? 0.4 : 1,
+                backgroundColor: hovered || pressed ? c.hover : 'transparent',
+              })}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Progress</Text>
+            </Pressable>
             {!!id && visibleMessages.length > 0 && (
               <Pressable
                 accessibilityRole="button"
@@ -1686,6 +1795,35 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             onClose={() => setOpenDraftId(null)}
           />
         )}
+        {(showPrepColumn || showPrepSheet) && (
+          <View
+            style={
+              showPrepColumn
+                ? {
+                    position: 'absolute',
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                    width: PREP_PANEL_WIDTH,
+                    zIndex: 44,
+                    paddingTop: headerOffset,
+                  }
+                : { position: 'absolute', top: headerOffset, left: 0, right: 0, bottom: 0, zIndex: 44 }
+            }
+          >
+            <PrepPanel
+              snapshot={prep}
+              busy={busy || running}
+              onChange={setPrep}
+              onEnterCheck={enterCheck}
+              onExitCheck={exitCheck}
+              onClose={() => {
+                if (wide) setPrepCollapsed(true);
+                setPrepSheet(false);
+              }}
+            />
+          </View>
+        )}
 
         <View style={styles.column}>
           {isHome ? (
@@ -1752,19 +1890,34 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 onScrollBeginDrag={dismissKeyboardOnNative}
                 onScroll={(event) => {
                   const n = event.nativeEvent;
-                  setAtBottom(
-                    n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 100,
-                  );
-                }}
-                scrollEventThrottle={150}
-                onContentSizeChange={() => {
-                  if (atBottom && !params.message && (!composerFocused || busy || running) && !focusedWidgetInputs.size) {
-                    scroll.current?.scrollToEnd({ animated: false });
+                  const y = n.contentOffset.y;
+                  const near = y + n.layoutMeasurement.height >= n.contentSize.height - 100;
+                  const movedUp = y < scrollY.current - 8;
+                  scrollY.current = y;
+                  if (near) {
+                    stickRef.current = true;
+                    if (!atBottom) setAtBottom(true);
+                    return;
+                  }
+                  if (movedUp) {
+                    stickRef.current = false;
+                    if (atBottom) setAtBottom(false);
+                    return;
+                  }
+                  if (
+                    focusedWidgetInputs.size ||
+                    params.message ||
+                    (composerFocused && !busy && !running)
+                  ) {
+                    if (atBottom) setAtBottom(false);
                   }
                 }}
+                scrollEventThrottle={16}
+                onContentSizeChange={followBottom}
               >
               <Pressable
                 accessible={false}
+                onLayout={followBottom}
                 onPress={dismissKeyboardOnNative}
                 style={[styles.thread, Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null]}
               >
@@ -1820,6 +1973,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   onError={setError}
                 />
               ))}
+              {prep && prep.stepsEnabled && prep.steps.length > 0 && !running && rows.at(-1)?.role === 'assistant' && (
+                <PrepSteps key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')} steps={prep.steps} />
+              )}
               </LayoutAnimationConfig>
               </FocusedWidgetInputs.Provider>
               </WidgetActions.Provider>
@@ -1921,6 +2077,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   accessibilityRole="button"
                   accessibilityLabel="Jump to latest ↓"
                   onPress={() => {
+                    stickRef.current = true;
                     setAtBottom(true);
                     scroll.current?.scrollToEnd({ animated: true });
                   }}

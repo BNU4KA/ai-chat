@@ -2140,3 +2140,30 @@ cases, including draft and attachment recovery and late acknowledgement)
 passed.
 
 Next: verify the keyboard behavior in installed iOS and Android builds (T13).
+
+## Chat scroll, new-chat focus, narrower composer
+
+Sending while pinned to the bottom keeps following the generating answer.
+Content growth no longer clears that pin; only an upward scroll does.
+New chat focuses the composer. The composer max width is 560.
+Landing on the start screen still does not steal focus.
+A running chat in the sidebar uses a twinkling spark instead of the system spinner.
+Message edit opens to the text height (one line stays under 96px) and stops growing at 220px.
+
+Checks on Node (client `tsc --noEmit`, eslint on `chat.tsx` and `composer-input.tsx`): passed.
+Playwright desktop and mobile-web: first-send mount, new-chat focus, stream follow,
+and Generative UI block streaming passed.
+
+## Draft panel edits the document, not Markdown source
+
+The right-hand draft is a document: headings, paragraphs, lists, and tables are edited in place. The toolbar changes the focused block. Autosave still sends those blocks, and Create file is unchanged. The Markdown source field is gone. Inline bold is not offered, because a file block has no inline marks. The system prompt tells the model to put the whole document in `draft_document` and to answer with one short sentence.
+
+Checks: `vitest run apps/client/src/draft-blocks.test.ts` (6 passed); `tsc --noEmit` for the client and agent-runtime; eslint on the touched files. Playwright "a drafted document opens in a side panel, saves edits, and creates the file" passed on desktop and mobile web. Not verified with a live model.
+
+## Prep plan, next steps, and progress panel
+
+One open chat keeps a preparation snapshot in memory. The client sends it with the message and with retry. The worker stores it on the run checkpoint, passes it to the model as data, and merges the `<prep>` block so existing topic order is kept, a removed title stays out unless the user names it, and a named topic is inserted into that order. The merged snapshot is returned on the live `run.completed` event and is not written onto the message. Reopening a chat starts the plan over.
+
+The progress column is 300 px on the right at width 1024 and above, unless the file editor or work tools are open. Then, and below 1024, it is a header button and does not cover the editor. Next steps render under the latest answer. A task-of-the-day step counts down 25 minutes on screen without a notification. Check mode does not clear topics.
+
+Checks: `pnpm typecheck`; eslint on the touched files; `pnpm test` (146). No migration. Not exercised in a signed-in browser or against a live model.

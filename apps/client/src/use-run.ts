@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {replaceEqualDeep,useQuery,useQueryClient} from '@tanstack/react-query';
 import {appendUiText,appendUiWidget,uiBlockEventSchema,uiDocumentSchema} from '@ai-chat/contracts';
 import {api} from './api';
@@ -54,8 +54,9 @@ export const runQuery=(runId:string|undefined)=>({
  ),
 });
 export const withoutLiveText=(s:Snapshot):Snapshot=>activeStatus(s.run.status)?{...s,run:{...s.run,last_event_seq:''},assistant_message:{...s.assistant_message,content:'',ui:undefined}}:s;
-export function useRun(runId:string|undefined){
+export function useRun(runId:string|undefined,onEvent?:(event:RunEvent)=>void){
  const cache=useQueryClient();const[reconnecting,setReconnecting]=useState(false);
+ const onEventRef=useRef(onEvent);onEventRef.current=onEvent;
  const query=useQuery({...runQuery(runId),select:withoutLiveText,enabled:!!runId,refetchInterval:q=>q.state.data&&activeStatus(q.state.data.run.status)?5000:false});
  useEffect(()=>{if(!runId)return;const controller=new AbortController();let mounted=true;
  void(async()=>{let delay=1000;while(!controller.signal.aborted){try{
@@ -66,6 +67,7 @@ export function useRun(runId:string|undefined){
    let queued:RunEvent[]=[];let frame:ReturnType<typeof setTimeout>|null=null;
    const flush=()=>{frame=null;const events=queued;queued=[];if(events.length)cache.setQueryData<Snapshot>(['run',runId],old=>old?events.reduce(applyRunEvent,old):old);};
    try {await readEvents(runId,snapshot.run.last_event_seq,controller.signal,event=>{
+     onEventRef.current?.(event);
      queued.push(event);
      if(event.type!=='message.delta'){if(frame)clearTimeout(frame);flush();}else if(!frame)frame=setTimeout(flush,32);
      if(event.type==='tool.completed'){void cache.invalidateQueries({queryKey:['run',runId]});void cache.invalidateQueries({queryKey:['conversation']});void cache.invalidateQueries({queryKey:['files']});}

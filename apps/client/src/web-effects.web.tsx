@@ -4,6 +4,17 @@ const css = `
 @keyframes chatgpt-spin {
   to { transform: rotate(360deg); }
 }
+@keyframes answering-spark {
+  0%, 100% { transform: rotate(0deg) scale(0.9); opacity: 0.85; }
+  38% { transform: rotate(72deg) scale(1.12); opacity: 1; }
+  62% { transform: rotate(188deg) scale(0.74); opacity: 0.5; }
+  84% { transform: rotate(300deg) scale(1.04); opacity: 1; }
+}
+@keyframes answering-glint {
+  0%, 30%, 100% { opacity: 0; transform: scale(0.4); }
+  48% { opacity: 1; transform: scale(1); }
+  62% { opacity: 0; transform: scale(0.5); }
+}
 @keyframes chatgpt-dot-pulse {
   0%, 100% { transform: scale(1); opacity: 0.85; }
   50% { transform: scale(1.28); opacity: 1; }
@@ -146,6 +157,14 @@ button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active
 }
 [data-testid="chatgpt-spinner-ring"] {
   animation: chatgpt-spin 0.8s linear infinite;
+}
+[data-testid="answering-spark"] {
+  transform-origin: center;
+  animation: answering-spark 1.35s cubic-bezier(0.45, 0.05, 0.2, 1) infinite;
+}
+[data-testid="answering-glint"] {
+  transform-origin: center;
+  animation: answering-glint 1.35s ease-in-out infinite;
 }
 [data-testid="thinking-skeleton-line"] {
   background-size: 200% 100%;

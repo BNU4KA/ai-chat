@@ -6,6 +6,7 @@ import {
   codePointLength,
   truncateCodePoints,
   type ToolGroup,
+  type PrepSnapshot,
   type WidgetActionRef,
   uiDocumentSchema,
   validateWidget,
@@ -930,6 +931,7 @@ export async function createMessageRun(
     scheduleOccurrenceId?: string;
     reasoningEfforts?: string[];
     widgetAction?: WidgetActionRef;
+    prep?: PrepSnapshot | null;
   },
 ): Promise<CreatedRun> {
   if (input.widgetAction && (input.text !== '' || input.fileIds.length > 0)) {
@@ -1097,9 +1099,12 @@ export async function createMessageRun(
           widgetAction: input.widgetAction,
         }),
         runKey.version,
-        JSON.stringify(widgetDraft ? {
-          pendingCalls: [{ id: 'widget-draft', name: 'create_mail_draft', arguments: JSON.stringify(widgetDraft.args) }],
-        } : {}),
+        JSON.stringify({
+          ...(input.prep ? { prep: input.prep } : {}),
+          ...(widgetDraft
+            ? { pendingCalls: [{ id: 'widget-draft', name: 'create_mail_draft', arguments: JSON.stringify(widgetDraft.args) }] }
+            : {}),
+        }),
       ],
     );
     await tx.query(`update messages set run_id = $2 where id = any($1::uuid[])`, [
@@ -1493,6 +1498,7 @@ async function startAttempt(
   chat: Row,
   generativeUi: boolean,
   modelMeta?: AttemptModelMeta,
+  prep?: PrepSnapshot | null,
 ) {
   const activeUser = await tx.query(
     `select count(*)::int as count from runs where status in ${ACTIVE}`,
@@ -1516,11 +1522,11 @@ async function startAttempt(
      values ($1, $2, $3, $4, 'assistant', '', 'pending')`,
     [assistantId, ownerId, user.conversation_id, seq.rows[0]?.seq],
   );
-  const runInsert = await tx.query(
+    const runInsert = await tx.query(
     `insert into runs (
        id, owner_id, conversation_id, user_message_id, assistant_message_id, attempt, status,
-       model_id, tool_snapshot, credential_version
-     ) values ($1, $2, $3, $4, $5, $6, 'queued', $7, $8::jsonb, $9) returning *`,
+       model_id, tool_snapshot, credential_version, checkpoint
+     ) values ($1, $2, $3, $4, $5, $6, 'queued', $7, $8::jsonb, $9, $10::jsonb) returning *`,
     [
       runId,
       ownerId,
@@ -1540,6 +1546,7 @@ async function startAttempt(
         managedKeyId: runKey.managedKeyId,
       }),
       runKey.version,
+      JSON.stringify(prep ? { prep } : {}),
     ],
   );
   await tx.query(`update messages set run_id = $2 where id = $1`, [assistantId, runId]);
@@ -1753,6 +1760,7 @@ export async function retryMessage(
   idempotencyKey: string,
   requestHash: string,
   modelMeta?: AttemptModelMeta,
+  prep?: PrepSnapshot | null,
 ) {
   return withOwner(ownerId, async (tx) => {
     const replay = await claimIdempotency(
@@ -1797,7 +1805,7 @@ export async function retryMessage(
     ) {
       throw new AppError(422, 'VALIDATION_ERROR', 'Wait until the previous run finishes');
     }
-    const body = await startAttempt(tx, ownerId, user, conversation.rows[0] as Row, generativeUi, modelMeta);
+    const body = await startAttempt(tx, ownerId, user, conversation.rows[0] as Row, generativeUi, modelMeta, prep);
     await finishIdempotency(tx, ownerId, 'POST /messages/retry', idempotencyKey, 202, body);
     return { replayed: false, status: 202, body };
   });
@@ -1923,7 +1931,13 @@ async function cancelKeyRuns(tx: Tx, owner: string, version: number) {
 
 export function messageRequestHash(
   conversationId: string,
-  input: { clientMessageId: string; text: string; fileIds: string[]; widgetAction?: WidgetActionRef },
+  input: {
+    clientMessageId: string;
+    text: string;
+    fileIds: string[];
+    widgetAction?: WidgetActionRef;
+    prep?: PrepSnapshot | null;
+  },
 ) {
   return sha256(
     JSON.stringify({
@@ -1934,6 +1948,7 @@ export function messageRequestHash(
       widgetAction: input.widgetAction && [
         input.widgetAction.message_id, input.widgetAction.block_id, input.widgetAction.action_id,
       ],
+      prep: input.prep ?? null,
     }),
   );
 }

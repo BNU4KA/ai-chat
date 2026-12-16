@@ -1,8 +1,7 @@
 import { Pressable, Text } from './locale-ui';
-import { FoolSpinner } from './fool-spinner';
+import { AnsweringSpark, FoolSpinner } from './fool-spinner';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   Platform,
   ScrollView,
@@ -468,14 +467,7 @@ function ConversationSidebarView(props: SidebarProps) {
                         >
                           {item.title}
                         </Text>
-                        {item.activity === 'running' && (
-                          <ActivityIndicator
-                            testID="chat-running-indicator"
-                            size="small"
-                            color={c.muted}
-                            accessibilityLabel="Answering"
-                          />
-                        )}
+                        {item.activity === 'running' && <AnsweringSpark />}
                         {item.activity === 'unread' && (
                           <View
                             testID="chat-unread-indicator"

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { DocumentBlock } from '@ai-chat/contracts';
 import { api, json } from './api';
-import { applyMarkup, blocksToMarkdown, markdownToBlocks, type MarkupKind } from './draft-markdown';
+import { DraftDocument } from './draft-editor';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
 import type { DocumentDraft } from './types';
@@ -14,13 +15,6 @@ const DRAFT_PANEL_MIN_WIDTH = 360;
 const DRAFT_PANEL_MAX_WIDTH = 900;
 // Height of the chat header; the panel starts below it so the header never covers its controls.
 const HEADER_OFFSET = 52;
-
-const MARKUP: { kind: MarkupKind; label: string; name: string }[] = [
-  { kind: 'heading', label: 'H', name: 'Heading' },
-  { kind: 'bold', label: 'B', name: 'Bold' },
-  { kind: 'bullet', label: '•', name: 'Bulleted list' },
-  { kind: 'numbered', label: '1.', name: 'Numbered list' },
-];
 
 export function clampDraftPanelWidth(width: number, windowWidth: number) {
   const max = Math.max(
@@ -132,41 +126,27 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
   const cache = useQueryClient();
   const { colors: c } = useTheme();
   const [title, setTitle] = useState(draft.title);
-  const [markdown, setMarkdown] = useState(() => blocksToMarkdown(draft.content.blocks));
-  const [selection, setSelection] = useState({ start: 0, end: 0 });
-  const markdownField = useRef<ComponentRef<typeof Field>>(null);
+  const [blocks, setBlocks] = useState(draft.content.blocks);
   const [state, setState] = useState<SaveState>(draft.status === 'created' ? 'created' : 'saved');
   const [version, setVersion] = useState(draft.version);
   const [error, setError] = useState<unknown>(null);
   const versionRef = useRef(draft.version);
-  const saved = useRef({ title: draft.title, markdown: blocksToMarkdown(draft.content.blocks) });
+  const saved = useRef({ title: draft.title, blocks: JSON.stringify(draft.content.blocks) });
   const chain = useRef<Promise<boolean>>(Promise.resolve(true));
   const locked = state === 'created';
-  const dirty = title.trim() !== saved.current.title || markdown !== saved.current.markdown;
+  const dirty = title.trim() !== saved.current.title || JSON.stringify(blocks) !== saved.current.blocks;
+  const editBlocks = useCallback((recipe: (current: DocumentBlock[]) => DocumentBlock[]) => {
+    setBlocks(recipe);
+  }, []);
 
-  function apply(kind: MarkupKind) {
-    if (locked) return;
-    const next = applyMarkup(markdown, selection.start, selection.end, kind);
-    setMarkdown(next.text);
-    setSelection({ start: next.start, end: next.end });
-    requestAnimationFrame(() => {
-      const node = markdownField.current as {
-        focus?: () => void;
-        setSelectionRange?: (start: number, end: number) => void;
-      } | null;
-      node?.focus?.();
-      node?.setSelectionRange?.(next.start, next.end);
-    });
-  }
-
-  // Writes run one at a time, so each sends the version returned by the previous write.
-  function save(nextTitle: string, nextMarkdown: string): Promise<boolean> {
+  function save(nextTitle: string, nextBlocks: DocumentBlock[]): Promise<boolean> {
+    const serialized = JSON.stringify(nextBlocks);
     chain.current = chain.current.then(async () => {
       const body = {
         title: nextTitle.trim(),
-        content: { blocks: markdownToBlocks(nextMarkdown) },
+        content: { blocks: nextBlocks },
       };
-      if (body.title === saved.current.title && nextMarkdown === saved.current.markdown) return true;
+      if (body.title === saved.current.title && serialized === saved.current.blocks) return true;
       if (!body.title || body.content.blocks.length === 0) {
         setError(new Error('A draft needs a title and some text.'));
         setState('error');
@@ -180,7 +160,7 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
         );
         versionRef.current = next.version;
         setVersion(next.version);
-        saved.current = { title: next.title, markdown: nextMarkdown };
+        saved.current = { title: next.title, blocks: serialized };
         setError(null);
         setState('saved');
         void cache.invalidateQueries({ queryKey: ['document-drafts', draft.conversation_id] });
@@ -197,18 +177,17 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
   useEffect(() => {
     if (locked || !dirty) return;
     setState('unsaved');
-    const timer = setTimeout(() => void save(title, markdown), 800);
+    const timer = setTimeout(() => void save(title, blocks), 800);
     return () => clearTimeout(timer);
-    // The timer restarts on every edit; save reads the values from this render.
-  }, [title, markdown]);
+  }, [title, blocks, locked]);
 
   async function close() {
-    if (dirty && !(await save(title, markdown))) return;
+    if (dirty && !(await save(title, blocks))) return;
     onClose();
   }
 
   async function createFile() {
-    if (!(await save(title, markdown))) return;
+    if (!(await save(title, blocks))) return;
     setState('saving');
     try {
       await api(`/v1/document-drafts/${draft.id}/create`, { method: 'POST' });
@@ -259,43 +238,14 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
           editable={!locked}
           maxLength={200}
         />
-        {!locked && (
-          <View style={[styles.plaque, { borderColor: c.border, backgroundColor: c.raised }]}>
-            {MARKUP.map((item) => (
-              <Pressable
-                key={item.kind}
-                accessibilityRole="button"
-                accessibilityLabel={item.name}
-                onPress={() => apply(item.kind)}
-                style={({ hovered, pressed }) => [
-                  styles.plaqueButton,
-                  { backgroundColor: hovered || pressed ? c.hover : 'transparent' },
-                ]}
-              >
-                <Text style={[styles.plaqueLabel, { color: c.text }]}>{item.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-        <Field
-          ref={markdownField}
-          accessibilityLabel="Draft markdown"
-          value={markdown}
-          onChangeText={setMarkdown}
-          onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
-          editable={!locked}
-          multiline
-          textAlignVertical="top"
-          style={[styles.paper, { backgroundColor: c.surface }]}
-        />
+        <DraftDocument blocks={blocks} locked={locked} onChange={editBlocks} />
         {locked ? (
           <Copy small muted>
             The file was created from this draft. Ask the assistant for a revised copy to change it.
           </Copy>
         ) : (
           <Copy small muted>
-            Markdown: # heading, - bullets, 1. numbered items, | tables |. A blank line starts a new
-            paragraph.
+            Edits save automatically. Create file when the document is ready.
           </Copy>
         )}
       </View>
@@ -351,33 +301,7 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
 }
 
 const styles = StyleSheet.create({
-  editor: { flex: 1, padding: 14, gap: 12 },
-  plaque: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    padding: 4,
-    borderWidth: 1,
-    borderRadius: 12,
-  },
-  plaqueButton: {
-    minWidth: 36,
-    height: 32,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  plaqueLabel: { fontSize: 14, fontWeight: '700' },
-  paper: {
-    flex: 1,
-    minHeight: 240,
-    paddingTop: 14,
-    borderRadius: 16,
-    fontSize: 15,
-    lineHeight: 22,
-  },
+  editor: { flex: 1, paddingTop: 14, paddingBottom: 14, paddingHorizontal: 14, gap: 12 },
   link: {
     alignSelf: 'flex-start',
     maxWidth: 420,

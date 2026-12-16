@@ -1,5 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { Animated, Easing, Platform, View, type DimensionValue, type ViewStyle } from 'react-native';
+import {
+  Animated,
+  Easing,
+  Platform,
+  StyleSheet,
+  View,
+  type DimensionValue,
+  type ViewStyle,
+} from 'react-native';
 import Reanimated, { FadeIn } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Text } from './locale-ui';
@@ -121,6 +129,98 @@ export function ThinkingDot() {
     />
   );
 }
+
+const SPARK_PATH =
+  'M8 1.15c.4 2.95 1.15 3.9 4.85 6.85-3.7 2.95-4.45 3.9-4.85 6.85-.4-2.95-1.15-3.9-4.85-6.85C6.85 5.05 7.6 4.1 8 1.15Z';
+
+export function AnsweringSpark() {
+  const reduced = useMotionPaused();
+  const { colors: c } = useTheme();
+  const clock = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || reduced) return;
+    const animation = Animated.loop(
+      Animated.timing(clock, {
+        toValue: 1,
+        duration: 1350,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+      clock.setValue(0);
+    };
+  }, [clock, reduced]);
+
+  const rotate = clock.interpolate({
+    inputRange: [0, 0.38, 0.62, 0.84, 1],
+    outputRange: ['0deg', '72deg', '188deg', '300deg', '360deg'],
+  });
+  const scale = clock.interpolate({
+    inputRange: [0, 0.38, 0.62, 0.84, 1],
+    outputRange: [0.9, 1.12, 0.74, 1.04, 0.9],
+  });
+  const opacity = clock.interpolate({
+    inputRange: [0, 0.38, 0.62, 0.84, 1],
+    outputRange: [0.85, 1, 0.5, 1, 0.85],
+  });
+  const glint = clock.interpolate({
+    inputRange: [0, 0.3, 0.48, 0.62, 1],
+    outputRange: [0, 0, 1, 0, 0],
+  });
+  const glintScale = clock.interpolate({
+    inputRange: [0, 0.3, 0.48, 0.62, 1],
+    outputRange: [0.4, 0.4, 1, 0.5, 0.4],
+  });
+  const native = Platform.OS !== 'web' && !reduced;
+
+  return (
+    <View
+      testID="chat-running-indicator"
+      accessibilityRole="progressbar"
+      accessibilityLabel="Answering"
+      style={sparkStyles.box}
+    >
+      <Animated.View
+        testID="answering-spark"
+        style={native ? { opacity, transform: [{ rotate }, { scale }] } : undefined}
+      >
+        <Svg width={16} height={16} viewBox="0 0 16 16">
+          <Path d={SPARK_PATH} fill={c.text} />
+        </Svg>
+      </Animated.View>
+      <Animated.View
+        testID="answering-glint"
+        style={[
+          sparkStyles.glint,
+          { backgroundColor: c.text },
+          native ? { opacity: glint, transform: [{ scale: glintScale }] } : null,
+        ]}
+      />
+    </View>
+  );
+}
+
+const sparkStyles = StyleSheet.create({
+  box: {
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glint: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 3,
+    height: 3,
+    borderRadius: 1,
+    opacity: 0,
+  },
+});
 
 const SKELETON_WIDTHS: DimensionValue[] = ['88%', '96%', '62%'];
 const SKELETON_ENTERING = FadeIn.duration(240);
