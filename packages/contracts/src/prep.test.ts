@@ -88,6 +88,14 @@ it('drops steps when the switch is off and keeps the snapshot when the block is 
   expect(resolveAnswerPrep('Just the answer.', base, 'Next')?.prep).toEqual(base);
 });
 
+it('forgets a practice attempt when the answer is merged', () => {
+  const base = plan([topic('a', 'Arrays', 'in_progress')], {
+    practice: { title: 'Name the roles', kind: 'mini_task' },
+  });
+  const merged = mergePrep(base, { ...proposal, topics: [topic('a', 'Arrays', 'in_progress', 10)] }, 'Commission then boss');
+  expect(merged?.practice).toBeNull();
+});
+
 it('focuses one topic and leaves mastered topics in place', () => {
   const base = plan([
     topic('a', 'Arrays', 'in_progress', 10),

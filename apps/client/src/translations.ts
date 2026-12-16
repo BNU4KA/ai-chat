@@ -6,6 +6,10 @@ export const russian: Record<string, string> = {
   'Check this topic.': 'Проверь текущую тему.',
   'Make current': 'Сделать текущей',
   'Use this step': 'Сделать этот шаг',
+  'Your answer': 'Твой ответ',
+  'Check answer': 'Проверить ответ',
+  'Ask with options': 'Спросить с вариантами',
+  'Quiz me with options.': 'Задай один вопрос с вариантами ответа.',
   'Exit check': 'Выйти из проверки',
   Summary: 'Саммари',
   'The plan appears when you set a goal in the chat.':
