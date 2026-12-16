@@ -1,6 +1,6 @@
 import { cancelFileConsumers } from './workspace.ts';
 import { randomUUID } from 'node:crypto';
-import { AppError, LIMITS } from '@ai-chat/contracts';
+import { AppError, LIMITS, isAllowedUploadName, unsupportedFileMessage } from '@ai-chat/contracts';
 import { withOwner, withWorker, type Tx } from './pool.ts';
 export type FileRow = Record<string, unknown>;
 export function fileDto(row: FileRow) {
@@ -62,12 +62,8 @@ export async function reserveFile(
       throw new AppError(429, 'RATE_LIMITED', 'Upload limit reached. Please try later.');
     const id = randomUUID();
     const name = input.filename.replace(/[\\/\u0000-\u001f\u007f]/g, '_');
-    if (!/\.(pdf|txt|md|doc|docx|png|jpe?g|webp|gif)$/i.test(name))
-      throw new AppError(
-        422,
-        'UNSUPPORTED_FILE',
-        'Choose a photo (JPG, PNG, WebP, GIF), Word document (DOC, DOCX), PDF, TXT, or Markdown file.',
-      );
+    if (!isAllowedUploadName(name))
+      throw new AppError(422, 'UNSUPPORTED_FILE', unsupportedFileMessage);
     return (
       await tx.query(
         `insert into files(id,owner_id,conversation_id,object_key,original_name,byte_size,status) values($1,$2,$3,$4,$5,$6,'pending_upload') returning *`,

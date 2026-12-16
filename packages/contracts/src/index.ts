@@ -41,6 +41,7 @@ export {
   usageSchema,
 } from './schemas.ts';
 export { canonicalJson, codePointLength, truncateCodePoints } from './text.ts';
+export { isAllowedUploadName, sourceExtensions, unsupportedFileMessage } from './uploads.ts';
 export { extractSuggestions, hideSuggestionBlock } from './suggestions.ts';
 export {
   PREP_BEHAVIOR,
@@ -57,7 +58,14 @@ export {
   removePrepTopic,
   resolveAnswerPrep,
 } from './prep.ts';
-export type { PrepProposal, PrepSnapshot, PrepStatus, PrepStep, PrepStepKind, PrepTopic } from './prep.ts';
+export type {
+  PrepProposal,
+  PrepSnapshot,
+  PrepStatus,
+  PrepStep,
+  PrepStepKind,
+  PrepTopic,
+} from './prep.ts';
 export {
   agentQuestionSchema,
   askUserArgsSchema,

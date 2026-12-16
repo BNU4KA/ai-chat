@@ -47,6 +47,22 @@ it('extracts UTF-8 and DOCX while preserving honest section references', async (
   expect(doc.pages[0]?.text).toContain('Synthetic document & notes');
   expect(doc.pages[0]?.page).toBeUndefined();
 }, 15000);
+it('reads source files as utf-8 text and leaves markup unparsed', async () => {
+  const sql = await extractIsolated(strToU8('select 1;'), 'query.sql');
+  expect(sql.mime).toBe('text/plain');
+  expect(sql.pages[0]?.text).toBe('select 1;');
+  const html = await extractIsolated(strToU8('<script>alert(1)</script>'), 'page.html');
+  expect(html.pages[0]?.text).toBe('<script>alert(1)</script>');
+  const xml = await extractIsolated(strToU8('<!DOCTYPE note><note/>'), 'note.xml');
+  expect(xml.pages[0]?.text).toContain('<!DOCTYPE note>');
+  await expect(extractIsolated(Uint8Array.of(0xff), 'app.js')).rejects.toThrow(
+    'FILE_TYPE_MISMATCH',
+  );
+  await expect(extractIsolated(Uint8Array.of(0x61, 0x00), 'app.js')).rejects.toThrow(
+    'FILE_TYPE_MISMATCH',
+  );
+}, 15000);
+
 it('rejects misleading file extensions and XML entity declarations', async () => {
   await expect(extractIsolated(strToU8('Not a PDF'), 'fake.pdf')).rejects.toThrow(
     'FILE_TYPE_MISMATCH',
