@@ -1,7 +1,13 @@
 import { ModelList } from './model-list';
 import { ComposerInput, type ComposerHandle } from './composer-input';
 import { EMPTY_SHAPE, sameShape, type ComposerShape } from './composer-shape';
-import { readComposerDraft, writeComposerDraft } from './composer-drafts';
+import {
+  readComposerDraft,
+  readRetryAttachments,
+  writeComposerDraft,
+  writeRetryAttachments,
+  type HeldFile,
+} from './composer-drafts';
 import { consumeDraft } from './draft-transfer';
 import { Pressable, Text } from './locale-ui';
 import {
@@ -25,7 +31,7 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import Animated, { FadeInDown, LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
+import { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
@@ -36,6 +42,7 @@ import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
+  type InfiniteData,
 } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 import { ALL_TOOLS, type WidgetActionRef } from '@ai-chat/contracts';
@@ -58,29 +65,27 @@ import { SettingsModal, type SettingsTab } from './settings-modal';
 import { FocusedWidgetInputs } from './generative-ui/input-focus';
 import { clearWidgetState } from './generative-ui/persistence';
 import { WidgetActions } from './generative-ui/widget-action';
-import { Markdown } from './markdown';
 import { ApprovalCard } from './approval';
 import { AgentQuestionDock } from './agent-question';
 import { DRAFT_PANEL_WIDTH, DraftLink, DraftPanel } from './draft-panel';
 import { Attachment } from './attachment';
 import { ComposerFrame } from './composer-frame';
 import { GreetingName } from './greeting-name';
-import { ChatThreadSkeleton, FoolSpinner, ThinkingSkeleton } from './fool-spinner';
+import { ChatThreadSkeleton, FoolSpinner } from './fool-spinner';
 import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
 import { haptic } from './motion';
 import { ReasoningEffortButton } from './reasoning-effort';
 import { MessageRow } from './message-row';
 import { collapseAttempts } from './visible-messages';
 import { usePinnedChats } from './pinned-chats';
-import { pickedFromBrowserFile, type PickedFile } from './upload-allow';
+import { pickedFromBrowserFile } from './upload-allow';
 import { pickFile, pickFromCamera, pickFromLibrary, uploadPicked } from './upload';
 import type { Conversation, DocumentDraft, Message, Run, FileRecord, Snapshot } from './types';
 
-type OptimisticSend = { text: string; users: number };
-type HeldFile = PickedFile & { key: string };
+type MessagePage = { data: Message[]; next_cursor?: string | null };
+type OptimisticSend = { navigation: number; usesDraft: boolean; user: Message; assistant: Message };
 
 const HEADER_HEIGHT = 52;
-const OPTIMISTIC_ENTERING = FadeInDown.duration(220);
 
 const styles = StyleSheet.create({
   column: { flex: 1, position: 'relative' },
@@ -97,7 +102,7 @@ const styles = StyleSheet.create({
     zIndex: 60,
   },
   thread: { gap: 16 },
-  optimisticUser: { alignSelf: 'flex-end', maxWidth: '78%', gap: 6 },
+  composer: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
   expandedComposer: { maxHeight: '88%' },
@@ -174,16 +179,26 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   });
   const [createdChat, setCreatedChat] = useState<Conversation | null>(null);
   const [activeId, setActiveId] = useState<string | undefined>(routeId);
+  const [optimisticSend, setOptimisticSend] = useState<OptimisticSend | null>(null);
+  const navigation = useRef(0);
+  const creating = useRef<Promise<string> | null>(null);
   const [homeModel, setHomeModel] = useState('anthropic/claude-haiku-5.5');
-  useEffect(() => {
+  useLayoutEffect(() => {
+    navigation.current += 1;
+    creating.current = null;
+    setCreatedChat(null);
+    setOptimisticSend(null);
     setActiveId(routeId);
   }, [routeId]);
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     const onPop = () => {
+      navigation.current += 1;
+      creating.current = null;
       const match = window.location.pathname.match(/^\/chat\/([^/]+)$/);
       setActiveId(match ? decodeURIComponent(match[1]!) : undefined);
       setCreatedChat(null);
+      setOptimisticSend(null);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -242,16 +257,15 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     draftRef.current = text;
     composerInput.current?.setText(text);
   }, []);
-  const [optimisticUser, setOptimisticUser] = useState<OptimisticSend | null>(null);
-  const refocusComposer = useRef(false);
-  const suggestionsWereVisible = useRef(false);
+  const currentSend = optimisticSend?.navigation === navigation.current ? optimisticSend : null;
+  const submittedSlot = useRef<string | null>(null);
+  const sentKeys = useRef(new Map<string, string>());
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const canSendRef = useRef(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [composerExpanded, setComposerExpanded] = useState(false);
-  const [inputEpoch, setInputEpoch] = useState(0);
   const [dialog, setDialog] = useState<
     'models' | 'tools' | 'rename' | 'delete' | 'retry' | 'files' | null
   >(null);
@@ -265,7 +279,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const pending = useRef<{ body: string; key: string; clientId: string } | null>(null);
   const sending = useRef(false);
-  const creating = useRef<Promise<string> | null>(null);
   const profile = useProfile();
   const { pinnedIds, pinned, togglePin } = usePinnedChats();
   const credential = useCredential();
@@ -278,45 +291,38 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     retry: false,
   });
   const unreadNotices = (notices.data ?? []).filter((n) => !n.read_at).length;
+  const isLocallyCreated = !!activeId && activeId === createdChat?.id;
 
   useEffect(() => {
     const owner = profile.data?.id;
     const next = activeId ?? 'home';
-    const keepAttachments = draftSlot.current === 'home' && next === createdChat?.id;
-    if (owner && draftSlot.current !== next) writeComposerDraft(owner, draftSlot.current, draftRef.current);
+    const promoting = draftSlot.current === 'home' && isLocallyCreated;
+    if (owner && draftSlot.current !== next && submittedSlot.current !== draftSlot.current)
+      writeComposerDraft(owner, draftSlot.current, draftRef.current);
     draftSlot.current = next;
+    if (promoting) {
+      if (owner) {
+        writeComposerDraft(owner, next, draftRef.current);
+        writeComposerDraft(owner, 'home', '');
+      }
+      return;
+    }
     const transferred = owner ? consumeDraft(owner, next) : null;
     if (owner && transferred) writeComposerDraft(owner, next, transferred);
     setDraft(owner ? (transferred ?? readComposerDraft(owner, next)) : '');
-    if (!keepAttachments) {
-      setSelectedFiles([]);
-      setLocalFiles([]);
-    }
-    setOptimisticUser(null);
+    const restored = owner ? readRetryAttachments(owner, next) : undefined;
+    setSelectedFiles(restored?.selected ?? []);
+    setLocalFiles(restored?.local ?? []);
     setError(null);
-    pending.current = null;
     setEditingMessageId(null);
     setPassageOpenId(null);
     setAtBottom(true);
-  }, [activeId, createdChat?.id, profile.data?.id, setDraft]);
+  }, [activeId, profile.data?.id, setDraft, isLocallyCreated]);
 
   useEffect(() => {
     setOpenDraftId(null);
     setWorkToolsOpen(false);
   }, [activeId]);
-
-  useEffect(() => {
-    if (id) return;
-    const timer = setTimeout(() => composerInput.current?.focus(), 60);
-    return () => clearTimeout(timer);
-  }, [id]);
-
-  useEffect(() => {
-    if (!refocusComposer.current) return;
-    refocusComposer.current = false;
-    const timer = setTimeout(() => composerInput.current?.focus(), 0);
-    return () => clearTimeout(timer);
-  }, [inputEpoch]);
 
   // Global Cmd/Ctrl+K search shortcut & Escape to dismiss model popover
   useEffect(() => {
@@ -358,12 +364,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         `/v1/conversations/${id}/messages?tail=true&limit=50${pageParam ? '&before_seq=' + pageParam : ''}`,
       ),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
-    enabled: !!id,
+    enabled: !!id && !currentSend,
   });
   const runs = useQuery({
     queryKey: ['runs', id],
     queryFn: () => api<Run[]>(`/v1/conversations/${id}/runs?limit=30`),
-    enabled: !!id,
+    enabled: !!id && !currentSend,
     refetchInterval: 10000,
   });
   const documentDrafts = useQuery({
@@ -472,8 +478,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     lastMessage?.role === 'assistant' && lastMessage.status === 'complete'
       ? (lastMessage.suggestions ?? [])
       : [];
-  const isHome = !id && !visibleMessages.length && optimisticUser === null;
-  const suggestionsVisible = !running && !shape.hasText && replySuggestions.length > 0;
+  const isHome = !activeId && !visibleMessages.length && !currentSend;
+  const suggestionsVisible = !busy && !running && !shape.hasText && replySuggestions.length > 0;
   const firstName = (profile.data?.display_name ?? '').trim().split(/\s+/)[0] || '';
   const homeGreetingPrefix = language === 'ru' ? 'Что будем делать сегодня' : 'What are we doing today';
   const homeGreetingNode = firstName ? (
@@ -489,7 +495,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   async function ensureChat() {
     if (id) return id;
     if (creating.current) return creating.current;
-    creating.current = (async () => {
+    const epoch = navigation.current;
+    const request = (async () => {
       const value = await api<Conversation>(
         '/v1/conversations',
         json('POST', {
@@ -505,28 +512,32 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         Object.assign(value, attached);
       }
       cache.setQueryData(['conversation', value.id], value);
-      setCreatedChat(value);
+      if (navigation.current === epoch) setCreatedChat(value);
       void cache.invalidateQueries({ queryKey: ['conversations'] });
       return value.id;
     })();
+    creating.current = request;
     try {
-      return await creating.current;
+      return await request;
     } catch (e) {
-      creating.current = null;
+      if (creating.current === request) creating.current = null;
       throw e;
     }
   }
 
   async function createChat() {
+    navigation.current += 1;
     const owner = profile.data?.id;
     const current = activeId ?? 'home';
-    if (owner && current !== 'home') writeComposerDraft(owner, current, draftRef.current);
+    if (owner && current !== 'home' && submittedSlot.current !== current)
+      writeComposerDraft(owner, current, draftRef.current);
     if (owner) writeComposerDraft(owner, 'home', '');
+    if (owner) writeRetryAttachments(owner, 'home');
     draftSlot.current = 'home';
     creating.current = null;
     setCreatedChat(null);
     setActiveId(undefined);
-    setOptimisticUser(null);
+    setOptimisticSend(null);
     setDraft('');
     setSelectedFiles([]);
     setLocalFiles([]);
@@ -537,15 +548,21 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     } else if (routeId) {
       router.replace('/');
     }
-    setTimeout(() => composerInput.current?.focus(), 60);
+    dismissKeyboardOnNative();
   }
 
   function openChat(conversationId: string) {
+    if (conversationId === activeId) {
+      setDrawer(false);
+      return;
+    }
+    navigation.current += 1;
     creating.current = null;
     setCreatedChat(null);
-    setOptimisticUser(null);
+    setOptimisticSend(null);
     setError(null);
     setDrawer(false);
+    dismissKeyboardOnNative();
     setActiveId(conversationId);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.history.replaceState(null, '', `/chat/${conversationId}`);
@@ -616,10 +633,51 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     dismissKeyboardOnNative();
     const draftOwner = profile.data?.id;
     const draftSlotId = activeId ?? 'home';
+    const attachmentSlot = id ?? draftSlotId;
+    const epoch = navigation.current;
     haptic();
+    const optimisticId = Crypto.randomUUID();
+    const user: Message = {
+      id: optimisticId,
+      conversation_id: id ?? '',
+      run_id: null,
+      seq: '0',
+      role: 'user',
+      content: outgoingText,
+      status: 'pending',
+      file_ids: outgoingFiles,
+      created_at: new Date().toISOString(),
+    };
+    const assistant: Message = {
+      ...user,
+      id: `${optimisticId}:assistant`,
+      role: 'assistant',
+      content: '',
+      file_ids: [],
+    };
+    setOptimisticSend({ navigation: epoch, usesDraft: !overridden, user, assistant });
+    setAtBottom(true);
+    if (!overridden) {
+      submittedSlot.current = draftSlotId;
+      if (draftOwner) {
+        writeComposerDraft(draftOwner, draftSlotId, outgoingText);
+        writeRetryAttachments(draftOwner, attachmentSlot, { selected: outgoingFiles, local: outgoingLocal });
+      }
+      setDraft('');
+      setSelectedFiles([]);
+      setLocalFiles([]);
+      setComposerExpanded(false);
+    }
     const uploadedIds: string[] = [];
+    let targetId = widget?.conversationId ?? id;
     try {
-      const targetId = widget?.conversationId ?? await ensureChat();
+      targetId ??= await ensureChat();
+      const messageKey = ['messages', targetId] as const;
+      const runsKey = ['runs', targetId] as const;
+      await Promise.all([
+        cache.cancelQueries({ queryKey: messageKey, exact: true }),
+        cache.cancelQueries({ queryKey: runsKey, exact: true }),
+      ]);
       for (const local of outgoingLocal) {
         const file = await uploadPicked(local, targetId);
         uploadedIds.push(file.id);
@@ -630,23 +688,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       }
       const fileIds = [...outgoingFiles, ...uploadedIds];
       await waitFilesReady(targetId, fileIds);
-      const users = visibleMessages.filter((message) => message.role === 'user').length;
-      if (outgoingText.trim()) setOptimisticUser({ text: outgoingText, users });
-      if (!overridden) {
-        setDraft('');
-        if (draftOwner) writeComposerDraft(draftOwner, draftSlotId, '');
-        setSelectedFiles([]);
-        setLocalFiles([]);
-        setComposerExpanded(false);
-        refocusComposer.current = true;
-        setInputEpoch((n) => n + 1);
-        setComposerFocused(false);
-      }
       const body = JSON.stringify({ targetId, text: outgoingText, file_ids: fileIds, widget_action: toolAction });
       if (pending.current?.body !== body)
         pending.current = { body, key: Crypto.randomUUID(), clientId: Crypto.randomUUID() };
       const saved = pending.current;
-      const value = await api<{ run: Run }>(
+      const { message, run } = await api<{ message: Message; run: Run }>(
         `/v1/conversations/${targetId}/messages`,
         json(
           'POST',
@@ -656,33 +702,77 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         ),
       );
       pending.current = null;
-      setAtBottom(true);
-      cache.setQueryData(['runs', targetId], (old: Run[] | undefined) => [
-        value.run,
-        ...(old ?? []),
+      await Promise.all([
+        cache.cancelQueries({ queryKey: messageKey, exact: true }),
+        cache.cancelQueries({ queryKey: runsKey, exact: true }),
       ]);
-      await cache.invalidateQueries({ queryKey: ['messages', targetId] });
-      setOptimisticUser(null);
-      if (!activeId) {
+      sentKeys.current.set(message.id, user.id);
+      sentKeys.current.set(run.assistant_message_id, assistant.id);
+      const queued: Message = {
+        ...assistant,
+        id: run.assistant_message_id,
+        conversation_id: targetId,
+        run_id: run.id,
+        seq: String(BigInt(message.seq) + 1n),
+        created_at: run.created_at,
+      };
+      cache.setQueryData<InfiniteData<MessagePage, string | null>>(messageKey, (old) => {
+        const [tail, ...earlier] = old?.pages ?? [];
+        const data = [...(tail?.data ?? [])];
+        for (const row of [message, queued]) {
+          if (!data.some((item) => item.id === row.id)) data.push(row);
+        }
+        data.sort((a, b) => BigInt(a.seq) < BigInt(b.seq) ? -1 : 1);
+        return { pages: [{ ...tail, data }, ...earlier], pageParams: old?.pageParams ?? [null] };
+      });
+      cache.setQueryData(runsKey, (old: Run[] | undefined) => [
+        old?.find((item) => item.id === run.id) ?? run,
+        ...(old ?? []).filter((item) => item.id !== run.id),
+      ]);
+      setOptimisticSend(null);
+      const originalDraftHidden = navigation.current === epoch || draftSlot.current !== draftSlotId || !draftRef.current;
+      if (!overridden && draftOwner) {
+        if (originalDraftHidden && readComposerDraft(draftOwner, draftSlotId) === outgoingText)
+          writeComposerDraft(draftOwner, draftSlotId, '');
+        writeRetryAttachments(draftOwner, attachmentSlot);
+      }
+      if (!activeId && navigation.current === epoch) {
         setActiveId(targetId);
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           window.history.replaceState(null, '', `/chat/${targetId}`);
         }
-        setTimeout(() => composerInput.current?.focus(), 60);
       }
+      void cache.invalidateQueries({ queryKey: messageKey });
       void cache.invalidateQueries({ queryKey: ['conversations'] });
       return true;
     } catch (e) {
-      setOptimisticUser(null);
+      setOptimisticSend(null);
       if (!overridden) {
-        setDraft(outgoingText);
-        if (draftOwner) writeComposerDraft(draftOwner, activeId ?? 'home', outgoingText);
-        setSelectedFiles([...outgoingFiles, ...uploadedIds]);
-        setLocalFiles(outgoingLocal.slice(uploadedIds.length));
+        const selected = [...outgoingFiles, ...uploadedIds];
+        const local = outgoingLocal.slice(uploadedIds.length);
+        const restoreSlot = draftSlotId === 'home' && navigation.current !== epoch
+          ? (targetId ?? draftSlotId)
+          : draftSlotId;
+        if (draftOwner) {
+          if (attachmentSlot !== restoreSlot) writeRetryAttachments(draftOwner, attachmentSlot);
+          writeRetryAttachments(draftOwner, restoreSlot, { selected, local });
+          if (!readComposerDraft(draftOwner, restoreSlot)) writeComposerDraft(draftOwner, restoreSlot, outgoingText);
+          if (restoreSlot !== draftSlotId && (draftSlot.current !== draftSlotId || !draftRef.current)
+            && readComposerDraft(draftOwner, draftSlotId) === outgoingText)
+            writeComposerDraft(draftOwner, draftSlotId, '');
+        }
+        if (draftSlot.current === restoreSlot && (restoreSlot !== 'home' || navigation.current === epoch)) {
+          if (!draftRef.current) setDraft(outgoingText);
+          setSelectedFiles((old) => [...new Set([...selected, ...old])]);
+          setLocalFiles((old) => [...local, ...old]);
+        }
       }
-      setError(e);
+      if (navigation.current === epoch) {
+        setError(e);
+      }
       return false;
     } finally {
+      submittedSlot.current = null;
       setBusy(false);
       sending.current = false;
     }
@@ -974,6 +1064,19 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     !localFiles.length;
   const canSend = canSendReply && (shape.hasText || selectedFiles.length > 0);
   canSendRef.current = canSend;
+  const removeAttachment = useCallback((key: string) => {
+    setSelectedFiles((previous) => previous.filter((fileId) => fileId !== key));
+    setLocalFiles((previous) => previous.filter((file) => file.key !== key));
+    const owner = profile.data?.id;
+    if (!owner) return;
+    for (const slot of new Set([draftSlot.current, id ?? draftSlot.current])) {
+      const saved = readRetryAttachments(owner, slot);
+      if (saved) writeRetryAttachments(owner, slot, {
+        selected: saved.selected.filter((fileId) => fileId !== key),
+        local: saved.local.filter((file) => file.key !== key),
+      });
+    }
+  }, [id, profile.data?.id]);
 
   const webEnabled = activeTools.includes('web');
   const webAvailable = capabilities.data?.tools.web === 'available';
@@ -1100,9 +1203,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
   const inputField = (
     <ComposerInput
-      key={inputEpoch}
       ref={composerInput}
       textRef={draftRef}
+      readOnly={!!currentSend?.usesDraft}
       expanded={composerExpanded}
       layoutKey={`${wide}:${attachmentCount}`}
       onShapeChange={onShapeChange}
@@ -1114,17 +1217,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
 
   const composer = (
-    <View
-      style={{
-        width: '100%',
-        maxWidth: isHome ? 680 : 792,
-        alignSelf: 'center',
-        paddingHorizontal: 12,
-        paddingBottom: wide ? 14 : 10,
-        paddingTop: 4,
-        gap: 8,
-      }}
-    >
+    <View style={[styles.composer, { paddingBottom: wide ? 14 : 10 }]}>
       {snapshot.reconnecting && (
         <Copy small muted>
           Connection interrupted. Reconnecting…
@@ -1145,7 +1238,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             <LocalFileChip
               key={file.key}
               name={file.name}
-              onRemove={() => setLocalFiles((old) => old.filter((item) => item.key !== file.key))}
+              onRemove={() => removeAttachment(file.key)}
             />
           ))}
           {selectedFiles.map((fileId) => (
@@ -1154,7 +1247,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               id={fileId}
               file={files.data?.find((file) => file.id === fileId)}
               compact
-              onRemove={() => setSelectedFiles((old) => old.filter((value) => value !== fileId))}
+              onRemove={() => removeAttachment(fileId)}
             />
           ))}
         </View>
@@ -1328,19 +1421,23 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const loadingThread =
     !!id &&
     createdChat?.id !== id &&
-    (chat.isPending || (messages.isPending && !visibleMessages.length)) &&
-    optimisticUser === null;
+    !visibleMessages.length &&
+    !currentSend &&
+    (chat.isPending || messages.isPending);
 
   const modelLabel = (currentModel?.name ?? 'Claude Haiku 5.5').replace(
     /^(Google|OpenAI|Anthropic): /,
     '',
   );
 
-  useEffect(() => {
-    const wasVisible = suggestionsWereVisible.current;
-    suggestionsWereVisible.current = suggestionsVisible;
-    if (wasVisible && !suggestionsVisible && shape.hasText) composerInput.current?.focus();
-  }, [suggestionsVisible, shape.hasText]);
+  const rows = currentSend
+    ? [
+        ...visibleMessages,
+        ...[currentSend.user, currentSend.assistant].filter(
+          (pendingRow) => !visibleMessages.some((row) => sentKeys.current.get(row.id) === pendingRow.id),
+        ),
+      ]
+    : visibleMessages;
 
   return (
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.background }}>
@@ -1592,7 +1689,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
         <View style={styles.column}>
           {isHome ? (
-            <>
             <ScrollView
               style={styles.column}
               contentContainerStyle={{
@@ -1632,15 +1728,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 </Text>
               </Pressable>
             </ScrollView>
-            <KeyboardStickyView
-              enabled={Platform.OS !== 'web'}
-              offset={stickyOffset}
-              onLayout={onDockLayout}
-              style={[styles.dock, fades.dock, { paddingBottom: inset.bottom }]}
-            >
-              {composer}
-            </KeyboardStickyView>
-            </>
           ) : (
             <>
               <ChatScrollView
@@ -1671,7 +1758,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 }}
                 scrollEventThrottle={150}
                 onContentSizeChange={() => {
-                  if (atBottom && !params.message && !composerFocused && !focusedWidgetInputs.size) {
+                  if (atBottom && !params.message && (!composerFocused || busy || running) && !focusedWidgetInputs.size) {
                     scroll.current?.scrollToEnd({ animated: false });
                   }
                 }}
@@ -1682,7 +1769,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 style={[styles.thread, Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null]}
               >
                 {messages.hasNextPage && (
-                  <Button secondary onPress={() => void messages.fetchNextPage()}>
+                  <Button secondary disabled={!!currentSend} onPress={() => void messages.fetchNextPage()}>
                     Load earlier messages
                   </Button>
                 )}
@@ -1690,7 +1777,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   <ConversationMissing onBack={() => void createChat()} />
                 )}
                 {loadingThread && <ChatThreadSkeleton />}
-                {!loadingThread && !chat.isError && !visibleMessages.length && optimisticUser === null && (
+                {!loadingThread && !chat.isError && !rows.length && (
                   <View style={{ paddingVertical: wide ? 80 : 40, alignItems: 'center', gap: 14 }}>
                     <Text
                       translate={false}
@@ -1707,13 +1794,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 )}
               <WidgetActions.Provider value={widgetActions}>
               <FocusedWidgetInputs.Provider value={focusedWidgetInputs}>
-              <LayoutAnimationConfig
-                key={`${id ?? 'new'}:${loadingThread}`}
-                skipEntering
-              >
-              {visibleMessages.map((message) => (
+              <LayoutAnimationConfig skipEntering={loadingThread}>
+              {rows.map((message) => (
                 <MessageRow
-                  key={message.id}
+                  key={sentKeys.current.get(message.id) ?? message.id}
                   message={message}
                   files={files.data}
                   highlighted={params.message === message.id}
@@ -1739,32 +1823,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               </LayoutAnimationConfig>
               </FocusedWidgetInputs.Provider>
               </WidgetActions.Provider>
-              {optimisticUser !== null &&
-                visibleMessages.filter((message) => message.role === 'user').length <=
-                  optimisticUser.users && (
-                  <>
-                    <Animated.View
-                      testID="chat-message"
-                      entering={OPTIMISTIC_ENTERING}
-                      style={styles.optimisticUser}
-                    >
-                      <View
-                        testID="user-message-bubble"
-                        style={{
-                          paddingHorizontal: 18,
-                          paddingVertical: 11,
-                          borderRadius: 22,
-                          backgroundColor: c.userBubble,
-                        }}
-                      >
-                        <Markdown text={optimisticUser.text} />
-                      </View>
-                    </Animated.View>
-                    <View testID="chat-message" style={{ alignSelf: 'stretch' }}>
-                      <ThinkingSkeleton />
-                    </View>
-                  </>
-                )}
 
               {(snapshot.data?.tool_calls ?? [])
                 .filter(
@@ -1884,15 +1942,17 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 </Pressable>
               </View>
             )}
-            <KeyboardStickyView
-              enabled={Platform.OS !== 'web'}
-              offset={stickyOffset}
-              onLayout={onDockLayout}
-              style={[styles.dock, fades.dock, { paddingBottom: inset.bottom }]}
-            >
-              {!composerExpanded && composer}
-            </KeyboardStickyView>
-            {composerExpanded && (
+            </>
+          )}
+          <KeyboardStickyView
+            enabled={Platform.OS !== 'web'}
+            offset={stickyOffset}
+            onLayout={onDockLayout}
+            style={[styles.dock, fades.dock, { paddingBottom: inset.bottom }]}
+          >
+            {(!composerExpanded || isHome) && composer}
+          </KeyboardStickyView>
+          {composerExpanded && !isHome && (
               <View
                 testID="composer-expanded-sheet"
                 style={{
@@ -1926,8 +1986,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 </KeyboardStickyView>
               </View>
             )}
-            </>
-          )}
         </View>
       </View>
 
