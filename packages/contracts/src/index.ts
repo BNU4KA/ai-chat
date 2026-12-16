@@ -45,6 +45,7 @@ export { extractSuggestions, hideSuggestionBlock } from './suggestions.ts';
 export {
   PREP_BEHAVIOR,
   emptyPrep,
+  focusPrepTopic,
   hideModelSuffix,
   isInterviewGoal,
   mergePrep,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { PanResponder, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -58,11 +58,14 @@ export function DraftPanel({
   const latest = useRef({ width, windowWidth, onWidthChange });
   latest.current = { width, windowWidth, onWidthChange };
   const dragStart = useRef(width);
-  // The handle drags the left edge: moving left widens the panel.
+  const handleRef = useRef<ComponentRef<typeof View>>(null);
   const resizer = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onShouldBlockNativeResponder: () => true,
         onPanResponderGrant: () => {
           dragStart.current = latest.current.width;
           setResizing(true);
@@ -76,6 +79,48 @@ export function DraftPanel({
       }),
     [],
   );
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !wide) return;
+    const node = handleRef.current as unknown as HTMLElement | null;
+    if (!node?.addEventListener) return;
+    let alive = true;
+    let stop: (() => void) | null = null;
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      node.setPointerCapture(event.pointerId);
+      const originX = event.clientX;
+      dragStart.current = latest.current.width;
+      const lock = document.createElement('style');
+      lock.textContent = 'body * { user-select: none !important; }';
+      document.head.append(lock);
+      setResizing(true);
+      const move = (ev: PointerEvent) => {
+        ev.preventDefault();
+        const { windowWidth: screen, onWidthChange: change } = latest.current;
+        change(clampDraftPanelWidth(dragStart.current - (ev.clientX - originX), screen));
+      };
+      const end = () => {
+        node.removeEventListener('pointermove', move);
+        node.removeEventListener('pointerup', end);
+        node.removeEventListener('pointercancel', end);
+        lock.remove();
+        stop = null;
+        if (alive) setResizing(false);
+      };
+      stop = end;
+      node.addEventListener('pointermove', move);
+      node.addEventListener('pointerup', end);
+      node.addEventListener('pointercancel', end);
+    };
+    node.addEventListener('pointerdown', onDown);
+    return () => {
+      alive = false;
+      node.removeEventListener('pointerdown', onDown);
+      stop?.();
+    };
+  }, [wide]);
   const shell = wide
     ? {
         position: 'absolute' as const,
@@ -100,6 +145,7 @@ export function DraftPanel({
       )}
       {wide && (
         <View
+          ref={handleRef}
           {...resizer.panHandlers}
           testID="draft-panel-resize"
           accessibilityRole="separator"
@@ -109,14 +155,17 @@ export function DraftPanel({
               position: 'absolute',
               top: 0,
               bottom: 0,
-              left: -3,
-              width: 6,
-              zIndex: 1,
-              backgroundColor: resizing ? c.info : 'transparent',
+              left: -8,
+              width: 16,
+              zIndex: 2,
+              alignItems: 'center',
+              justifyContent: 'center',
             },
-            Platform.OS === 'web' ? ({ cursor: 'col-resize' } as object) : null,
+            Platform.OS === 'web' ? ({ cursor: 'col-resize', touchAction: 'none' } as object) : null,
           ]}
-        />
+        >
+          <View style={[styles.grip, { backgroundColor: resizing ? c.info : 'transparent' }]} />
+        </View>
       )}
     </View>
   );
@@ -301,6 +350,7 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
 }
 
 const styles = StyleSheet.create({
+  grip: { width: 2, flex: 1 },
   editor: { flex: 1, paddingTop: 14, paddingBottom: 14, paddingHorizontal: 14, gap: 12 },
   link: {
     alignSelf: 'flex-start',
