@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { hideSuggestionBlock, uiDocumentSchema, widgetMarkdown } from '@ai-chat/contracts';
+import { hideModelSuffix, uiDocumentSchema, widgetMarkdown } from '@ai-chat/contracts';
 import { useAuth } from '../auth';
 import { Copy } from '../ui';
 import { CodeBlock, Markdown } from '../markdown';
@@ -36,7 +36,7 @@ export function GenerativeResponse({ text, ui, pending, scope, actionsEnabled, o
           return (
             <StreamingMarkdown
               key={block.id}
-              text={streaming ? hideSuggestionBlock(block.props.text) : block.props.text}
+              text={hideModelSuffix(block.props.text)}
               streaming={streaming}
               revealImmediately={index < blocks.length - 1}
               onCitation={onCitation}

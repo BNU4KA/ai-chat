@@ -1,4 +1,4 @@
-import type { ToolName } from '@ai-chat/contracts';
+import type { PrepSnapshot, ToolName } from '@ai-chat/contracts';
 export type Usage = {
   input_tokens: number | null;
   output_tokens: number | null;
@@ -144,6 +144,7 @@ export type Checkpoint = {
   thread: unknown[];
   executionStarted: number;
   pendingCalls: ToolCallDraft[];
+  prep: PrepSnapshot | null;
 };
 
 export type AgentDeps = {

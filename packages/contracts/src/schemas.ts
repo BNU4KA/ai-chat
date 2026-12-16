@@ -4,6 +4,7 @@ import { codePointLength } from './text.ts';
 import { documentContentSchema } from './documents.ts';
 import { uiDocumentSchema } from './generative-ui.ts';
 export { galleryDeliverySchema, galleryStatusSchema } from './ui-media.ts';
+import { prepSnapshotSchema } from './prep.ts';
 import { widgetActionRefSchema } from './ui-widget.ts';
 
 const timestamp = z.iso.datetime({ offset: true });
@@ -180,6 +181,12 @@ export const messageSchema = z.object({
 
 export const selectVariantSchema = z.object({ message_id: z.uuid() }).strict();
 
+export const prepRetrySchema = z
+  .object({
+    prep: prepSnapshotSchema.optional(),
+  })
+  .strict();
+
 export const messageCreateSchema = z
   .object({
     client_message_id: z.uuid(),
@@ -188,6 +195,7 @@ export const messageCreateSchema = z
       .refine((text) => codePointLength(text) <= LIMITS.messageCodePoints, 'Message is too long'),
     file_ids: z.array(z.uuid()).max(LIMITS.attachmentsPerMessage),
     widget_action: widgetActionRefSchema.optional(),
+    prep: prepSnapshotSchema.optional(),
   })
   .strict()
   .refine(

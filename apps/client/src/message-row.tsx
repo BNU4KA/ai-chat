@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   Platform,
   StyleSheet,
@@ -20,8 +20,8 @@ const COLLAPSE_CHARS = 700;
 const COLLAPSE_LINES = 12;
 const COLLAPSED_HEIGHT = 220;
 
-const EDIT_MIN_HEIGHT = 120;
-const EDIT_MAX_HEIGHT = 480;
+const EDIT_MIN_HEIGHT = 40;
+const EDIT_MAX_HEIGHT = 220;
 
 export interface MessageRowProps {
   message: Message;
@@ -79,6 +79,15 @@ function MessageRowView({
   const [fieldHeight, setFieldHeight] = useState(EDIT_MIN_HEIGHT);
   const [expanded, setExpanded] = useState(false);
 
+  useLayoutEffect(() => {
+    if (!editing || Platform.OS !== 'web') return;
+    const element = editField.current as unknown as HTMLTextAreaElement | null;
+    if (!element || typeof element.scrollHeight !== 'number') return;
+    element.style.height = `${EDIT_MIN_HEIGHT}px`;
+    const next = Math.min(EDIT_MAX_HEIGHT, Math.max(EDIT_MIN_HEIGHT, element.scrollHeight));
+    element.style.height = `${next}px`;
+    setFieldHeight((prev) => (prev === next ? prev : next));
+  }, [editing, draft]);
   useEffect(() => {
     if (!editing || Platform.OS !== 'web') return;
     const element = editField.current as unknown as HTMLTextAreaElement | null;
@@ -142,14 +151,14 @@ function MessageRowView({
             autoFocus
             value={draft}
             onChangeText={setDraft}
-            onContentSizeChange={(event) =>
-              setFieldHeight(
-                Math.min(
-                  EDIT_MAX_HEIGHT,
-                  Math.max(EDIT_MIN_HEIGHT, Math.ceil(event.nativeEvent.contentSize.height) + 16),
-                ),
-              )
-            }
+            onContentSizeChange={(event) => {
+              if (Platform.OS === 'web') return;
+              const next = Math.min(
+                EDIT_MAX_HEIGHT,
+                Math.max(EDIT_MIN_HEIGHT, Math.ceil(event.nativeEvent.contentSize.height)),
+              );
+              setFieldHeight((prev) => (Math.abs(prev - next) < 1 ? prev : next));
+            }}
             scrollEnabled={fieldHeight >= EDIT_MAX_HEIGHT}
             style={[styles.editField, { height: fieldHeight }]}
           />
@@ -325,7 +334,7 @@ const styles = StyleSheet.create({
   userEditing: { alignSelf: 'stretch', maxWidth: '100%', gap: 6 },
   assistant: { alignSelf: 'stretch', maxWidth: '100%', gap: 6 },
   highlighted: { paddingLeft: 10, borderLeftWidth: 3 },
-  editBox: { paddingTop: 14, paddingHorizontal: 14, borderRadius: 20, gap: 8, minHeight: 180 },
+  editBox: { paddingTop: 10, paddingHorizontal: 14, borderRadius: 20, gap: 8 },
   collapsed: { maxHeight: COLLAPSED_HEIGHT, overflow: 'hidden' },
   expandButton: {
     alignSelf: 'flex-start',

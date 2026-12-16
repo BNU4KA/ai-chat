@@ -17,6 +17,7 @@ import {
   selectVariantSchema,
   answerQuestionSchema,
   messageCreateSchema,
+  prepRetrySchema,
   profilePatchSchema,
 } from '@ai-chat/contracts';
 import {
@@ -402,6 +403,7 @@ export function buildServer(): FastifyInstance {
       text: body.text,
       fileIds: body.file_ids,
       widgetAction: body.widget_action,
+      prep: body.prep ?? null,
     };
     const replay = await requestReplay(
       request.ownerId,
@@ -435,13 +437,10 @@ export function buildServer(): FastifyInstance {
 
   app.post('/v1/messages/:id/retry', async (request, reply) => {
     const params = request.params as { id: string };
+    const body = prepRetrySchema.parse(request.body ?? {});
+    const hash = sha256(JSON.stringify([params.id, body.prep ?? null]));
     const key = idempotencyOf(request);
-    const replay = await requestReplay(
-      request.ownerId,
-      'POST /messages/retry',
-      key,
-      sha256(params.id),
-    );
+    const replay = await requestReplay(request.ownerId, 'POST /messages/retry', key, hash);
     if (replay) {
       reply.header('idempotent-replayed', 'true').status(replay.status);
       return { data: replay.body };
@@ -450,7 +449,7 @@ export function buildServer(): FastifyInstance {
       request.ownerId,
       await conversationOfMessage(request.ownerId, params.id),
     );
-    const created = await retryMessage(request.ownerId, params.id, key, sha256(params.id), meta);
+    const created = await retryMessage(request.ownerId, params.id, key, hash, meta, body.prep ?? null);
     if (created.replayed) reply.header('idempotent-replayed', 'true');
     reply.status(created.status as number);
     return { data: created.body };

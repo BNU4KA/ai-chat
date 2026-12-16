@@ -529,7 +529,9 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   const composer = page.getByLabel('Message', { exact: true });
   await expect(greeting).toBeVisible();
   await expect(composer).not.toBeFocused();
-  expect((await page.getByTestId('composer-frame').boundingBox())!.width).toBeLessThanOrEqual(620);
+  const composerWidth = (await page.getByTestId('composer-frame').boundingBox())!.width;
+  expect(composerWidth).toBeLessThanOrEqual(620);
+  if (info.project.name === 'desktop') expect(composerWidth).toBeLessThanOrEqual(540);
   const originalComposer = await composer.elementHandle();
 
   await composer.fill('A message visible before chat creation');
@@ -557,6 +559,51 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   else await expect(composer).not.toBeFocused();
   snapshot.resolve();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+});
+
+test('new chat focuses the composer', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/');
+  const composer = page.getByLabel('Message', { exact: true });
+  await expect(page.getByText(/What are we doing today/)).toBeVisible();
+  await expect(composer).not.toBeFocused();
+  if (test.info().project.name === 'mobile-web')
+    await page.getByRole('button', { name: 'Open conversation history' }).click();
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await expect(composer).toBeFocused();
+});
+
+test('a running chat shows a spark in the sidebar', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  await page.route('http://localhost:3001/v1/conversations**', async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET' || url.pathname !== '/v1/conversations') return route.fallback();
+    if (url.searchParams.get('pinned') === 'true') return route.fallback();
+    return route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+      json: {
+        data: [{
+          id: chatId,
+          title: 'Canvas mode in chat',
+          model_id: 'synthetic/model',
+          enabled_tools: ['web', 'files'],
+          version: 1,
+          created_at: time,
+          updated_at: time,
+          activity: 'running',
+        }],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.goto('/');
+  const mark = page.getByRole('progressbar', { name: 'Answering' });
+  await expect(mark).toBeVisible();
+  await expect(mark.getByTestId('answering-spark')).toBeVisible();
+  await expect(mark.getByTestId('answering-glint')).toBeVisible();
 });
 
 test('a failed first send restores its draft without focusing the composer', async ({ context, page }) => {
@@ -876,9 +923,14 @@ test('a drafted document opens in a side panel, saves edits, and creates the fil
   await page.reload();
   await page.getByTestId('draft-link').click();
   await expect(page.getByTestId('draft-panel')).toBeVisible();
+  await expect(page.getByLabel('Draft markdown')).toHaveCount(0);
+  await expect(page.getByLabel('Heading text')).toHaveValue('Summary');
+  await expect(page.getByLabel('List item').first()).toHaveValue('One');
   await page.getByLabel('Draft title').fill('Quarterly report v2');
   await expect.poll(() => f.draftPatches.length, { timeout: 8000 }).toBeGreaterThan(0);
   expect(f.draftPatches.at(-1)).toMatchObject({ title: 'Quarterly report v2' });
+  await page.getByLabel('Paragraph text').fill('Updated paragraph.');
+  await expect.poll(() => JSON.stringify(f.draftPatches.at(-1)), { timeout: 8000 }).toContain('Updated paragraph.');
   await page.getByRole('button', { name: 'Create file', exact: true }).click();
   await expect.poll(() => f.draftCreates.length).toBe(1);
   await expect(page.getByText('File created')).toBeVisible();
@@ -2348,7 +2400,10 @@ test('editing a user message regenerates the answer in the same chat', async ({
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
   await page.getByRole('button', { name: 'Edit message', exact: true }).click();
-  await page.getByLabel('Edited message', { exact: true }).fill('Edited synthetic question');
+  const editor = page.getByLabel('Edited message', { exact: true });
+  await expect(editor).toBeVisible();
+  expect((await editor.boundingBox())!.height).toBeLessThan(96);
+  await editor.fill('Edited synthetic question');
   await page.getByRole('button', { name: 'Save & regenerate', exact: true }).click();
   await expect(page.getByLabel('Edited message', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('user-message-bubble')).toHaveText('Edited synthetic question');
