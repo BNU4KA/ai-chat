@@ -60,6 +60,7 @@ if (!process.env.DATABASE_URL) {
 const boss = new PgBoss({
   connectionString: databaseConnectionString(),
   schema: 'pgboss',
+  max: 3,
   connectionTimeoutMillis: 10000,
   options: '-c statement_timeout=30000',
   ...({

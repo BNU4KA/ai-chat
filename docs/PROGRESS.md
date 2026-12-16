@@ -2178,6 +2178,12 @@ The progress column stays closed until the header button opens it. Topics are ca
 
 Checks: `vitest run packages/contracts/src/prep.test.ts` (6 passed); client `tsc --noEmit`; eslint on the touched files. Not exercised in a signed-in browser. The web client is published from `master`; API and worker are unchanged.
 
+## Session pool cap — 2026-12-16
+
+Supabase session mode allows 15 clients. The API pool, the worker pool, and pg-boss each defaulted to 10, and open chat traffic keeps those connections checked out. The API and worker pools are now capped at 4, and the queue pool at 3, so a full set is 11. Extra requests wait on the local pool instead of opening another database session.
+
+Published as release `20261216T114906Z` (commit `d4e7aad`). Runtime is `/opt/ai-chat/releases/20261216T114906Z` and web is `/srv/ai-chat/releases/20261216T114906Z`. Archive sha256 `aa72f094b1f1325b43c3b7995745fc2c0ff27b71b9faf616b2aa8343162b23f9`. Caddy was not changed. Previous runtime `20261216T112213Z`, previous web `20261216T112827Z`. Readiness returned database and queue ok. Home returned 200 and an anonymous profile request returned 401. The live source has pool max 4 and queue max 3. No migration.
+
 ## Practice attempts and quiz checks — 2026-12-16
 
 A step opens in its card. A written attempt is sent as the learner's answer, with `practice` on that request only. A quiz step and Start check ask for one multiple-choice question. The merged snapshot clears `practice`. The behavior prompt tells the model not to perform the step and, in check mode, to emit one interactive question instead of a review. `practice` is optional so older checkpoints still parse.
