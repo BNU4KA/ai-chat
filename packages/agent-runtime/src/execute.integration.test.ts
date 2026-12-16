@@ -161,7 +161,7 @@ it.each([true, false])('commits the primary structured presentation once (valid:
 it('pins Generative UI per run and persists ordered blocks before the model completes', async () => {
   const owner = randomUUID();
   const profile = await ensureProfile(owner, { displayName: 'UI', avatarUrl: null, timezone: 'UTC' });
-  expect(profile.generative_ui).toBe(false);
+  expect(profile.generative_ui).toBe(true);
   const key = 'sk-or-test-key-generative';
   const ring = loadKeyring(process.env.ENCRYPTION_KEYS);
   const sealed = seal(ring, key, credentialAad(owner, 'openrouter', 1));
@@ -174,8 +174,9 @@ it('pins Generative UI per run and persists ordered blocks before the model comp
     contextLength: 100_000,
   });
   const loadKey = async () => ({ version: 1, apiKey: key });
+  const optedOut = await updateProfile(owner, Number(profile.version), { generativeUi: false });
   const disabled = await makeRun();
-  const enabled = await updateProfile(owner, Number(profile.version), { generativeUi: true });
+  const enabled = await updateProfile(owner, Number(optedOut.version), { generativeUi: true });
   const plain = scriptedModel([{ text: 'Plain reply.' }]);
   await executeRun(disabled.body.run.id, {
     now: () => new Date(), ports: {}, loadKey,

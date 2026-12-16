@@ -41,9 +41,11 @@ Unless listed otherwise, rows have id uuid, owner_id uuid, created_at timestampt
 | outbox | topic text, payload jsonb, dispatched_at timestamptz?, retry_at timestamptz?, attempts int |
 | rate_limits | bucket text, window_start timestamptz, count int; composite key owner/bucket/window, no separate id |
 
-Migration `0016_generative_ui.sql` adds the opt-in `profiles.generative_ui` boolean
-and nullable `messages.ui` JSONB. New runs pin the preference in `runs.tool_snapshot`;
-the message document keeps its own protocol version. Legacy Markdown remains in
+Migration `0016_generative_ui.sql` adds the `profiles.generative_ui` boolean and
+nullable `messages.ui` JSONB. Migration `0018_enable_generative_ui_by_default.sql`
+sets the default to true and enables it for existing profiles. New runs pin the
+preference in `runs.tool_snapshot`; the message document keeps its own protocol
+version. Legacy Markdown remains in
 `messages.content`. See [GENERATIVE_UI.md](GENERATIVE_UI.md).
 
 Queue tables belong to pg-boss, not the application API. No agent_presets table in MVP: there

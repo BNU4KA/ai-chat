@@ -2098,3 +2098,16 @@ disposable PostgreSQL, including both valid and invalid diagram openings,
 incremental persistence, and one model request. The strict OpenRouter request
 was verified with a synthetic adapter test; live Haiku format selection and
 rollout are pending.
+
+## GUI-06 — Enable Generative UI by default
+
+Migration `0018_enable_generative_ui_by_default.sql` enables Generative UI
+for existing profiles and changes the default for new profiles. It bumps
+the version and timestamp only for profiles it changes. Users can still
+turn the setting off. Active runs and saved messages are unchanged.
+
+A disposable PostgreSQL upgrade verified the backfill, unchanged versions
+for already-enabled profiles, and the new insert default. On Node 26.13.0,
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (139), `pnpm test:integration`
+(72), and `git diff --check` passed. The migration has not been applied to
+production.
