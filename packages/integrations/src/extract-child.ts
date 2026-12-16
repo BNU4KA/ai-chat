@@ -2,8 +2,11 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { extractText, getDocumentProxy } from 'unpdf';
 import sharp from 'sharp';
 import WordExtractor from 'word-extractor';
-import { LIMITS } from '@ai-chat/contracts';
+import { LIMITS, sourceExtensions } from '@ai-chat/contracts';
 import { readDocxStructureBytes } from './documents/docx-structure.ts';
+
+const textExtensions = new Set<string>(['txt', 'md', ...sourceExtensions]);
+
 export type Extracted = {
   image?: { data: Uint8Array; mime: string; width: number; height: number };
   mime: string;
@@ -110,8 +113,13 @@ export async function extractDocument(bytes: Uint8Array, filename: string): Prom
       .replace(/&amp;/g, '&');
     pages = [{ text, section: 'Document text' }];
     mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  } else if (ext === 'txt' || ext === 'md') {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } else if (ext && textExtensions.has(ext)) {
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error('FILE_TYPE_MISMATCH');
+    }
     if (text.includes('\0')) throw new Error('FILE_TYPE_MISMATCH');
     pages = [{ text, section: 'Document text' }];
     mime = ext === 'md' ? 'text/markdown' : 'text/plain';
@@ -126,28 +134,28 @@ if (process.env.AI_CHAT_EXTRACT_CHILD === '1') {
   process.once(
     'message',
     async (input: { bytes: Uint8Array; filename: string; mode?: 'docx-structure' }) => {
-    try {
-      const result =
-        input.mode === 'docx-structure'
-          ? readDocxStructureBytes(input.bytes)
-          : await extractDocument(input.bytes, input.filename);
-      process.send!({ ok: true, result });
-    } catch (error) {
-      const safe = [
-        'FILE_TOO_LARGE',
-        'DOCUMENT_TOO_LONG',
-        'EXTRACTED_CONTENT_TOO_LARGE',
-        'FILE_TYPE_MISMATCH',
-        'UNSUPPORTED_FILE',
-        'NO_EXTRACTABLE_TEXT',
-        'IMAGE_INVALID',
-      ];
-      const message =
-        error instanceof Error && safe.includes(error.message)
-          ? error.message
-          : 'EXTRACTION_FAILED';
-      process.send!({ ok: false, error: message });
-    }
+      try {
+        const result =
+          input.mode === 'docx-structure'
+            ? readDocxStructureBytes(input.bytes)
+            : await extractDocument(input.bytes, input.filename);
+        process.send!({ ok: true, result });
+      } catch (error) {
+        const safe = [
+          'FILE_TOO_LARGE',
+          'DOCUMENT_TOO_LONG',
+          'EXTRACTED_CONTENT_TOO_LARGE',
+          'FILE_TYPE_MISMATCH',
+          'UNSUPPORTED_FILE',
+          'NO_EXTRACTABLE_TEXT',
+          'IMAGE_INVALID',
+        ];
+        const message =
+          error instanceof Error && safe.includes(error.message)
+            ? error.message
+            : 'EXTRACTION_FAILED';
+        process.send!({ ok: false, error: message });
+      }
     },
   );
 }
