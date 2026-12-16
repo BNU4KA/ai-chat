@@ -2111,3 +2111,32 @@ for already-enabled profiles, and the new insert default. On Node 26.13.0,
 `pnpm typecheck`, `pnpm lint`, `pnpm test` (139), `pnpm test:integration`
 (72), and `git diff --check` passed. The migration has not been applied to
 production.
+
+## T13 — Composer focus and send continuity
+
+The composer uses one narrower width on the start screen and in the thread.
+Sending shows the user message and pending reply before the network response;
+the same rows remain mounted when the server assigns message IDs. The composer
+stays mounted as the greeting gives way to the conversation. Chat entry,
+navigation, and sending no longer programmatically focus the composer.
+Desktop Enter keeps existing focus and a failed send restores the draft if
+the composer is still empty. No API or database change is required.
+
+On Node 26.13.0, `pnpm typecheck`, `pnpm lint`, `pnpm test` (139 tests), and
+`git diff --check` passed. The targeted Playwright run passed 18 desktop and
+mobile web cases covering initial send, draft recovery, replies, attachments,
+chat switching, reduced motion, effort, and widget focus. The Settings and
+desktop Library-tooltip failures in the broader run also reproduced on
+unmodified baseline `557091e`; they are outside this fix.
+
+The navigation follow-up keeps the submitted draft and retry attachments
+available when navigating away during a send. A late acknowledgement
+updates the conversation cache without reopening it on screen. History and
+run polling pause while an optimistic send is visible, preventing a second
+copy from arriving before acknowledgement. The composer also has a larger
+side inset on small screens. `pnpm typecheck`, `pnpm lint`, `pnpm test`
+(139 tests), and the targeted `pnpm test:e2e` run (16 desktop/mobile web
+cases, including draft and attachment recovery and late acknowledgement)
+passed.
+
+Next: verify the keyboard behavior in installed iOS and Android builds (T13).

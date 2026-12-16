@@ -503,6 +503,169 @@ test('an authenticated user creates a chat, chooses a model and receives one per
     await page.getByRole('button', { name: 'Open conversation history' }).click();
   await expect(page.getByRole('button', { name: 'Settings', exact: true }).first()).toBeVisible();
 });
+test('the first send keeps the bubble, thinking indicator, and composer mounted through acknowledgement', async ({
+  context,
+  page,
+}, info) => {
+  await seed(context);
+  await fixture(page);
+  const creation = Promise.withResolvers<void>();
+  const acknowledgement = Promise.withResolvers<void>();
+  const snapshot = Promise.withResolvers<void>();
+  await page.route('http://localhost:3001/v1/conversations', async (route) => {
+    if (route.request().method() === 'POST') await creation.promise;
+    await route.fallback();
+  });
+  await page.route(`http://localhost:3001/v1/conversations/${chatId}/messages**`, async (route) => {
+    if (route.request().method() === 'POST') await acknowledgement.promise;
+    await route.fallback();
+  });
+  await page.route(`http://localhost:3001/v1/runs/${runId}`, async (route) => {
+    await snapshot.promise;
+    await route.fallback();
+  });
+  await page.goto('/');
+  const greeting = page.getByText('What are we doing today, Synthetic?', { exact: true });
+  const composer = page.getByLabel('Message', { exact: true });
+  await expect(greeting).toBeVisible();
+  await expect(composer).not.toBeFocused();
+  expect((await page.getByTestId('composer-frame').boundingBox())!.width).toBeLessThanOrEqual(620);
+  const originalComposer = await composer.elementHandle();
+
+  await composer.fill('A message visible before chat creation');
+  const keyboardSend = info.project.name === 'desktop';
+  const send = page.getByRole('button', { name: 'Send ↑', exact: true });
+  await expect(send).toBeEnabled();
+  if (keyboardSend) await composer.press('Enter');
+  else await send.click();
+  const bubble = page.getByTestId('user-message-bubble');
+  const indicator = page.getByTestId('thinking-skeleton-line').first();
+  await expect(bubble).toHaveText('A message visible before chat creation');
+  await expect(indicator).toBeVisible();
+  await expect(greeting).toHaveCount(0);
+  const originalBubble = await bubble.elementHandle();
+  const originalIndicator = await indicator.elementHandle();
+  creation.resolve();
+  acknowledgement.resolve();
+
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await expect(bubble).toHaveCount(1);
+  expect(await bubble.evaluate((element, original) => element === original, originalBubble)).toBe(true);
+  expect(await indicator.evaluate((element, original) => element === original, originalIndicator)).toBe(true);
+  expect(await composer.evaluate((element, original) => element === original, originalComposer)).toBe(true);
+  if (keyboardSend) await expect(composer).toBeFocused();
+  else await expect(composer).not.toBeFocused();
+  snapshot.resolve();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+});
+
+test('a failed first send restores its draft without focusing the composer', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  const reject = Promise.withResolvers<void>();
+  const pattern = `http://localhost:3001/v1/conversations/${chatId}/messages**`;
+  await page.route(pattern, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await reject.promise;
+    await route.fulfill({
+      status: 503,
+      headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+      json: { error: { code: 'UNAVAILABLE', message: 'Synthetic send failure' } },
+    });
+  });
+  await page.goto('/');
+  const composer = page.getByLabel('Message', { exact: true });
+  await composer.fill('Draft survives the failed send');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByTestId('user-message-bubble')).toHaveText('Draft survives the failed send');
+  reject.resolve();
+  await expect(page.getByText('Synthetic send failure', { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue('Draft survives the failed send');
+  await expect(composer).not.toBeFocused();
+  await page.unroute(pattern);
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  expect(f.submissions).toHaveLength(1);
+});
+
+test('a late send failure restores the original conversation draft after navigation', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget(undefined);
+  const reject = Promise.withResolvers<void>();
+  const posted = Promise.withResolvers<void>();
+  await page.route(`http://localhost:3001/v1/conversations/${chatId}/messages**`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    posted.resolve();
+    await reject.promise;
+    await route.fulfill({
+      status: 503,
+      headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+      json: { error: { code: 'UNAVAILABLE', message: 'Synthetic send failure' } },
+    });
+  });
+  await page.goto(`/chat/${chatId}`);
+  const composer = page.getByLabel('Message', { exact: true });
+  await expect(page.getByTestId('assistant-message-body').getByText('Synthetic widget', { exact: true })).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photos or files' }).click();
+  await (await chooser).setFiles({
+    name: 'draft.docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: Buffer.from('synthetic browser Word file'),
+  });
+  const removeAttachment = page.getByRole('button', { name: 'Remove attachment from message' });
+  await expect(removeAttachment).toBeVisible();
+  await composer.fill('Draft in the original conversation');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await posted.promise;
+  await page.evaluate(() => {
+    history.pushState(null, '', '/');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.getByText('What are we doing today, Synthetic?', { exact: true })).toBeVisible();
+  await composer.fill('Different draft on the home screen');
+  const failure = page.waitForResponse((response) => response.status() === 503);
+  reject.resolve();
+  await failure;
+  await expect(composer).toHaveValue('Different draft on the home screen');
+  await page.evaluate((id) => {
+    history.pushState(null, '', `/chat/${id}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, chatId);
+  await expect(composer).toHaveValue('Draft in the original conversation');
+  await expect(removeAttachment).toBeVisible();
+});
+
+test('a late first-send acknowledgement does not reopen a conversation after returning home', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  const creation = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  await page.route('http://localhost:3001/v1/conversations', async (route) => {
+    if (route.request().method() === 'POST') {
+      requested.resolve();
+      await creation.promise;
+    }
+    await route.fallback();
+  });
+  await page.goto('/');
+  const composer = page.getByLabel('Message', { exact: true });
+  const greeting = page.getByText('What are we doing today, Synthetic?', { exact: true });
+  await composer.fill('Send before returning home');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await requested.promise;
+  await page.evaluate(() => window.dispatchEvent(new PopStateEvent('popstate')));
+  await expect(greeting).toBeVisible();
+  await composer.fill('Keep this new draft');
+  creation.resolve();
+  await expect.poll(() => f.submissions.length).toBe(1);
+  await expect(page.getByRole('button', { name: 'Send ↑', exact: true })).toBeEnabled();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(greeting).toBeVisible();
+  await expect(composer).toHaveValue('Keep this new draft');
+});
+
 test('reply suggestions appear under a finished answer and send the chosen reply', async ({
   context,
   page,
@@ -523,6 +686,7 @@ test('reply suggestions appear under a finished answer and send the chosen reply
   await page.getByRole('button', { name: 'Send reply: Add examples' }).click();
   await expect.poll(() => f.submissions.length).toBe(2);
   expect(f.submissions[1]?.body).toMatchObject({ text: 'Add examples' });
+  await expect(page.getByTestId('user-message-bubble')).toHaveText('Add examples');
 });
 
 test('reasoning effort is chosen next to Tools and saved on the chat', async ({ context, page }) => {

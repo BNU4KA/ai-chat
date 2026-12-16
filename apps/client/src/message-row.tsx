@@ -300,7 +300,7 @@ function MessageRowView({
           canRetry={canRetry}
           busy={busy}
           onRetry={onRetry}
-          onEdit={isUser ? startEdit : undefined}
+          onEdit={isUser && !pending ? startEdit : undefined}
           onWorkWithResponse={finished ? togglePassage : undefined}
           onSaveDocument={finished ? saveDocument : undefined}
           onError={onError}

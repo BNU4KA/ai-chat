@@ -1,4 +1,10 @@
+import type { PickedFile } from './upload-allow';
+
+export type HeldFile = PickedFile & { key: string };
+export type DraftAttachments = { selected: string[]; local: HeldFile[] };
+
 const memory = new Map<string, string>();
+const retryAttachments = new Map<string, DraftAttachments>();
 
 function bagKey(owner: string) {
   return `composer-drafts:${owner}`;
@@ -53,13 +59,26 @@ export function writeComposerDraft(owner: string, slot: string, text: string) {
   writeBag(owner, bag);
 }
 
+export function readRetryAttachments(owner: string, slot: string) {
+  return retryAttachments.get(slotKey(owner, slot));
+}
+
+export function writeRetryAttachments(owner: string, slot: string, found?: DraftAttachments) {
+  const key = slotKey(owner, slot);
+  if (found && (found.selected.length || found.local.length)) retryAttachments.set(key, found);
+  else retryAttachments.delete(key);
+}
+
 export function clearComposerDrafts(owner?: string) {
   if (!owner) {
     memory.clear();
+    retryAttachments.clear();
     return;
   }
-  for (const key of memory.keys()) {
-    if (key.startsWith(`${owner}:`)) memory.delete(key);
+  for (const drafts of [memory, retryAttachments]) {
+    for (const key of drafts.keys()) {
+      if (key.startsWith(`${owner}:`)) drafts.delete(key);
+    }
   }
   writeBag(owner, {});
 }

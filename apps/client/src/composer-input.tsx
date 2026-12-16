@@ -21,12 +21,12 @@ import { Field } from './ui';
 
 export interface ComposerHandle {
   setText: (text: string) => void;
-  focus: () => void;
 }
 
 export interface ComposerInputProps {
   ref?: Ref<ComposerHandle>;
   textRef: RefObject<string>;
+  readOnly: boolean;
   expanded: boolean;
   layoutKey: string;
   onShapeChange: (shape: ComposerShape) => void;
@@ -49,6 +49,7 @@ interface WebKeyEvent {
 function ComposerInputView({
   ref,
   textRef,
+  readOnly,
   expanded,
   layoutKey,
   onShapeChange,
@@ -60,8 +61,6 @@ function ComposerInputView({
   const [text, setTextState] = useState(textRef.current);
   const [height, setHeight] = useState(MIN_HEIGHT);
   const field = useRef<ComponentRef<typeof Field>>(null);
-  const hadText = useRef(!!textRef.current.trim());
-  const focusedAt = useRef(0);
 
   const update = (next: string, notify = true) => {
     textRef.current = next;
@@ -72,7 +71,6 @@ function ComposerInputView({
 
   useImperativeHandle(ref, () => ({
     setText: (text: string) => update(text, false),
-    focus: () => field.current?.focus(),
   }));
 
   useEffect(() => {
@@ -99,16 +97,6 @@ function ComposerInputView({
     const next = text ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, element.scrollHeight)) : MIN_HEIGHT;
     element.style.height = `${next}px`;
     setHeight(next);
-    const now = !!text.trim();
-    if (
-      now &&
-      !hadText.current &&
-      Date.now() - focusedAt.current < 500 &&
-      document.activeElement !== element
-    ) {
-      element.focus();
-    }
-    hadText.current = now;
   }, [text, layoutKey]);
 
   const shape = composerShape(text, height);
@@ -141,14 +129,12 @@ function ComposerInputView({
       accessibilityLabel="Message"
       placeholder={`Ask ${BRAND_NAME}`}
       value={text}
+      editable={!readOnly}
       onChangeText={update}
       multiline
       scrollEnabled={height >= maxHeight}
       onContentSizeChange={onContentSizeChange}
-      onFocus={() => {
-        focusedAt.current = Date.now();
-        onFocusChange(true);
-      }}
+      onFocus={() => onFocusChange(true)}
       onBlur={() => onFocusChange(false)}
       onKeyPress={onKeyPress}
       style={[
