@@ -3,6 +3,9 @@ export const russian: Record<string, string> = {
   'Close progress': 'Закрыть прогресс',
   'Next steps': 'Следующие шаги',
   'Start check': 'Начать проверку',
+  'Check this topic.': 'Проверь текущую тему.',
+  'Make current': 'Сделать текущей',
+  'Use this step': 'Сделать этот шаг',
   'Exit check': 'Выйти из проверки',
   Summary: 'Саммари',
   'The plan appears when you set a goal in the chat.':

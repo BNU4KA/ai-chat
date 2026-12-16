@@ -2171,3 +2171,9 @@ Checks: `pnpm typecheck`; eslint on the touched files; `pnpm test` (146). No mig
 ## Release — composer, draft editor, and prep plan — 2026-12-16
 
 Runtime and web release `20261216T103043Z` from commit `3fd4df1` (also includes `10d4df7`). Archive sha256 `c8f7d8226ae5136e5ba55e9dedb621ff2989b885a94674273e95722cfdad52bc`. Previous runtime `20261215T225042Z` and previous web `20261216T012802Z` kept for rollback. No migration. Caddy was not changed. Install switched both symlinks, restarted API and worker, and readiness reported database and queue ok. Public home returned 200 and anonymous profile 401. The hosted bundle contains the progress panel and the document draft editor; the worker copy contains the prep merge rules. Journal showed no error entries after the restart. Not verified in a signed-in browser or against a live model. The release is merged to `master` so the GitHub web deploy keeps this client.
+
+## Progress cards and draft resize — 2026-12-16
+
+The progress column stays closed until the header button opens it. Topics are cards with a mastery bar; choosing one makes it current and returns the previous current topic to not started, while mastered topics stay. A step sends its own title. Start check sends the short line "Check this topic." A new draft opens at half the window width, then keeps a dragged width. On web the resize handle captures the pointer and turns off text selection until the pointer is released.
+
+Checks: `vitest run packages/contracts/src/prep.test.ts` (6 passed); client `tsc --noEmit`; eslint on the touched files. Not exercised in a signed-in browser. The web client is published from `master`; API and worker are unchanged.

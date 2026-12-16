@@ -1,13 +1,15 @@
 import { useCallback, useMemo } from 'react';
-import { ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import {
   emptyPrep,
+  focusPrepTopic,
   movePrepTopic,
   removePrepTopic,
   type PrepSnapshot,
   type PrepStatus,
 } from '@ai-chat/contracts';
 import { Pressable, Text } from './locale-ui';
+import { PrepSteps } from './prep-steps';
 import { useTheme } from './theme';
 
 export const PREP_PANEL_WIDTH = 300;
@@ -25,9 +27,18 @@ interface PrepPanelProps {
   onEnterCheck: () => void;
   onExitCheck: () => void;
   onClose: () => void;
+  onUseStep: (title: string) => void;
 }
 
-export function PrepPanel({ snapshot, busy, onChange, onEnterCheck, onExitCheck, onClose }: PrepPanelProps) {
+export function PrepPanel({
+  snapshot,
+  busy,
+  onChange,
+  onEnterCheck,
+  onExitCheck,
+  onClose,
+  onUseStep,
+}: PrepPanelProps) {
   const { colors: c } = useTheme();
   const value = snapshot ?? emptyPrep();
   const currentId = useMemo(
@@ -48,112 +59,187 @@ export function PrepPanel({ snapshot, busy, onChange, onEnterCheck, onExitCheck,
     },
     [onChange, snapshot],
   );
+  const focus = useCallback(
+    (id: string) => {
+      if (!snapshot) return;
+      onChange(focusPrepTopic(snapshot, id));
+    },
+    [onChange, snapshot],
+  );
   const toggleSteps = useCallback(
     (enabled: boolean) => onChange({ ...value, stepsEnabled: enabled, steps: enabled ? value.steps : [] }),
     [onChange, value],
   );
+  const checking = value.mode === 'check';
   return (
-    <View style={[styles.panel, { backgroundColor: c.background, borderColor: c.border }]}>
+    <View style={[styles.panel, { backgroundColor: c.background }]}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: c.text }]}>Progress</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Close progress" onPress={onClose} style={styles.close}>
           <Text style={{ color: c.muted }}>Close</Text>
         </Pressable>
       </View>
-      <View style={styles.switchRow}>
-        <Text style={{ color: c.text, flex: 1 }}>Next steps</Text>
-        <Switch
+      <View style={styles.modes}>
+        <Pressable
+          accessibilityRole="switch"
           accessibilityLabel="Next steps"
+          accessibilityState={{ checked: value.stepsEnabled }}
           disabled={busy}
-          value={value.stepsEnabled}
-          onValueChange={toggleSteps}
-        />
+          onPress={() => toggleSteps(!value.stepsEnabled)}
+          style={[
+            styles.chip,
+            {
+              borderColor: value.stepsEnabled ? c.info : c.border,
+              backgroundColor: value.stepsEnabled ? c.infoSoft : c.raised,
+              opacity: busy ? 0.5 : 1,
+            },
+          ]}
+        >
+          <View style={[styles.dot, { backgroundColor: value.stepsEnabled ? c.info : c.subtle }]} />
+          <Text style={{ color: c.text }}>Next steps</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={checking ? 'Exit check' : 'Start check'}
+          disabled={!checking && (busy || (!value.goal && value.topics.length === 0))}
+          onPress={checking ? onExitCheck : onEnterCheck}
+          style={[
+            styles.chip,
+            styles.chipGrow,
+            {
+              borderColor: checking ? c.info : c.border,
+              backgroundColor: checking ? c.infoSoft : c.raised,
+              opacity: busy && !checking ? 0.5 : 1,
+            },
+          ]}
+        >
+          <Text style={{ color: checking ? c.info : c.text }}>{checking ? 'Exit check' : 'Start check'}</Text>
+        </Pressable>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={value.mode === 'check' ? 'Exit check' : 'Start check'}
-        disabled={value.mode !== 'check' && (busy || (!value.goal && value.topics.length === 0))}
-        onPress={value.mode === 'check' ? onExitCheck : onEnterCheck}
-        style={[styles.check, { borderColor: c.border, backgroundColor: c.raised, opacity: busy ? 0.5 : 1 }]}
-      >
-        <Text style={{ color: c.text }}>{value.mode === 'check' ? 'Exit check' : 'Start check'}</Text>
-      </Pressable>
-      {value.mode === 'check' && value.criteria.length > 0 && (
+      {checking && value.criteria.length > 0 && (
         <View style={styles.criteria}>
           {value.criteria.map((item) => (
-            <Text key={item} style={{ color: c.muted, fontSize: 12 }}>{item}</Text>
+            <View key={item} style={[styles.criterion, { backgroundColor: c.raised }]}>
+              <Text style={{ color: c.muted, fontSize: 12 }}>{item}</Text>
+            </View>
           ))}
         </View>
       )}
-      <Text style={[styles.section, { color: c.muted }]}>Summary</Text>
-      {value.summary ? (
-        <Text translate={false} style={[styles.summary, { color: c.text }]}>{value.summary}</Text>
-      ) : (
-        <Text style={[styles.summary, { color: c.text }]}>The plan appears when you set a goal in the chat.</Text>
-      )}
+      {value.goal ? (
+        <Text translate={false} numberOfLines={2} style={[styles.goal, { color: c.muted }]}>{value.goal}</Text>
+      ) : null}
+      <View style={[styles.note, { borderColor: c.info, backgroundColor: c.raised }]}>
+        {value.summary ? (
+          <Text translate={false} style={[styles.summary, { color: c.text }]}>{value.summary}</Text>
+        ) : (
+          <Text style={[styles.summary, { color: c.muted }]}>The plan appears when you set a goal in the chat.</Text>
+        )}
+      </View>
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-        {value.topics.map((topic, index) => (
-          <View key={topic.id} style={[styles.topic, { borderColor: c.border }]}>
-            <View style={styles.topicText}>
-              <Text translate={false} style={{ color: c.text }}>{topic.title}</Text>
-              <Text style={{ color: c.muted, fontSize: 12 }}>
-                {topic.id === currentId ? 'Current' : STATUS_LABEL[topic.status]}
-              </Text>
+        {value.topics.map((topic, index) => {
+          const current = topic.id === currentId;
+          return (
+            <View
+              key={topic.id}
+              style={[
+                styles.topic,
+                {
+                  borderColor: current ? c.info : c.border,
+                  backgroundColor: current ? c.infoSoft : c.raised,
+                  opacity: busy ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={current ? 'Current' : 'Make current'}
+                disabled={busy || current}
+                onPress={() => focus(topic.id)}
+                style={styles.topicTop}
+              >
+                <Text translate={false} style={[styles.topicTitle, { color: c.text }]}>{topic.title}</Text>
+                <Text style={[styles.status, { color: current ? c.info : topic.status === 'mastered' ? c.success : c.muted }]}>
+                  {current ? 'Current' : STATUS_LABEL[topic.status]}
+                </Text>
+              </Pressable>
+              <View style={[styles.track, { backgroundColor: c.border }]}>
+                <View style={[styles.fill, { width: `${topic.mastery}%`, backgroundColor: current ? c.info : c.success }]} />
+              </View>
               <Text style={{ color: c.muted, fontSize: 12 }}>
                 {'Level '}
                 <Text translate={false} style={{ color: c.muted, fontSize: 12 }}>{String(topic.mastery)}</Text>
               </Text>
+              {current && value.stepsEnabled && value.steps.length > 0 && (
+                <PrepSteps steps={value.steps} disabled={busy} timed={false} onUse={onUseStep} />
+              )}
+              <View style={styles.topicActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Move topic up"
+                  disabled={busy || index === 0}
+                  onPress={() => move(index, -1)}
+                  style={styles.iconButton}
+                >
+                  <Text style={{ color: busy || index === 0 ? c.subtle : c.text }}>↑</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Move topic down"
+                  disabled={busy || index === value.topics.length - 1}
+                  onPress={() => move(index, 1)}
+                  style={styles.iconButton}
+                >
+                  <Text style={{ color: busy || index === value.topics.length - 1 ? c.subtle : c.text }}>↓</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove topic"
+                  disabled={busy}
+                  onPress={() => remove(topic.id)}
+                  style={styles.iconButton}
+                >
+                  <Text style={{ color: busy ? c.subtle : c.danger }}>✕</Text>
+                </Pressable>
+              </View>
             </View>
-            <View style={styles.topicActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Move topic up"
-                disabled={busy || index === 0}
-                onPress={() => move(index, -1)}
-                style={styles.iconButton}
-              >
-                <Text style={{ color: busy || index === 0 ? c.subtle : c.text }}>↑</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Move topic down"
-                disabled={busy || index === value.topics.length - 1}
-                onPress={() => move(index, 1)}
-                style={styles.iconButton}
-              >
-                <Text style={{ color: busy || index === value.topics.length - 1 ? c.subtle : c.text }}>↓</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Remove topic"
-                disabled={busy}
-                onPress={() => remove(topic.id)}
-                style={styles.iconButton}
-              >
-                <Text style={{ color: busy ? c.subtle : c.danger }}>✕</Text>
-              </Pressable>
-            </View>
-          </View>
-        ))}
+          );
+        })}
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: { flex: 1, borderLeftWidth: 1, paddingHorizontal: 14, paddingBottom: 24 },
+  panel: { flex: 1, paddingHorizontal: 12, paddingBottom: 24, gap: 10 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36 },
   title: { fontSize: 16, fontWeight: '600' },
   close: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 4 },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
-  check: { minHeight: 40, borderWidth: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  criteria: { marginTop: 8, gap: 2 },
-  section: { fontSize: 12, fontWeight: '600', marginTop: 16, marginBottom: 4 },
+  modes: { flexDirection: 'row', gap: 8 },
+  chip: {
+    minHeight: 36,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  chipGrow: { flex: 1 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  criteria: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  criterion: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  goal: { fontSize: 13, lineHeight: 18 },
+  note: { borderLeftWidth: 2, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
   summary: { fontSize: 14, lineHeight: 20 },
-  list: { flex: 1, marginTop: 12 },
+  list: { flex: 1 },
   listContent: { gap: 8, paddingBottom: 96 },
-  topic: { borderWidth: 1, borderRadius: 10, padding: 8, flexDirection: 'row', gap: 8, alignItems: 'center' },
-  topicText: { flex: 1, gap: 2 },
-  topicActions: { flexDirection: 'row', alignItems: 'center' },
+  topic: { borderWidth: 1, borderRadius: 16, padding: 12, gap: 8 },
+  topicTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  topicTitle: { flex: 1, fontSize: 15, fontWeight: '600', lineHeight: 20 },
+  status: { fontSize: 12, fontWeight: '600' },
+  track: { height: 4, borderRadius: 2, overflow: 'hidden' },
+  fill: { height: 4, borderRadius: 2 },
+  topicActions: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end' },
   iconButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
 });

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   emptyPrep,
+  focusPrepTopic,
   hideModelSuffix,
   mergePrep,
   movePrepTopic,
@@ -85,6 +86,18 @@ it('drops steps when the switch is off and keeps the snapshot when the block is 
   expect(merged?.summary.split('\n')).toHaveLength(5);
   expect(merged?.topics[0]?.status).toBe('mastered');
   expect(resolveAnswerPrep('Just the answer.', base, 'Next')?.prep).toEqual(base);
+});
+
+it('focuses one topic and leaves mastered topics in place', () => {
+  const base = plan([
+    topic('a', 'Arrays', 'in_progress', 10),
+    topic('b', 'Strings', 'mastered', 80),
+    topic('c', 'Trees'),
+  ]);
+  const focused = focusPrepTopic(base, 'c');
+  expect(focused.topics.map((item) => item.status)).toEqual(['not_started', 'mastered', 'in_progress']);
+  expect(focusPrepTopic(focused, 'c')).toBe(focused);
+  expect(focusPrepTopic(base, 'missing')).toBe(base);
 });
 
 it('strips prep and suggestions in either order', () => {

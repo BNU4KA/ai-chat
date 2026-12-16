@@ -75,7 +75,7 @@ import { clearWidgetState } from './generative-ui/persistence';
 import { WidgetActions } from './generative-ui/widget-action';
 import { ApprovalCard } from './approval';
 import { AgentQuestionDock } from './agent-question';
-import { DRAFT_PANEL_WIDTH, DraftLink, DraftPanel } from './draft-panel';
+import { clampDraftPanelWidth, DraftLink, DraftPanel } from './draft-panel';
 import { PREP_PANEL_WIDTH, PrepPanel } from './prep-panel';
 import { PrepSteps } from './prep-steps';
 import { Attachment } from './attachment';
@@ -244,7 +244,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
   const [workToolsOpen, setWorkToolsOpen] = useState(false);
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
-  const [draftWidth, setDraftWidth] = useState(DRAFT_PANEL_WIDTH);
+  const [draftWidth, setDraftWidth] = useState<number | null>(null);
+  const openDraftWidth = draftWidth ?? clampDraftPanelWidth(width / 2, width);
   const openDraft = useCallback((draftId: string) => {
     setWorkToolsOpen(false);
     setOpenDraftId(draftId);
@@ -407,7 +408,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
   const latest = runs.data?.[0];
   const [prep, setPrep] = useState<PrepSnapshot | null>(null);
-  const [prepCollapsed, setPrepCollapsed] = useState(false);
+  const [prepCollapsed, setPrepCollapsed] = useState(true);
   const [prepSheet, setPrepSheet] = useState(false);
   const seenChat = useRef<string | null>(null);
   const seenChatReady = useRef(false);
@@ -428,7 +429,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     const next = id ?? null;
     if (seenChatReady.current && seenChat.current !== next) {
       setPrep(null);
-      setPrepCollapsed(false);
+      setPrepCollapsed(true);
       setPrepSheet(false);
     }
     seenChat.current = next;
@@ -860,7 +861,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           : [],
     };
     setPrep(next);
-    void send(`Check my current topic. State the criteria, then give one task. ${LANGUAGE_HINT}`, undefined, next);
+    void send(t('Check this topic.'), undefined, next);
   }
 
   function exitCheck() {
@@ -1567,7 +1568,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         style={{
           flex: 1,
           minWidth: 0,
-          paddingRight: wide && openDraftId ? draftWidth : wide && workToolsOpen ? 420 : showPrepColumn ? PREP_PANEL_WIDTH : 0,
+          paddingRight: wide && openDraftId ? openDraftWidth : wide && workToolsOpen ? 420 : showPrepColumn ? PREP_PANEL_WIDTH : 0,
           position: 'relative',
         }}
       >
@@ -1790,7 +1791,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         {openDraftId && (
           <DraftPanel
             draftId={openDraftId}
-            width={draftWidth}
+            width={openDraftWidth}
             onWidthChange={setDraftWidth}
             onClose={() => setOpenDraftId(null)}
           />
@@ -1817,6 +1818,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               onChange={setPrep}
               onEnterCheck={enterCheck}
               onExitCheck={exitCheck}
+              onUseStep={(title) => {
+                void send(title, undefined, prep);
+              }}
               onClose={() => {
                 if (wide) setPrepCollapsed(true);
                 setPrepSheet(false);
@@ -1974,7 +1978,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 />
               ))}
               {prep && prep.stepsEnabled && prep.steps.length > 0 && !running && rows.at(-1)?.role === 'assistant' && (
-                <PrepSteps key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')} steps={prep.steps} />
+                <PrepSteps
+                  key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')}
+                  steps={prep.steps}
+                  disabled={busy || running}
+                  onUse={(title) => {
+                    void send(title, undefined, prep);
+                  }}
+                />
               )}
               </LayoutAnimationConfig>
               </FocusedWidgetInputs.Provider>

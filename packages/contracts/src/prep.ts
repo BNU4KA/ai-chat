@@ -125,6 +125,19 @@ export function hideModelSuffix(text: string): string {
   return open === -1 ? text : text.slice(0, open).trimEnd();
 }
 
+export function focusPrepTopic(snapshot: PrepSnapshot, id: string): PrepSnapshot {
+  const target = snapshot.topics.find((topic) => topic.id === id);
+  if (!target || target.status === 'in_progress') return snapshot;
+  return {
+    ...snapshot,
+    topics: snapshot.topics.map((topic) => {
+      if (topic.id === id) return { ...topic, status: 'in_progress' };
+      if (topic.status === 'in_progress') return { ...topic, status: 'not_started' };
+      return topic;
+    }),
+  };
+}
+
 export function movePrepTopic(snapshot: PrepSnapshot, index: number, direction: -1 | 1): PrepSnapshot {
   const next = index + direction;
   if (index < 0 || next < 0 || index >= snapshot.topics.length || next >= snapshot.topics.length) return snapshot;
