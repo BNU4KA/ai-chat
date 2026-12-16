@@ -2180,7 +2180,9 @@ Checks: `vitest run packages/contracts/src/prep.test.ts` (6 passed); client `tsc
 
 ## Compact quiz frames — 2026-12-16
 
-A check question is a short `quiz` frame: question, 3 or 4 choices, and the index of the correct one. The parser builds the button widget itself. An extra field no longer rejects the frame. The behavior prompt tells the model to use that frame and not to assemble widget state. Not deployed; the live worker still asks for a hand-built interactive block until it restarts from this change.
+A check question is a short `quiz` frame: question, 3 or 4 choices, and the index of the correct one. The parser builds the button widget itself. An extra field no longer rejects the frame. The behavior prompt tells the model to use that frame and not to assemble widget state.
+
+Published as release `20261216T121025Z` (commit `27a2292`). Runtime is `/opt/ai-chat/releases/20261216T121025Z` and web is `/srv/ai-chat/releases/20261216T121025Z`. Archive sha256 `b84be505fdb4975918cf8a16adb38a6afc24efb0d1316110d8522a3c342ce688`. Caddy was not changed. Previous runtime `20261216T114906Z`, previous web `20261216T115349Z`. Readiness returned database and queue ok. The live worker prompt contains `"type":"quiz"`. No migration. A signed-in next-question check was not run.
 
 ## Session pool cap — 2026-12-16
 
