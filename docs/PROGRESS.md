@@ -2167,3 +2167,7 @@ One open chat keeps a preparation snapshot in memory. The client sends it with t
 The progress column is 300 px on the right at width 1024 and above, unless the file editor or work tools are open. Then, and below 1024, it is a header button and does not cover the editor. Next steps render under the latest answer. A task-of-the-day step counts down 25 minutes on screen without a notification. Check mode does not clear topics.
 
 Checks: `pnpm typecheck`; eslint on the touched files; `pnpm test` (146). No migration. Not exercised in a signed-in browser or against a live model.
+
+## Release — composer, draft editor, and prep plan — 2026-12-16
+
+Runtime and web release `20261216T103043Z` from commit `3fd4df1` (also includes `10d4df7`). Archive sha256 `c8f7d8226ae5136e5ba55e9dedb621ff2989b885a94674273e95722cfdad52bc`. Previous runtime `20261215T225042Z` and previous web `20261216T012802Z` kept for rollback. No migration. Caddy was not changed. Install switched both symlinks, restarted API and worker, and readiness reported database and queue ok. Public home returned 200 and anonymous profile 401. The hosted bundle contains the progress panel and the document draft editor; the worker copy contains the prep merge rules. Journal showed no error entries after the restart. Not verified in a signed-in browser or against a live model. The release is merged to `master` so the GitHub web deploy keeps this client.
