@@ -7,6 +7,7 @@ import {
   removePrepTopic,
   type PrepSnapshot,
   type PrepStatus,
+  type PrepStep,
 } from '@ai-chat/contracts';
 import { Pressable, Text } from './locale-ui';
 import { PrepSteps } from './prep-steps';
@@ -27,7 +28,7 @@ interface PrepPanelProps {
   onEnterCheck: () => void;
   onExitCheck: () => void;
   onClose: () => void;
-  onUseStep: (title: string) => void;
+  onAttempt: (step: PrepStep, answer: string) => void;
 }
 
 export function PrepPanel({
@@ -37,7 +38,7 @@ export function PrepPanel({
   onEnterCheck,
   onExitCheck,
   onClose,
-  onUseStep,
+  onAttempt,
 }: PrepPanelProps) {
   const { colors: c } = useTheme();
   const value = snapshot ?? emptyPrep();
@@ -170,7 +171,7 @@ export function PrepPanel({
                 <Text translate={false} style={{ color: c.muted, fontSize: 12 }}>{String(topic.mastery)}</Text>
               </Text>
               {current && value.stepsEnabled && value.steps.length > 0 && (
-                <PrepSteps steps={value.steps} disabled={busy} timed={false} onUse={onUseStep} />
+                <PrepSteps steps={value.steps} disabled={busy} timed={false} onAttempt={onAttempt} />
               )}
               <View style={styles.topicActions}>
                 <Pressable

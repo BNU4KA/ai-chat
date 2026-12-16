@@ -2177,3 +2177,7 @@ Runtime and web release `20261216T103043Z` from commit `3fd4df1` (also includes 
 The progress column stays closed until the header button opens it. Topics are cards with a mastery bar; choosing one makes it current and returns the previous current topic to not started, while mastered topics stay. A step sends its own title. Start check sends the short line "Check this topic." A new draft opens at half the window width, then keeps a dragged width. On web the resize handle captures the pointer and turns off text selection until the pointer is released.
 
 Checks: `vitest run packages/contracts/src/prep.test.ts` (6 passed); client `tsc --noEmit`; eslint on the touched files. Not exercised in a signed-in browser. The web client is published from `master`; API and worker are unchanged.
+
+## Practice attempts and quiz checks — 2026-12-16
+
+A step opens in its card. A written attempt is sent as the learner's answer, with `practice` on that request only. A quiz step and Start check ask for one multiple-choice question. The merged snapshot clears `practice`. The behavior prompt tells the model not to perform the step and, in check mode, to emit one interactive question instead of a review. `practice` is optional so older checkpoints still parse. Not deployed.

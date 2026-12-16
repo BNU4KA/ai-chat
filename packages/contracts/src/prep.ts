@@ -21,6 +21,11 @@ export interface PrepStep {
   kind: PrepStepKind;
 }
 
+export interface PrepPractice {
+  title: string;
+  kind: PrepStepKind;
+}
+
 export interface PrepSnapshot {
   goal: string;
   topics: PrepTopic[];
@@ -30,6 +35,7 @@ export interface PrepSnapshot {
   steps: PrepStep[];
   mode: 'coach' | 'check';
   criteria: string[];
+  practice?: PrepPractice | null;
 }
 
 export interface PrepProposal {
@@ -70,6 +76,14 @@ export const prepSnapshotSchema = z
     steps: z.array(prepStepSchema).max(3),
     mode: z.enum(['coach', 'check']),
     criteria: z.array(z.string().trim().min(1).max(120)).max(6),
+    practice: z
+      .object({
+        title: z.string().trim().min(1).max(160),
+        kind: kindSchema,
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -86,8 +100,10 @@ export const PREP_BEHAVIOR = [
   'When steps are enabled, include 2 or 3 steps for the current topic, each with one why.',
   'When steps are disabled, use an empty steps array.',
   'summary is at most 5 lines.',
-  'In check mode, ignore the default length limit: set a task or question, clarify the answer, and judge it by the snapshot criteria.',
-  'Use a checklist, quiz, or timer only when it helps a step, and do not store progress in that block.',
+  'A step is work for the learner. Do not perform the step for them.',
+  'When practice is an object, the user message is their attempt at practice.title. Grade that attempt in at most four sentences. If they missed it, add one multiple-choice question on the missed part.',
+  'In check mode, or when practice.kind is quiz, do not write a review. Ask one question as an interactive block: 3 or 4 buttons, only the correct button sets the score to 1, and feedback text appears after a choice. At most two sentences of prose. Do not repeat the options or the correct answer in Markdown.',
+  'When teaching a current topic, explain it briefly, then add that same kind of question or a short checklist the learner can use in the chat.',
 ].join(' ');
 
 export function emptyPrep(): PrepSnapshot {
@@ -100,6 +116,7 @@ export function emptyPrep(): PrepSnapshot {
     steps: [],
     mode: 'coach',
     criteria: [],
+    practice: null,
   };
 }
 
@@ -250,6 +267,7 @@ export function mergePrep(
     mode: start.mode,
     criteria:
       start.mode === 'check' && start.criteria.length === 0 ? proposal.criteria.slice(0, 6) : start.criteria,
+    practice: null,
   });
 }
 

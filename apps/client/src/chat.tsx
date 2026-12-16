@@ -51,6 +51,7 @@ import {
   isInterviewGoal,
   prepSnapshotSchema,
   type PrepSnapshot,
+  type PrepStep,
   type WidgetActionRef,
 } from '@ai-chat/contracts';
 import { api, apiEnvelope, json } from './api';
@@ -849,11 +850,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     );
   }
 
+  function attempt(step: PrepStep, answer: string) {
+    const current = prep ?? emptyPrep();
+    const next: PrepSnapshot = { ...current, practice: { title: step.title, kind: step.kind } };
+    setPrep(next);
+    void send(answer.trim() || t('Quiz me with options.'), undefined, next);
+  }
+
   function enterCheck() {
     const current = prep ?? emptyPrep();
+    const topic = current.topics.find((item) => item.status === 'in_progress');
     const next: PrepSnapshot = {
       ...current,
       mode: 'check',
+      practice: { title: topic?.title || current.goal || 'Topic', kind: 'quiz' },
       criteria: current.criteria.length
         ? current.criteria
         : isInterviewGoal(current.goal)
@@ -861,7 +871,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           : [],
     };
     setPrep(next);
-    void send(t('Check this topic.'), undefined, next);
+    void send(t('Quiz me with options.'), undefined, next);
   }
 
   function exitCheck() {
@@ -1818,9 +1828,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               onChange={setPrep}
               onEnterCheck={enterCheck}
               onExitCheck={exitCheck}
-              onUseStep={(title) => {
-                void send(title, undefined, prep);
-              }}
+              onAttempt={attempt}
               onClose={() => {
                 if (wide) setPrepCollapsed(true);
                 setPrepSheet(false);
@@ -1982,9 +1990,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')}
                   steps={prep.steps}
                   disabled={busy || running}
-                  onUse={(title) => {
-                    void send(title, undefined, prep);
-                  }}
+                  onAttempt={attempt}
                 />
               )}
               </LayoutAnimationConfig>
