@@ -196,7 +196,84 @@ function boundedJson(source: string): string | null {
   return result;
 }
 
+const quizText = z.string().trim().min(1);
+const quizFrameSchema = z
+  .object({
+    type: z.literal('quiz'),
+    title: quizText.max(80).optional(),
+    question: quizText.max(240),
+    choices: z.array(quizText.max(80)).min(3).max(4),
+    answer: z.number().int().min(0).max(3),
+    correct: quizText.max(160).optional(),
+    wrong: quizText.max(160).optional(),
+    score: quizText.max(40).optional(),
+    again: quizText.max(40).optional(),
+  })
+  .refine(
+    (quiz) =>
+      quiz.answer < quiz.choices.length && new Set(quiz.choices).size === quiz.choices.length,
+  );
+
+function quizWidget(value: unknown): unknown | null {
+  const quiz = quizFrameSchema.safeParse(value);
+  if (!quiz.success) return null;
+  const read = (key: string) => ({ type: 'read' as const, key });
+  const literal = (item: boolean | number) => ({ type: 'literal' as const, value: item });
+  const op = (name: 'not' | 'eq' | 'and') => ({ type: 'op' as const, op: name });
+  const item = quiz.data;
+  const nodes: unknown[] = item.choices.map((label, index) => ({
+    id: `c${index}`,
+    type: 'button',
+    label,
+    enabled: [read('answered'), op('not')],
+    set: [
+      { key: 'answered', value: [literal(true)] },
+      { key: 'score', value: [literal(index === item.answer ? 1 : 0)] },
+    ],
+  }));
+  if (item.correct) {
+    nodes.push({
+      id: 'yes',
+      type: 'text',
+      text: item.correct,
+      when: [read('score'), literal(1), op('eq')],
+    });
+  }
+  if (item.wrong) {
+    nodes.push({
+      id: 'no',
+      type: 'text',
+      text: item.wrong,
+      when: [read('answered'), read('score'), literal(0), op('eq'), op('and')],
+    });
+  }
+  nodes.push(
+    {
+      id: 'mark',
+      type: 'metric',
+      label: item.score ?? 'Score',
+      value: [read('score')],
+      suffix: '/1',
+    },
+    { id: 'again', type: 'reset', label: item.again ?? 'Again' },
+  );
+  return {
+    type: 'interactive',
+    props: {
+      title: item.title ?? 'Quiz',
+      summary: item.question,
+      state: [
+        { key: 'answered', type: 'boolean', initial: false },
+        { key: 'score', type: 'number', min: 0, max: 1, initial: 0 },
+      ],
+      nodes,
+    },
+  };
+}
+
 export function parseModelUiBlock(value: unknown): ModelUiBlock | null {
+  const quiz = quizWidget(value);
+  if (quiz) return parseModelUiBlock(quiz);
   const parsed = modelUiBlockSchema.safeParse(value);
   if (!parsed.success) return null;
   const block = parsed.data;

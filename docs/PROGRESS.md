@@ -2178,6 +2178,10 @@ The progress column stays closed until the header button opens it. Topics are ca
 
 Checks: `vitest run packages/contracts/src/prep.test.ts` (6 passed); client `tsc --noEmit`; eslint on the touched files. Not exercised in a signed-in browser. The web client is published from `master`; API and worker are unchanged.
 
+## Compact quiz frames — 2026-12-16
+
+A check question is a short `quiz` frame: question, 3 or 4 choices, and the index of the correct one. The parser builds the button widget itself. An extra field no longer rejects the frame. The behavior prompt tells the model to use that frame and not to assemble widget state. Not deployed; the live worker still asks for a hand-built interactive block until it restarts from this change.
+
 ## Session pool cap — 2026-12-16
 
 Supabase session mode allows 15 clients. The API pool, the worker pool, and pg-boss each defaulted to 10, and open chat traffic keeps those connections checked out. The API and worker pools are now capped at 4, and the queue pool at 3, so a full set is 11. Extra requests wait on the local pool instead of opening another database session.
