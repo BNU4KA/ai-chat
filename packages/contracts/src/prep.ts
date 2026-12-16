@@ -102,8 +102,8 @@ export const PREP_BEHAVIOR = [
   'summary is at most 5 lines.',
   'A step is work for the learner. Do not perform the step for them.',
   'When practice is an object, the user message is their attempt at practice.title. Grade that attempt in at most four sentences. If they missed it, add one multiple-choice question on the missed part.',
-  'In check mode, or when practice.kind is quiz, do not write a review. Ask one question as an interactive block: 3 or 4 buttons, only the correct button sets the score to 1, and feedback text appears after a choice. At most two sentences of prose. Do not repeat the options or the correct answer in Markdown.',
-  'When teaching a current topic, explain it briefly, then add that same kind of question or a short checklist the learner can use in the chat.',
+  'In check mode, or when practice.kind is quiz, do not write a review. Ask one question as a single <ui>{"type":"quiz","title":"...","question":"...","choices":["A","B","C"],"answer":0,"correct":"...","wrong":"...","score":"...","again":"..."}</ui> frame. answer is the index of the correct choice. Use 3 or 4 choices. Write those strings in the user\'s language. At most two sentences of prose. Do not repeat the choices or the correct answer in Markdown, and do not build widget state or buttons yourself.',
+  'When teaching a current topic, explain it briefly, then add that same quiz frame or a short checklist the learner can use in the chat.',
 ].join(' ');
 
 export function emptyPrep(): PrepSnapshot {
