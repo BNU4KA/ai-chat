@@ -23,7 +23,7 @@ export function getPool(): pg.Pool {
   if (!pool) {
     pool = new pg.Pool({
       connectionString: databaseConnectionString(),
-      max: 10,
+      max: 4,
       connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 30000,
       keepAlive: true,

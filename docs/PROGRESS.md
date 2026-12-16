@@ -2178,6 +2178,10 @@ The progress column stays closed until the header button opens it. Topics are ca
 
 Checks: `vitest run packages/contracts/src/prep.test.ts` (6 passed); client `tsc --noEmit`; eslint on the touched files. Not exercised in a signed-in browser. The web client is published from `master`; API and worker are unchanged.
 
+## Session pool cap — 2026-12-16
+
+Supabase session mode allows 15 clients. The API pool, the worker pool, and pg-boss each defaulted to 10, and open chat traffic keeps those connections checked out. The API and worker pools are now capped at 4, and the queue pool at 3, so a full set is 11. Extra requests wait on the local pool instead of opening another database session. Not deployed; the live processes still use the previous caps until the API and worker restart from this change.
+
 ## Practice attempts and quiz checks — 2026-12-16
 
 A step opens in its card. A written attempt is sent as the learner's answer, with `practice` on that request only. A quiz step and Start check ask for one multiple-choice question. The merged snapshot clears `practice`. The behavior prompt tells the model not to perform the step and, in check mode, to emit one interactive question instead of a review. `practice` is optional so older checkpoints still parse.
