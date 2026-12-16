@@ -2,8 +2,10 @@
 
 ## GUI-01: Streaming vertical slice
 
-In Settings → General, **Generative UI** is off by default. The profile preference
-syncs across devices. A new run (including a manual retry) copies the current choice
+Migration `0018_enable_generative_ui_by_default.sql` turns **Generative UI** on
+for existing profiles and enables it by default for new profiles. Users can
+turn it off in Settings → General; the preference syncs across devices.
+A new run (including a manual retry) copies the current choice
 into its server-owned run snapshot, so changing the switch never changes an active
 run or the rendering of saved responses. The off path does not add a component
 catalog or ask for structured model output.

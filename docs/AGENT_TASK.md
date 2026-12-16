@@ -115,8 +115,9 @@ Original incomplete live/native checks remain required and must not block indepe
 
 ## Owner-approved Generative UI expansion — 2026-12-15
 
-Implement Generative UI incrementally in the existing client and runtime. It is an
-opt-in profile setting, off by default, for new runs. Previous structured answers
+Implement Generative UI incrementally in the existing client and runtime. It is a
+profile setting, enabled for existing and new profiles by migration `0018`;
+users can turn it off for future runs. Previous structured answers
 remain visible in history independently of the setting. The expansion permits
 structured interactive content, explicitly configured local model routes and
 trusted media resolution; it does not permit arbitrary code execution or bypass
