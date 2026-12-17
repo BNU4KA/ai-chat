@@ -2203,3 +2203,9 @@ Photos, Word, PDF, TXT, and Markdown stay as they were. The same upload gate now
 Checks on Node 26: `vitest run apps/client/src/upload.test.ts packages/integrations/src/extract.test.ts` (13 passed); eslint on the touched files; `tsc --noEmit` for contracts, database, integrations, and client. No migration.
 
 Published as release `20261216T160509Z` (commit `3d42c09`). Runtime is `/opt/ai-chat/releases/20261216T160509Z` and web is `/srv/ai-chat/releases/20261216T160509Z`. Archive sha256 `32c281e10aed5ca69abcb6fe0cf2c9501ed9eb11c0356d591182c81660d96761`. Caddy was not changed. Previous runtime `20261216T121025Z`, previous web `20261216T121454Z`. Readiness returned database and queue ok. Home returned 200 and an anonymous profile request returned 401. The live web bundle contains the source-file hint and the live runtime contains the shared extension list. Journal showed no error entries after the restart. A signed-in file dialog was not clicked.
+
+## iOS launch crash — ExponentImagePicker — 2026-12-17
+
+The 16 Dec archive `1.2.1` (1) closed on launch because `main.jsbundle` imports `expo-image-picker` from the home screen, and `Podfile.lock` from 14 Nov did not link `ExpoImagePicker`. A Debug install on the iPhone 18 Pro simulator (iOS 27.2) reproduced `Cannot find native module 'ExponentImagePicker'` from `upload.ts` → `chat.tsx` → `app/index.tsx`.
+
+`pod install` added `ExpoImagePicker` 58.0.10 and registered `ImagePickerModule` as `ExponentImagePicker`. `Info.plist` now has the camera and photo usage strings from `app.json`. `CURRENT_PROJECT_VERSION` is 2. Debug rebuild succeeded. The same simulator relaunched, stayed running (pid 13506), and Metro logged no further image-picker error. Android was not rebuilt. The phone still has archive build 1 until a new archive is installed. The `apps/client/ios` tree is gitignored.
