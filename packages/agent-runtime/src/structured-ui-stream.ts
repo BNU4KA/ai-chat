@@ -1,9 +1,23 @@
-import { canonicalJson, MAX_UI_FRAME_CHARS, MAX_UI_WIDGETS } from '@ai-chat/contracts';
+import {
+  canonicalJson,
+  MAX_UI_FRAME_CHARS,
+  MAX_UI_WIDGETS,
+  parseModelUiBlock,
+} from '@ai-chat/contracts';
+import {
+  calculatorSchema,
+  decodeCalculator,
+  hierarchySchema,
+  graphSchema,
+  decodeGraph,
+  decodeHierarchy,
+} from './ui-presentations.ts';
 import { createUiStream, decodeUiFrame, type UiPiece } from './ui-stream.ts';
 
 const PRIMARY_BLOCK = {
   comparison: 'comparison_table',
   diagram: 'diagram',
+  map: 'map',
   interactive: 'interactive',
 } as const;
 
@@ -21,22 +35,46 @@ export const STRUCTURED_UI_SCHEMA = {
       anyOf: [
         {
           type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['explainer'] },
+            title: { type: 'string' },
+            summary: { type: 'string' },
+            panels: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { label: { type: 'string' }, text: { type: 'string' } },
+                required: ['label', 'text'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['kind', 'title', 'summary', 'panels'],
+          additionalProperties: false,
+        },
+        calculatorSchema,
+        hierarchySchema,
+        graphSchema,
+        ...Object.entries(PRIMARY_BLOCK)
+          .filter(([kind]) => kind !== 'diagram')
+          .map(([kind, type]) => ({
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: [kind] },
+              frame: {
+                type: 'string',
+                description: `One complete <ui>JSON</ui> frame of type ${type}.`,
+              },
+            },
+            required: ['kind', 'frame'],
+            additionalProperties: false,
+          })),
+        {
+          type: 'object',
           properties: { kind: { type: 'string', enum: ['text'] } },
           required: ['kind'],
           additionalProperties: false,
         },
-        ...Object.entries(PRIMARY_BLOCK).map(([kind, type]) => ({
-          type: 'object',
-          properties: {
-            kind: { type: 'string', enum: [kind] },
-            frame: {
-              type: 'string',
-              description: `One complete <ui>JSON</ui> frame of type ${type}.`,
-            },
-          },
-          required: ['kind', 'frame'],
-          additionalProperties: false,
-        })),
       ],
     },
     ...STRUCTURED_SEGMENTS_SCHEMA.properties,
@@ -49,7 +87,11 @@ export const STRUCTURED_SEGMENTS_INSTRUCTION =
 
 export const STRUCTURED_UI_INSTRUCTION = [
   STRUCTURED_SEGMENTS_INSTRUCTION,
-  'Before drafting segments, choose the top-level presentation first. Choose diagram for explanations organized around relationships or boundaries, comparison for alternatives with multiple criteria, interactive for a task that benefits from changing inputs or practicing, or text when plain prose is clearer. A rich choice must provide its matching primary frame inside presentation; do not repeat it in segments.',
+  'Decide presentation first, even for brief answers. Use explainer for why/how, causes, stages and contrasting situations. Put the direct answer in summary and 2–4 short, distinct cases in panels. Each tab should expose a different consequence. No frame for explainer.',
+  'Use calculator for a numeric estimate or a relationship with adjustable quantities. No frame or chart. Give 1–4 inputs with simple lowercase keys, min < max, positive step and initial set to the supplied value. Use a short result label and unit. postfix is a list of strings with input keys, decimal constants and operators + - * / round in reverse Polish order. Example for area of a square: ["side","side","*"]. Use each input. First calculate expected at the initial values independently in the result unit. Verify the formula includes all unit conversions. State assumptions in summary. Include the numerical answer for the original inputs in segments. Never invent measurements. Use text for trivial arithmetic.',
+  'Use hierarchy for reporting lines and simple trees. No frame. List 2–7 key roles in order, one short label per item. First item has parent 0. Every other parent is the one-based position of an earlier item. Distinguish formal from actual authority in prose. For uncertain or complex links prefer a short explanation over guessing.',
+  'For a diagram use labels and edges directly, with one-based indexes and at most 7 labels. For a hierarchy use parent indexes instead. Do not duplicate these in a frame. Choose interactive for other controls, map for relative locations, comparison for tradeoffs. These kinds require a complete <ui>JSON</ui> string in frame, never a type name. Do not duplicate it in segments.',
+  'Reserve text for isolated facts, translations, greetings, explicit format constraints or a poor visual fit. Honor text-only requests. Always finish with segments, using [] if the presentation answers everything.',
 ].join(' ');
 
 const SEGMENTS_HEADER = '"segments":[';
@@ -62,15 +104,38 @@ const MAX_RECORDS = 128;
 const unavailable: UiPiece = { kind: 'widget', block: null };
 const whitespace = /^[ \t\r\n]$/;
 
-function decodeRecord(raw: string): UiPiece[] {
+type PanelIdentity = { title: string; summary: string; labels: string[] };
+
+function panelIdentity(block: ReturnType<typeof decodeUiFrame>): PanelIdentity | undefined {
+  if (block?.type !== 'interactive' || block.props.state.length) return;
+  const { title, summary, nodes } = block.props;
+  const root = nodes[0];
+  if (root?.type !== 'group' || root.layout !== 'tabs') return;
+  const labels = nodes.flatMap((n) =>
+    n.type === 'group' && n.parent === root.id && n.label ? [n.label] : [],
+  );
+  return { title, summary, labels };
+}
+
+function decodeRecord(raw: string, panels?: PanelIdentity): UiPiece[] {
   try {
     const text: unknown = JSON.parse(raw);
     if (typeof text !== 'string') return [unavailable];
+    if (panels && text.trim() === panels.summary) return [];
     // Some providers merge prose and standalone frames into one JSON segment.
     if (!text.includes(FRAME_START)) return [{ kind: 'text', text }];
     if (text.startsWith(FRAME_START)) {
       const block = decodeUiFrame(text.slice(FRAME_START.length));
       if (block) return [{ kind: 'widget', block }];
+      // Recognize an incomplete repeat only for deduplication. Never render the guessed JSON.
+      if (panels && text.endsWith(']}</ui>')) {
+        const repeat = panelIdentity(decodeUiFrame(text.slice(FRAME_START.length, -5) + '}</ui>'));
+        if (
+          repeat?.title === panels.title &&
+          canonicalJson(repeat.labels) === canonicalJson(panels.labels)
+        )
+          return [];
+      }
     }
     const stream = createUiStream();
     const pieces = [...stream.push(text), ...stream.finish()];
@@ -82,21 +147,65 @@ function decodeRecord(raw: string): UiPiece[] {
   }
 }
 
-function decodePresentation(raw: string): UiPiece[] {
+function decodePresentation(raw: string): UiPiece[] | string {
   try {
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== 'object' || Array.isArray(value) || !('kind' in value))
       return [unavailable];
+    if (value.kind === 'diagram' && !('frame' in value)) {
+      // Some providers reserve the graph slot but place its content in segments.
+      if (
+        'labels' in value &&
+        Array.isArray(value.labels) &&
+        value.labels.length === 0 &&
+        'edges' in value &&
+        Array.isArray(value.edges) &&
+        value.edges.length === 0
+      )
+        return 'diagram';
+      return [{ kind: 'widget', block: decodeGraph(value) }];
+    }
+    if (value.kind === 'hierarchy') return [{ kind: 'widget', block: decodeHierarchy(value) }];
+    if (value.kind === 'calculator') {
+      const block = decodeCalculator(value);
+      // A provider may supply a separate valid widget later. Keep the invalid
+      // calculation inert and defer its unavailable notice until the stream ends.
+      return block ? [{ kind: 'widget', block }] : 'interactive';
+    }
+    if (value.kind === 'explainer') {
+      if (
+        Object.keys(value).length !== 4 ||
+        !('title' in value) ||
+        !('summary' in value) ||
+        !('panels' in value)
+      )
+        return [unavailable];
+      const props = { title: value.title, summary: value.summary, panels: value.panels };
+      const block = parseModelUiBlock({ type: 'interactive', props });
+      return [{ kind: 'widget', block }];
+    }
     if (value.kind === 'text' && Object.keys(value).length === 1) return [];
     if (
-      (value.kind !== 'comparison' && value.kind !== 'diagram' && value.kind !== 'interactive') ||
+      (value.kind !== 'comparison' &&
+        value.kind !== 'diagram' &&
+        value.kind !== 'map' &&
+        value.kind !== 'interactive') ||
       Object.keys(value).length !== 2 ||
       !('frame' in value) ||
-      typeof value.frame !== 'string' ||
-      !value.frame.startsWith(FRAME_START)
+      typeof value.frame !== 'string'
     )
       return [unavailable];
-    const block = decodeUiFrame(value.frame.slice(FRAME_START.length));
+    // A provider can accidentally include the outer JSON delimiter in the frame string.
+    // Accept only that delimiter after a complete tag, never extra content.
+    const frame = value.frame.trim().replace(/<\/ui>"\s*}\s*,?$/, '</ui>');
+    // Some providers put only a kind in frame and send the real block in segments.
+    if (frame === 'none' || frame === value.kind || (value.kind === 'diagram' && frame === 'tree'))
+      return PRIMARY_BLOCK[value.kind];
+    const block = frame.startsWith(FRAME_START)
+      ? decodeUiFrame(frame.slice(FRAME_START.length))
+      : frame.startsWith('{')
+        ? decodeUiFrame(frame + '</ui>')
+        : null;
     return block?.type === PRIMARY_BLOCK[value.kind] ? [{ kind: 'widget', block }] : [unavailable];
   } catch {
     return [unavailable];
@@ -126,13 +235,22 @@ export function createStructuredUiStream() {
   let oversized = false;
   let count = 0;
   let primary: string | undefined;
+  let placeholder: string | undefined;
+  let panels: PanelIdentity | undefined;
   let fallback: ReturnType<typeof createUiStream> | undefined;
 
   function finishPresentation() {
     const pieces = oversized ? [unavailable] : decodePresentation(raw);
-    const first = pieces[0];
-    if (first?.kind === 'widget' && first.block) primary = canonicalJson(first.block);
     raw = '';
+    if (typeof pieces === 'string') {
+      placeholder = pieces;
+      return [];
+    }
+    const first = pieces[0];
+    if (first?.kind === 'widget' && first.block) {
+      primary = canonicalJson(first.block);
+      panels = panelIdentity(first.block);
+    }
     return pieces;
   }
 
@@ -225,7 +343,13 @@ export function createStructuredUiStream() {
         } else if (state === 'string' && raw.length < MAX_RECORD_CHARS) {
           raw += char;
           if (!escaped && char === '"') {
-            for (const piece of decodeRecord(raw)) {
+            for (const piece of decodeRecord(raw, panels)) {
+              if (placeholder && piece.kind === 'widget' && piece.block?.type === placeholder) {
+                primary = canonicalJson(piece.block);
+                placeholder = undefined;
+                pieces.push(piece);
+                continue;
+              }
               if (
                 primary &&
                 piece.kind === 'widget' &&
@@ -257,7 +381,12 @@ export function createStructuredUiStream() {
     },
     finish(): UiPiece[] {
       if (fallback) return fallback.finish();
-      return state === 'done' || state === 'failed' || state === 'start' ? [] : [unavailable];
+      // A completed primary is already committed. Missing optional trailing prose
+      // does not invalidate it or justify appending another unavailable widget.
+      if (state === 'afterPresentation' && primary) return [];
+      return (state === 'done' && !placeholder) || state === 'failed' || state === 'start'
+        ? []
+        : [unavailable];
     },
   };
 }

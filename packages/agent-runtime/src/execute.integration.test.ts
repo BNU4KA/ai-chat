@@ -947,3 +947,44 @@ it('freezes reply style at submission and takes a fresh snapshot on retry and ed
   expect(prompts[0]).toContain('explicitly asks for more detail');
   for (const prompt of prompts) expect(prompt).toContain('Block schemas:');
 });
+
+it('offers a working explainer for an ordinary question with short replies and a 32k context', async () => {
+  const owner = randomUUID();
+  await ensureProfile(owner, { displayName: 'UI', avatarUrl: null, timezone: 'UTC' });
+  const key = 'synthetic-explainer-key';
+  const sealed = seal(loadKeyring(process.env.ENCRYPTION_KEYS), key, credentialAad(owner, 'openrouter', 1));
+  await saveOpenRouter(owner, 0, { ...sealed, lastFour: lastFour(key) });
+  const conversation = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
+  const created = await createMessageRun(owner, conversation.id, randomUUID(), {
+    clientMessageId: randomUUID(), text: 'How does caching work?', fileIds: [],
+    contextLength: 32000, supportsResponseSchema: true,
+  });
+  const runId = created.body.run.id;
+  await executeRun(runId, {
+    now: () => new Date(), ports: {}, loadKey: async () => ({ version: 1, apiKey: key }),
+    model: {
+      supportsResponseSchema: true,
+      async complete(request) {
+        expect(request.modelCalls).toBe(1);
+        expect(request.responseSchema?.required).toEqual(['presentation', 'segments']);
+        const prompt = String((request.messages[0] as { content: string }).content);
+        expect(prompt).toContain('at most 60 words');
+        expect(prompt).toContain('Default to one useful');
+        expect(prompt).toContain('"panels"');
+        expect(prompt).not.toContain('Block schemas:');
+        const block = { type: 'interactive', props: {
+          title: 'Cache', summary: 'Reuse a saved response.',
+          panels: [{ label: 'Miss', text: 'Ask the server.' }, { label: 'Hit', text: 'Read locally.' }],
+        } };
+        return scriptedModel([{ text: JSON.stringify({
+          presentation: { kind: 'interactive', frame: `<ui>${JSON.stringify(block)}</ui>` }, segments: [],
+        }) }]).complete(request);
+      },
+    },
+  });
+  const result = await getSnapshot(owner, runId);
+  expect(result.run.status).toBe('completed');
+  expect(result.assistant_message.ui?.blocks[0]).toMatchObject({ type: 'interactive', props: { state: [] } });
+  expect(result.assistant_message.content).toContain('Read locally');
+  expect(result.assistant_message.content).not.toContain('<ui>');
+});

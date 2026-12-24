@@ -1,3 +1,4 @@
+import { WidgetMap } from './widget-map';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { hideModelSuffix, uiDocumentSchema, widgetMarkdown } from '@ai-chat/contracts';
@@ -65,6 +66,7 @@ export function GenerativeResponse({
             />
           );
         }
+        if (block.type === 'map') return <WidgetMap key={block.id} spec={block.props} />;
         if (block.type === 'diagram') return <WidgetDiagram key={block.id} spec={block.props} />;
         if (block.type === 'image_gallery') {
           return (

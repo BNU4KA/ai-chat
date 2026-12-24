@@ -171,7 +171,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   switch_model:
     'Switch the model used by this conversation when the user explicitly asks to use or change to a specific model.',
   generate_image:
-    'Generate a photo or image immediately using an image-generation model when the user explicitly asks to create/draw/generate a photo or picture.',
+    'Create a requested photo, illustration or fictional map. Use web search for factual geographic maps. Never draw unverified geographic boundaries as fact.',
   create_document:
     'Create a new downloadable Word (docx) or PDF file for the user from structured content: headings, paragraphs, lists and tables. Use it when the user asks for a document file, not just text. Put the full text in blocks; do not invent facts the user did not supply.',
   draft_document:

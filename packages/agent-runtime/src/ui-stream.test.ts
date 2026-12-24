@@ -1,5 +1,6 @@
 import {
   MAX_UI_FRAME_CHARS,
+  evaluateWidget,
   appendUiText,
   appendUiWidget,
   fileTreeRows,
@@ -9,7 +10,7 @@ import {
   widgetMarkdown,
 } from '@ai-chat/contracts';
 import { expect, it } from 'vitest';
-import { createUiStream } from './ui-stream.ts';
+import { COMPACT_UI_INSTRUCTION, createUiStream } from './ui-stream.ts';
 
 const table = {
   type: 'comparison_table',
@@ -150,4 +151,45 @@ it('treats a gallery frame as a search phrase, never a delivery reference', () =
     { kind: 'widget', block: null },
     { kind: 'widget', block: { type: 'image_gallery', props: publicSearch } },
   ]);
+});
+
+it('rejects duplicate, excessive or unsafe explainer panels and unexpected actions', () => {
+  const panel = { label: 'Before', text: 'Original' };
+  const after = { label: 'After', text: 'Updated' };
+  const parse = (panels: unknown[]) => parseModelUiBlock({
+    type: 'interactive', props: { title: 'Changes', summary: 'What changed', panels },
+  });
+  expect(parse([panel, after])?.type).toBe('interactive');
+  expect(parse([panel])).toBeNull();
+  expect(parse([panel, panel])).toBeNull();
+  expect(parse([panel, { ...after, text: '\u202etest' }])).toBeNull();
+  expect(parse([panel, { ...after, action: 'send' }])).toBeNull();
+  expect(parse(Array.from({ length: 6 }, (_, index) => ({ ...panel, label: String(index) })))).toBeNull();
+});
+
+it('offers a calculator example with a reactive result in the compact prompt', () => {
+  const match = COMPACT_UI_INSTRUCTION.match(/Example: (\{"type":"interactive","props":\{"title":"Distance".*?\}\}) Show connections/);
+  const block = parseModelUiBlock(JSON.parse(match![1]!));
+  if (block?.type !== 'interactive') throw new Error('Invalid example');
+  const metric = block.props.nodes.find((node) => node.type === 'metric')!;
+  expect(evaluateWidget(metric.value, new Map([['hours', 2]]))).toBe(120);
+  expect(evaluateWidget(metric.value, new Map([['hours', 3]]))).toBe(180);
+});
+
+it('normalizes numeric chart points but rejects malformed or unsafe widget data', () => {
+  const chart = (value: unknown) => {
+    const stream = createUiStream();
+    const block = { type: 'interactive', props: {
+      title: 'Output', summary: 'Weekly totals', state: [], nodes: [
+        { id: 'bars', type: 'chart', label: 'Totals', style: 'bar',
+          points: [{ label: 'A', value }, { label: 'B', value: 4 }] },
+      ],
+    } };
+    return stream.push(`<ui>${JSON.stringify(block)}</ui>\n`).concat(stream.finish());
+  };
+  expect(chart(2)).toMatchObject([{ block: { props: { nodes: [{ points: [
+    { value: [{ type: 'literal', value: 2 }] }, { value: [{ type: 'literal', value: 4 }] },
+  ] }] } } }]);
+  for (const value of ['2', 1e12, null, [{ type: 'read', key: 'missing' }]])
+    expect(chart(value)).toEqual([{ kind: 'widget', block: null }]);
 });

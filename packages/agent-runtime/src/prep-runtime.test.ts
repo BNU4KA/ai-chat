@@ -21,3 +21,25 @@ it('keeps the plan out of the behavior prompt and marks a missing snapshot as a 
   expect(prepContextMessage(null)).toMatch(/not progress/i);
   expect(prepContextMessage(emptyPrep())).toContain('"topics":[]');
 });
+
+it('distinguishes requested illustrations from sourced geographic maps in both reply modes', () => {
+  for (const short of [true, false]) {
+    const prompt = prepSystemText(short);
+    expect(prompt).toContain('use generate_image when available');
+    expect(prompt).toContain('use search_web when available to find a relevant map');
+    expect(prompt).toContain('Source IDs are scoped to this run');
+  }
+});
+
+it('matches search instructions to actual tool availability in both reply modes', () => {
+  for (const short of [true, false]) {
+    const offline = prepSystemText(short, false);
+    const online = prepSystemText(short, true);
+    expect(offline).toContain('Web search is unavailable this turn');
+    expect(offline).toContain('Answer stable questions');
+    expect(offline).not.toContain('call search_web now');
+    expect(online).toContain('call search_web now');
+    expect(online).not.toContain('Web search is unavailable this turn');
+    for (const prompt of [offline, online]) expect(prompt).toContain('Never end with a promise');
+  }
+});

@@ -291,20 +291,50 @@ from the automated web checks. Direct local-model routing remains deferred.
 The worker uses the pinned catalog capability from run creation. With
 Generative UI enabled, a fresh `structured_outputs` capability enables
 [OpenRouter's strict `json_schema` streaming request](https://openrouter.ai/docs/guides/features/structured-outputs)
-with parameter-aware routing. With the full catalog, the response begins
+with parameter-aware routing. When the selector fits the full or compact catalog, the response begins
 with a `presentation` object and then carries a `segments` array of Markdown
-strings and individual V1 frames. The model picks `text`, `comparison`,
-`diagram`, or `interactive` before drafting the explanation. A rich choice
-requires a primary `frame`, and the worker validates its V1 payload and
-matching block type. The primary block streams as soon as the opening closes.
-An invalid opening produces the existing unavailable block while subsequent
-valid text still renders. The model can still choose plain text.
+strings and individual V1 frames. The model selects a presentation before drafting the explanation.
+The `explainer` kind carries title, summary and panels directly, avoiding a
+second JSON encoding. It expands to the same validated tabs as the shorthand.
+A `calculator` specifies one to four controls and a bounded postfix expression.
+The runtime checks its initial result against the supplied expected value before
+emitting a V1 widget. This checks internal consistency only. A `hierarchy` uses
+parent indexes and a `diagram` uses labels and indexed edges. Both expand into
+validated diagrams. The decoder still accepts legacy diagram frames.
+The `comparison`, `map` and `interactive` kinds require a primary
+`frame` matching the requested type. The `text` kind carries no frame.
+A valid primary block streams when the opening closes. A placeholder or
+rejected calculator may be superseded by a valid subsequent block in the same
+response. Never infer missing data from truncated JSON. Preserve valid prose.
 Tool calls are still streamed separately through the normal approval path.
 Incompatible or unverified models use the framed text protocol without
-changing providers. Context-constrained runs use a compact table/code catalog
-without the presentation selector, or ordinary Markdown if even that does
-not fit. Choosing or validating a presentation never adds another provider
-request.
+changing providers. The compact catalog includes a working reactive slider, diagram,
+map, table, code and tab examples. When less space remains, the minimal catalog
+retains tabs, a marker map, table and code. Use segments alone when the selector
+does not fit, then framed text, then ordinary Markdown. No extra model call is made.
+
+### Explanations by default
+
+When enabled, prefer one useful block for substantive explanations and decisions
+without waiting for a format request. Give the answer in the summary. Let users
+vary a meaningful input, explore scenarios or follow a process. Use plain answers
+for quick facts, greetings and text-only requests. Keep practice opt-in. The model
+chooses the presentation. Short replies still limit explanatory prose.
+
+The model can use a shorthand for two to five distinct plain-text views.
+
+```text
+<ui>{"type":"interactive","props":{"title":"Cache","summary":"A cache saves repeated work.","panels":[{"label":"First visit","text":"Fetch and store the page."},{"label":"Return visit","text":"Reuse the fresh copy."}]}}</ui>
+```
+
+The parser expands this form to validated V1 tabs before persistence.
+The client renders static, title-matched text explainers as disclosure rows
+with the first section expanded. Selecting another row moves the explanation
+directly below its label. Selecting the open row collapses it. Stored widgets
+use the same rendering path. Stateful tabs retain their keyboard navigation. The parser accepts
+no actions or expressions in panels. Plain text projection retains the static
+views for future messages and exports. Conditional content stays out of that
+projection.
 
 ### OpenRouter live probe
 
@@ -382,7 +412,12 @@ one segment, including when a provider sends only the segments array. Fenced
 examples stay literal. A segment that expands beyond the document widget limit
 is rejected. The decoder drops exact repetitions of the primary presentation
 after validation. A tree with an omitted title gets a localized generic heading.
-Invalid relationships, unknown properties and truncated JSON remain invalid.
+The decoder normalizes constant numeric chart coordinates into literal expressions
+and accepts complete JSON frames with missing tags or a leaked closing delimiter.
+When only a type placeholder arrives, a matching subsequent widget can fulfill it.
+A complete primary survives a missing trailing segments array. A malformed panel
+repeat matching the primary title and ordered labels can be suppressed, never rendered.
+Invalid relationships, unknown properties and incomplete widget payloads remain invalid.
 
 Diagrams and interactive blocks share the chat card surface, heading and spacing.
 A wide, single-root, three-level tree groups children under their parents in
@@ -392,3 +427,29 @@ Cartesian charts measure their own column. Short series align the captions with
 the data points. Longer series and scatter data use a wrapping legend. Generated
 tables with two or three short columns share available width. Tables with long
 values keep intrinsic widths and local keyboard scrolling.
+
+## Geographic reference maps
+
+The `map` frame accepts a title and at least one marker or region. Markers use
+numeric latitude (−85 to 85) and longitude (−180 to 180). Regions use a supported
+two-letter country code or a Ukrainian subdivision code such as UA-46. Do not mix
+UA and its subdivisions. A frame accepts up to 16 markers and 12 distinct regions.
+Only local geometry can be drawn. The model cannot specify tiles, paths or URLs.
+The structured primary presentation kind is `map`. The same frame works in a
+Markdown stream. Plain text export keeps the coordinates, codes and labels.
+
+```text
+<ui>{"type":"map","props":{"title":"Portugal","regions":[{"code":"PT","label":"Portugal"}],"markers":[{"label":"Lisbon","lat":38.72,"lon":-9.14}]}}</ui>
+```
+
+The client renders a simplified Web Mercator atlas in SVG with a tappable legend,
+numbered markers, zoom, drag and reset. Initial country framing uses the largest
+polygon by bounding area. Small islands may be omitted. This is a general
+reference map without streets or live political, military or weather overlays.
+Use a separately verified dated source for changing boundaries.
+
+To rebuild, download `ne_50m_admin_0_countries.geojson` and
+`ne_10m_admin_1_states_provinces.geojson` from the public-domain
+[Natural Earth repository](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson).
+Run `python3 scripts/build-atlas.py ne_50m_admin_0_countries.geojson ne_10m_admin_1_states_provinces.geojson`
+from the repository root. Regenerate the client atlas and contract code set together.

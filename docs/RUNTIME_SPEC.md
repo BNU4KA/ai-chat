@@ -93,6 +93,11 @@ Credential/account IDs come from runtime, never from model-selected arbitrary us
 Safe tool results persist in tool_calls; large or sensitive raw provider payloads are not retained.
 Normalize tool results before passing them back to the model.
 
+Derive search availability from the tools exposed for this run. For uncertain
+or changing facts, request immediate lookup when available. Without search,
+answer stable questions within known limits and disclose unverifiable live
+facts. Never promise a future lookup or imply that a lookup took place.
+
 | Tool | Input fields (required unless ?) | Output / bounds |
 | --- | --- | --- |
 | search_web | query:string (1..500), max_results?:int (1..5) | title,url,excerpt,retrieved_at; no generated third-party answer |
@@ -211,5 +216,6 @@ request. The setting does not reduce output token limits, truncate deliverables
 or change citation, approval and Generative UI requirements.
 
 Short replies target 1–10 words for factual lookups, 1–3 short sentences for
-simple explanations and up to 60 words for complex questions. Explicit detail,
+simple explanations and up to 60 words for complex questions. Count explanatory
+prose inside widgets, excluding labels, data and syntax. Explicit detail,
 format or length requests take precedence. These are instructions to the model.

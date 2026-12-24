@@ -351,3 +351,22 @@ it('reads reasoning effort levels from the model catalog in our order', async ()
     'd/plain': [],
   });
 });
+
+it('routes image-only generation to the Images API with no reference or chat request', async () => {
+  const { generateOpenRouterImage } = await import('./openrouter.ts');
+  const [model] = await fetchModelCatalog('synthetic', async () =>
+    Response.json({ data: [{ id: 'synthetic/art', architecture: { output_modalities: ['image'] } }] }),
+  );
+  expect(model?.image_only).toBe(true);
+  const result = await generateOpenRouterImage(
+    { model: model!.id, imageOnly: model!.image_only, apiKey: 'synthetic', prompt: 'A green tree' },
+    async (url, init) => {
+      expect(String(url)).toBe('https://openrouter.ai/api/v1/images');
+      expect(JSON.parse(String(init?.body))).toEqual({
+        model: 'synthetic/art', prompt: 'A green tree', n: 1, response_format: 'b64_json',
+      });
+      return Response.json({ data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0O0AAAAASUVORK5CYII=' }] });
+    },
+  );
+  expect(result.mime).toBe('image/png');
+});

@@ -1,3 +1,4 @@
+import { ChatGptIcon } from '../chatgpt-icons';
 import { ui } from '../ui-tokens';
 import { useCallback, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +14,7 @@ interface Panel {
 
 interface SectionsProps {
   label: string;
-  mode: 'tabs' | 'accordion';
+  mode: 'tabs' | 'accordion' | 'explainer';
   panels: readonly Panel[];
 }
 
@@ -23,17 +24,25 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
   const { colors } = useTheme();
   const visible = useContext(WidgetPanelVisibility);
   const prefix = useId();
-  const [selected, setSelected] = useState(() => panels[0]?.id);
+  const [selected, setSelected] = useState<string | undefined>(() => panels[0]?.id);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const active = panels.some(({ id }) => id === selected) ? selected : panels[0]?.id;
-  const toggle = useCallback((id: string) => {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const explainer = mode === 'explainer';
+  const toggle = useCallback(
+    (id: string) => {
+      if (explainer) {
+        setSelected((previous) => (previous === id ? undefined : id));
+        return;
+      }
+      setExpanded((previous) => {
+        const next = new Set(previous);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    },
+    [explainer],
+  );
   const items = useMemo(
     () => panels.map((panel) => ({ ...panel, press: () => toggle(panel.id) })),
     [panels, toggle],
@@ -42,7 +51,7 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
   if (!active) return null;
   const tabs = mode === 'tabs';
   return (
-    <View style={styles.group}>
+    <View style={!explainer && styles.group}>
       {tabs && (
         <WidgetTabNavigation
           label={label}
@@ -53,11 +62,21 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
         />
       )}
       {items.map((panel) => {
-        const open = tabs ? panel.id === active : expanded.has(panel.id);
+        const open = tabs
+          ? panel.id === active
+          : explainer
+            ? panel.id === selected
+            : expanded.has(panel.id);
         const triggerId = `${prefix}-${tabs ? 'tab' : 'section'}-${panel.id}`;
         const panelId = `${prefix}-panel-${panel.id}`;
         return (
-          <View key={panel.id} style={tabs && !open && styles.hidden}>
+          <View
+            key={panel.id}
+            style={[
+              tabs && !open && styles.hidden,
+              explainer && { borderTopWidth: 1, borderColor: colors.borderSubtle },
+            ]}
+          >
             {!tabs && (
               <Pressable
                 nativeID={triggerId}
@@ -65,18 +84,35 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
                 accessibilityLabel={panel.label}
                 aria-controls={panelId}
                 aria-expanded={open}
-                style={[
-                  styles.trigger,
-                  {
-                    borderColor: colors.borderSubtle,
-                    backgroundColor: open ? colors.infoSoft : colors.raised,
-                  },
-                ]}
+                style={
+                  explainer
+                    ? styles.row
+                    : [
+                        styles.trigger,
+                        {
+                          borderColor: colors.borderSubtle,
+                          backgroundColor: open ? colors.infoSoft : colors.raised,
+                        },
+                      ]
+                }
                 onPress={panel.press}
               >
-                <Text style={{ color: colors.text }}>
-                  {open ? `− ${panel.label}` : `+ ${panel.label}`}
-                </Text>
+                {explainer ? (
+                  <>
+                    <Text style={[styles.label, { color: open ? colors.info : colors.text }]}>
+                      {panel.label}
+                    </Text>
+                    <ChatGptIcon
+                      name={open ? 'chevronDown' : 'chevronRight'}
+                      color={colors.muted}
+                      size={16}
+                    />
+                  </>
+                ) : (
+                  <Text style={{ color: colors.text }}>
+                    {open ? `− ${panel.label}` : `+ ${panel.label}`}
+                  </Text>
+                )}
               </Pressable>
             )}
             <View
@@ -85,7 +121,10 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
               aria-labelledby={triggerId}
               aria-hidden={!open}
               tabIndex={tabs && open ? focusablePanel : undefined}
-              style={[!tabs && styles.details, !open && styles.hidden]}
+              style={[
+                explainer ? styles.explanation : !tabs && styles.details,
+                !open && styles.hidden,
+              ]}
             >
               <WidgetPanelVisibility.Provider value={visible && open}>
                 {panel.content}
@@ -100,6 +139,9 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
 
 const styles = StyleSheet.create({
   group: { gap: 8, minWidth: 0 },
+  row: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  label: { flex: 1, fontSize: ui.type.label, fontWeight: '600', lineHeight: 21 },
+  explanation: { paddingBottom: 14, paddingRight: 20 },
   trigger: {
     minHeight: 44,
     justifyContent: 'center',

@@ -39,7 +39,7 @@ import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
 import { useRouter, useLocalSearchParams, type Href } from 'expo-router';
 import { ChatExtras, RunUsage } from './chat-extras';
-import { SourceCard } from './source-card';
+import { openSource } from './open-source';
 import {
   useInfiniteQuery,
   useQuery,
@@ -117,7 +117,7 @@ const styles = StyleSheet.create({
   },
   headerChevron: { flexShrink: 0 },
   thread: { gap: 20 },
-  composer: { width: '100%', maxWidth: 792, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
+  composer: { width: '100%', alignSelf: 'center', paddingTop: 4, gap: 8 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
   expandedComposer: { maxHeight: '88%' },
@@ -186,12 +186,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const auth = useAuth();
   const params = useLocalSearchParams<{ draft?: string; project?: string; message?: string }>();
   const [documentSeed, setDocumentSeed] = useState<{ text: string; key: string }>();
-  const [evidence, setEvidence] = useState<{ run: string; citation: string } | null>(null);
-  const evidenceSnapshot = useQuery({
-    queryKey: ['evidence', evidence?.run],
-    queryFn: () => api<Snapshot>(`/v1/runs/${evidence!.run}`),
-    enabled: !!evidence,
-  });
   const [createdChat, setCreatedChat] = useState<Conversation | null>(null);
   const [activeId, setActiveId] = useState<string | undefined>(routeId);
   const [optimisticSend, setOptimisticSend] = useState<OptimisticSend | null>(null);
@@ -230,9 +224,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const sidebarTransition = useSidebarTransition();
   const [drawer, setDrawer] = useState(false);
   const [dockHeight, setDockHeight] = useState(120);
+  const [columnMinWidth, setColumnMinWidth] = useState(0);
+  const desktopColumn = { width: '60%' as const, minWidth: columnMinWidth };
   const dockPadding = useSharedValue(136);
   const onDockLayout = useCallback(
     (event: LayoutChangeEvent) => {
+      // The dock spans the space left after the sidebar and any open panels.
+      setColumnMinWidth(Math.min(876, Math.max(0, event.nativeEvent.layout.width - 32)));
       const next = Math.round(event.nativeEvent.layout.height);
       dockPadding.value = next + 16;
       setDockHeight((prev) => (prev === next ? prev : next));
@@ -975,8 +973,18 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
   const openRetry = useCallback(() => setDialog('retry'), []);
   const openCitation = useCallback(
-    (run: string, citation: string) => setEvidence({ run, citation }),
-    [],
+    (run: string, id: string) => {
+      const source = cache.getQueryData<Snapshot>(['run', run])?.sources.find((s) => s.citation_id === id);
+      void openSource(source, async () => {
+        const snapshot = await cache.fetchQuery({
+          queryKey: ['evidence', run],
+          queryFn: () => api<Snapshot>(`/v1/runs/${run}`),
+          staleTime: 60_000,
+        });
+        return snapshot.sources.find((s) => s.citation_id === id);
+      }, router, t('No stored source matches this citation.')).catch(setError);
+    },
+    [cache, router, t],
   );
   const togglePassage = useCallback(
     (messageId: string) => setPassageOpenId((cur) => (cur === messageId ? null : messageId)),
@@ -1349,7 +1357,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
 
   const composer = (
-    <View style={[styles.composer, { paddingBottom: wide ? 14 : 10 }]}>
+    <View style={[styles.composer, wide ? desktopColumn : { paddingHorizontal: 16 }, { paddingBottom: wide ? 14 : 10 }]}>
       {snapshot.reconnecting && (
         <Copy small muted>
           Connection interrupted. Reconnecting…
@@ -1590,26 +1598,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             {sidebar()}
           </View>
         </View>
-      )}
-
-      {evidence && (
-        <Dialog
-          visible
-          title="Source evidence"
-          close={() => setEvidence(null)}
-          loading={evidenceSnapshot.isPending}
-        >
-          {evidenceSnapshot.data?.sources
-            .filter((s) => s.citation_id === evidence.citation)
-            .map((s) => (
-              <SourceCard key={s.citation_id} source={s} onError={setError} initiallyOpen />
-            ))}
-          {evidenceSnapshot.data &&
-            !evidenceSnapshot.data.sources.some((s) => s.citation_id === evidence.citation) && (
-              <Copy>No stored source matches this citation.</Copy>
-            )}
-          <ErrorNotice error={evidenceSnapshot.error} />
-        </Dialog>
       )}
 
       <View
@@ -1933,11 +1921,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 automaticallyAdjustContentInsets={false}
                 contentInsetAdjustmentBehavior="never"
                 contentContainerStyle={{
-                  paddingHorizontal: wide ? 24 : 14,
+                  ...(wide ? desktopColumn : { width: '100%', paddingHorizontal: 14 }),
                   paddingTop: headerOffset + 16,
                   paddingBottom: Platform.OS === 'web' ? dockHeight + 16 : 16,
-                  maxWidth: 792,
-                  width: '100%',
                   alignSelf: 'center',
                 }}
                 keyboardShouldPersistTaps="handled"

@@ -2502,3 +2502,168 @@ DeepSeek went from 265 (text projection including a table, invalid block omitted
 to 61. The model exceeded the target by one word and overstated a scattering
 ratio in a different answer. One sample per condition, 12 new requests,
 estimated USD 0.0158. No remote migration or deploy. Next T13 device checks.
+
+## 2026-12-24 — GUI-04 follow-up, citations and map requests
+
+Grouped neighboring source references into a single localized button. The evidence
+sheet preserves source order, deduplicates IDs and shows the publisher hostname.
+Updated runtime instructions for illustrative images, conceptual diagrams and
+dated factual maps with verified links. IDs belong to the current run. The worker
+now routes image-only outputs advertised in the model catalog to the Images API.
+Provider reference https://openrouter.ai/docs/guides/overview/multimodal/image-generation
+
+Local checks on macOS, Node 26.13.0 and pnpm 12.18.0
+- `pnpm typecheck`, `pnpm lint`, `git diff --check` passed.
+- `pnpm test` passed 172 tests including provider fixtures and prompt assertions.
+- `pnpm test:integration` passed 79 tests against isolated PostgreSQL 17.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 -g 'citation|Markdown preserves|gallery loads' --output=/tmp/cite-web` passed 10 desktop and mobile web cases. Inspected both citation and evidence screenshots.
+
+No production trace for the reported message, live image generation, GIS layer
+or deployment. Next T13 native checks and a live image smoke test with a funded
+sandbox key and an available image model.
+
+## 2026-12-24 — GUI-04 geographic maps and direct citations
+
+Replaced the evidence sheet with independent direct links to validated web
+sources, owned documents and files. Added local SVG maps to both model formats,
+stream validation, saved UI and Markdown projection. Country outlines and 27
+Ukrainian subdivisions come from Natural Earth. The map uses local gestures,
+numbered markers, highlighted regions, an interactive legend and a reset control.
+No remote tile service, live boundary overlay or schema migration is required.
+
+Local checks on macOS, Node 26.13.0
+- `python3 scripts/build-atlas.py /tmp/chat-natural.geojson /tmp/chat-natural1.geojson` generated the atlas and matching codes.
+- `pnpm typecheck`, `pnpm lint`, `git diff --check` passed.
+- `pnpm test` passed 184 tests. `pnpm test:integration` passed 79 on isolated PostgreSQL 17.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 -g 'citation|Generative UI map' --output=/tmp/map-web` passed 10 Chromium desktop and mobile web cases after correcting web pointer handling and pressed state. Checked dark and light screenshots, zoom, focus, drag, reset, reload and direct source navigation.
+
+Next T13 installed-device checks and a live OpenRouter prompt check with a
+sandbox key. Browser tests used synthetic conversations. No deployment.
+
+## 2026-12-24 — GUI-04 proactive explanations
+
+Prefer one useful block for substantive explanations even without a format request.
+Keep brief facts, explicit text-only answers and practice opt-in behavior intact.
+The compact catalog now offers tabs, diagrams and reactive calculations alongside
+maps, tables and code. Use the structured presentation selector when it fits.
+The minimal fallback still offers interactive tabs. Validated panel shorthand
+expands into existing widgets, retaining static views in the text projection.
+Removed duplicate group headings and corrected the web tab font.
+
+Local macOS checks with Node 26.13.0 and pnpm 12.18.0
+- `pnpm typecheck`, `pnpm lint` and `git diff --check` passed.
+- `pnpm test` passed 188 tests, including example calculations and both stream protocols.
+- `pnpm test:integration` passed 80 tests against isolated PostgreSQL 17, including a scripted 32k context with short replies enabled.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 -g 'Generative UI explainer|Generative UI calculator|Generative UI map|Generative UI streams' --output=/tmp/explain-web` passed 10 Chromium desktop and mobile web cases. Inspected both explainer screenshots.
+
+No deployment. No current sandbox OPENROUTER_API_KEY in the local environment.
+Actual model selection frequency remains unmeasured. Next GUI-04 live evaluation
+on ordinary prompts and T13 installed-device checks.
+
+## 2026-12-24 — GUI-04 live comparison of ordinary prompts
+
+Ran `node .local/gui-ab-1224/run.mjs --dry` then `node .local/gui-ab-1224/run.mjs`
+with a sandbox credential via stdin. The ignored local harness reconstructed
+the pre-proactive prompt from da2c9af plus map support (31,461 estimated units
+vs 33,101 now). Used the project adapter and parser, short replies, full catalog,
+structured output, no history or tools, 4096 output limit, alternating order.
+One sample per condition on 10 Russian prompts including two simple controls.
+Claude Haiku 5.5 returned usable UI on 1/10 then 5/10. DeepSeek V4.1 Flash
+1214 returned 2/10 then 3/10. Overall 3/20 then 8/20 including maps or
+calculators on 1/20 then 3/20. One new DeepSeek map followed an invalid frame.
+DeepSeek also emitted numeric chart points instead of expressions and exhausted
+the output budget on the hierarchy in both conditions. Estimated USD 0.05948.
+No production traffic or changes to runtime code.
+
+`EXPO_OFFLINE=1 pnpm exec playwright test e2e/local-ab-1224.spec.ts --workers=2 --output=/tmp/ab1224`
+passed 22 checks on Chromium desktop and mobile web using saved model blocks,
+including slider and zoom actions. Temporary replay test removed. The mobile
+coffee table required horizontal scrolling. Next GUI-04 address invalid structured
+frames and rerun a larger sample. Native checks remain T13.
+
+## 2026-12-24 — GUI-04 component selection and recovery
+
+Added direct structured explainer panels, task-specific selection guidance,
+validated numeric chart literals and recovery for complete frames with
+envelope mistakes, delayed matching blocks and duplicate panels. No extra
+model calls, schema migration or deployment.
+
+- `node .local/gui-ab-v2/run.mjs` made 20 sandbox OpenRouter calls with the
+  same 10 Russian prompts and settings as the previous run. Used the saved
+  previous 20 enabled responses for comparison. Estimated USD 0.03434.
+- `node .local/gui-ab-v2/replay.mjs` decoded both batches through the final
+  parser. Old samples improved from 8 to 9 usable answers with parser changes
+  alone. New samples yielded 14/20 (Claude 5 to 7, DeepSeek 3 to 7), including
+  7 tab sets, 3 calculators, 2 maps, 1 diagram and 1 table. The final decoder
+  recovered a complete DeepSeek calculator and removed redundant unavailable
+  notices. Claude truncated a braking chart. DeepSeek promised a lookup without
+  answering a hierarchy question. No tools or history. One sample per condition.
+- `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 194
+  tests. `pnpm test:integration` passed 80 with isolated PostgreSQL 17.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/local-ab-v2.spec.ts --workers=2 --output=/tmp/abv2`
+  passed 32 desktop and mobile web checks on 14 new and 2 recovered prior
+  responses. Temporary harness moved out of the source tree before final lint.
+  Browser tests covered tabs, sliders and zoom. No installed-device checks.
+  Next GUI-04 evaluate truncation on longer calculations and T13 native checks.
+
+### GUI-04 — Compact calculations and hierarchies, expanded live comparison
+
+- Added bounded calculator, hierarchy and diagram presentations, initial value
+  checks, same-response fallback handling and tool-aware search guidance.
+  No additional runtime model request. The two previous failures produced
+  usable blocks on both models. The new baseline already succeeded on braking.
+- Local harness commands with sandbox key supplied privately were
+  `node .local/gui-ab-v3/run.mjs before` and `node .local/gui-ab-v3/run.mjs after`
+  (pilot saved separately, then repeated after calibration),
+  `node .local/gui-ab-v3/replay.mjs`, `python3 .local/gui-ab-v3/stats.py`.
+  Compared the pre-edit workspace with the revised selector and prompt on
+  30 Russian questions per model, short replies, full catalog, no web or
+  history, 4096 output tokens. One sample per cell. Estimated total $0.26373
+  including 60 pilot responses excluded from the 120-response comparison.
+- Replies with usable UI fell from 36/60 to 33/60. anthropic/claude-haiku-5.5
+  went from 21 to 17 and deepseek/deepseek-v4.1-flash-1214 from 15 to 16.
+  Sliders fell from 7 to 3, diagrams rose from 2 to 5. Output tokens fell
+  from 70231 to 48501. Limit hits fell from 3 to 0. Rejected blocks fell
+  from 4 to 2 (airplane ear pressure and an extra block on Git merge/rebase).
+  Results measure rendering and selection only, not factual accuracy.
+- Node 26.13.0, pnpm 12.18.0. `pnpm typecheck`, `pnpm lint`, `git diff --check`
+  passed. `pnpm test` passed 212. `pnpm test:integration` passed 80 on
+  isolated PostgreSQL 17.
+  `EXPO_OFFLINE=1 VERSION=0 pnpm exec playwright test e2e/local-ab-v3.spec.ts --workers=4 --fully-parallel --output=/tmp/ab3-web0`
+  passed 72 and
+  `EXPO_OFFLINE=1 VERSION=1 pnpm exec playwright test e2e/local-ab-v3.spec.ts --workers=4 --fully-parallel --output=/tmp/ab3-web1`
+  passed 66 on desktop and phone-width Chromium, including tab, slider and
+  zoom checks. Local harness moved out of e2e after testing. No deployment.
+- Next GUI-04 improve selection for adjustable calculations and repeat across
+  seeds. T13 remains for installed-device verification.
+
+### GUI-04 — Explainer rows and desktop chat width
+
+- Static text explainers now open one inline disclosure at a time. Stateful
+  tabs retain keyboard navigation. Thread and composer share 88% of available
+  desktop width. Phone gutters are unchanged. At 1720 px with a 260 px sidebar
+  both measured 1284.8 px.
+- Node 26.13.0, pnpm 12.18.0. `pnpm typecheck`, `pnpm lint`, `git diff --check`
+  passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'the first send keeps|explainer switches|calculator updates|browser steps' --workers=2 --output=/tmp/chat88b`
+  passed 8 in local Chrome on desktop and phone-width web after retrying
+  outside the sandbox. Synthetic fixtures only. No external setup required.
+  Next T13 installed-device checks and GUI-04 calculator selection.
+
+### GUI-04 — Desktop width adjustment
+
+- Reduced the shared desktop column to 80% (1168 px at 1720 px with a 260 px sidebar). Preserved mobile gutters.
+- Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'the first send keeps|explainer switches|browser steps' --workers=2 --output=/tmp/chat80` passed 6 desktop and mobile-width Chrome checks. No external setup. Next T13 installed-device checks.
+
+### GUI-04 — Desktop column at 70%
+
+- Thread and composer now use 70% of remaining desktop width (1022 px at 1720 px with a 260 px sidebar). Mobile gutters unchanged.
+- Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'the first send keeps|explainer switches|browser steps' --workers=2 --output=/tmp/chat70` passed 6 desktop and mobile-width Chrome checks. No external setup. Next T13 installed-device checks.
+
+### GUI-04 — Desktop column at 60% with an 876 px minimum
+
+- The thread and composer use 60% of the space left by side panels, at least 876 px when it fits. Narrow desktop panes preserve 16 px gutters. Mobile layout unchanged.
+- Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'the first send keeps|explainer switches|browser steps' --workers=2 --output=/tmp/chat60min` passed 6 Chrome checks including 1024, 1280, 1720, 1920 px and mobile web. No external setup. Next T13 installed-device checks.

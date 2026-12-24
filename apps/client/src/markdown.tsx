@@ -1,3 +1,4 @@
+import { useLocale } from './locale';
 import { ui } from './ui-tokens';
 import MarkdownIt from 'markdown-it';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -272,6 +273,7 @@ export function Markdown({
   generatedTable?: boolean;
 }) {
   const { colors: c } = useTheme();
+  const { t } = useLocale();
   const tokens = useMemo(() => parser.parse(text, {}), [text]);
   const lastInlineIdx = streaming
     ? tokens.reduce((acc, tok, idx) => (tok.type === 'inline' ? idx : acc), -1)
@@ -322,29 +324,32 @@ export function Markdown({
       if (child.type === 'image') return <Text key={i}>{omittedImage}</Text>;
       if (child.type === 'softbreak' || child.type === 'hardbreak') return '\n';
       const url = href;
-      const renderText = (val: string) =>
-        onCitation && child.type === 'text'
-          ? val.split(/(\[S\d+\])/g).map((part, n) =>
-              /^\[S\d+\]$/.test(part) ? (
-                <Text
-                  key={n}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Show evidence ${part}`}
-                  style={{
-                    color: c.info,
-                    backgroundColor: c.infoSoft,
-                    fontSize: 13,
-                    fontWeight: '600',
-                  }}
-                  onPress={() => onCitation(part.slice(1, -1))}
-                >
-                  {part}
-                </Text>
-              ) : (
-                part
-              ),
-            )
-          : val;
+      const renderText = (val: string) => {
+        if (!onCitation || url || child.type !== 'text') return val;
+        return val.split(/(\[S\d+\](?:[ \t]*\[S\d+\])*)/g).map((part, n) => {
+          if (n % 2 === 0) return part;
+          const ids = [...new Set(part.match(/S\d+/g))];
+          return ids.map((id) => (
+            <Text
+              key={n + id}
+              accessibilityRole="link"
+              accessibilityLabel={`${t('Source')} ${id.slice(1)}`}
+              testID="citation-chip"
+              onPress={() => onCitation(id)}
+              style={{
+                color: c.muted,
+                backgroundColor: c.control,
+                fontSize: 12,
+                fontWeight: '500',
+                borderRadius: ui.radius.pill,
+                ...(Platform.OS === 'web' ? { paddingVertical: 2, paddingHorizontal: 7, marginHorizontal: 1 } : {}),
+              }}
+            >
+              {` ↗ ${id.slice(1)} `}
+            </Text>
+          ));
+        });
+      };
       const tailSplit = i === lastTextIdx && child.content ? splitStreamTail(child.content) : null;
       return (
         <Text

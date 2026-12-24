@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { parseModelUiBlock } from '../packages/contracts/src/generative-ui';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { bookingForm, calculator } from '../apps/client/src/generative-ui/examples';
 const owner = '10000000-0000-4000-8000-000000000001';
@@ -555,8 +556,8 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   await expect(greeting).toBeVisible();
   await expect(composer).not.toBeFocused();
   const composerWidth = (await page.getByTestId('composer-frame').boundingBox())!.width;
-  expect(composerWidth).toBeLessThanOrEqual(760);
-  if (info.project.name === 'desktop') expect(composerWidth).toBeGreaterThan(700);
+  const available = (await page.getByTestId('chat-header').boundingBox())!.width;
+  expect(composerWidth).toBeCloseTo(info.project.name === 'desktop' ? 876 : available - 32, 0);
   const originalComposer = await composer.elementHandle();
 
   await composer.fill('A message visible before chat creation');
@@ -2403,7 +2404,7 @@ test('response tools save a versioned document and prepare passage follow-ups wi
   });
 });
 
-test('research citations reveal saved evidence and meeting suggestions prepare an unsubmitted draft', async ({
+test('research citations open directly and meeting suggestions prepare an unsubmitted draft', async ({
   context,
   page,
 }) => {
@@ -2428,11 +2429,12 @@ test('research citations reveal saved evidence and meeting suggestions prepare a
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   await page.getByLabel('Message', { exact: true }).fill('Synthetic research');
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
-  await page.getByRole('button', { name: 'Show evidence [S1]', exact: true }).click();
-  await expect(
-    page.getByText('This is the stored evidence passage.', { exact: true }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await context.route('https://example.com/**', (route) => route.fulfill({ body: 'Source' }));
+  const opened = context.waitForEvent('page');
+  await page.getByRole('link', { name: 'Source 1', exact: true }).click();
+  const tab = await opened;
+  await expect(tab).toHaveURL('https://example.com/evidence');
+  await tab.close();
   await page.getByRole('button', { name: 'Conversation menu', exact: true }).click();
   await page.getByRole('button', { name: 'Work tools', exact: true }).click();
   await page.getByRole('button', { name: 'Cost & limits', exact: true }).click();
@@ -2758,9 +2760,7 @@ test('a document citation opens its owned document editor', async ({ context, pa
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   await page.getByLabel('Message', { exact: true }).fill('Read the source document');
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
-  await page.getByRole('button', { name: 'Show evidence [S1]', exact: true }).click();
-  await expect(page.getByText('IMPORTANT_FINAL_CLAUSE', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Open original source', exact: true }).click();
+  await page.getByRole('link', { name: 'Source 1', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Document title', exact: true })).toHaveValue(
     'Synthetic source document',
   );
@@ -3469,4 +3469,189 @@ test('short replies use the Russian label in dark mode', async ({ context, page 
     scale: 'css',
     animations: 'disabled',
   });
+});
+
+test('adjacent citations open separate links without exposing raw tags', async ({
+  context,
+  page,
+}, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await seed(context);
+  const answer = 'Городской парк открылся в мае [S4][S5]. Новые маршруты отмечены на [карте парка](https://example.com/map) [S1].';
+  await fixture(page, answer, 'en', [1, 4, 5].map((n) => ({
+    citation_id: 'S' + n,
+    kind: 'web',
+    title: 'Park guide ' + n,
+    url: 'https://example.com/park/' + n,
+    excerpt: 'Stored excerpt ' + n,
+    retrieved_at: time,
+  })));
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Show the park map');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const body = page.getByTestId('assistant-message-body');
+  await expect(body.getByTestId('citation-chip')).toHaveCount(3);
+  await expect(body).not.toContainText('[S4]');
+  await expect(body.getByRole('link', { name: 'карте парка' })).toBeVisible();
+  await body.screenshot({ path: info.outputPath('citations.png'), scale: 'css' });
+  await context.route('https://example.com/**', (route) => route.fulfill({ body: 'Source' }));
+  for (const n of [4, 5]) {
+    const opened = context.waitForEvent('page');
+    await body.getByRole('link', { name: 'Source ' + n }).click();
+    const tab = await opened;
+    await expect(tab).toHaveURL('https://example.com/park/' + n);
+    await tab.close();
+    await expect(page.getByTestId('dialog-panel')).toHaveCount(0);
+  }
+});
+
+test('Generative UI map fits, zooms and focuses regions and markers', async ({ context, page }, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget({ version: 1, blocks: [{
+    type: 'map', id: 'map-0', props: {
+      title: 'Города Пиренейского полуострова',
+      regions: [{ code: 'PT', label: 'Португалия' }, { code: 'ES', label: 'Испания' }],
+      markers: [
+        { label: 'Лиссабон', lat: 38.72, lon: -9.14 },
+        { label: 'Мадрид', lat: 40.41, lon: -3.7 },
+        { label: 'Барселона', lat: 41.39, lon: 2.17 },
+      ],
+    },
+  }] });
+  await page.goto(`/chat/${chatId}`);
+  const map = page.getByTestId('generative-ui-map');
+  await expect(map).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Мадрид', exact: true })).toBeVisible();
+  await map.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await map.screenshot({ path: info.outputPath('map.png'), scale: 'css' });
+  const svg = map.locator('svg');
+  const home = await svg.getAttribute('viewBox');
+  await map.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(svg).not.toHaveAttribute('viewBox', home!);
+  await map.getByRole('button', { name: 'Reset map' }).click();
+  await expect(svg).toHaveAttribute('viewBox', home!);
+  await map.getByRole('button', { name: 'Мадрид', exact: true }).click();
+  await expect(svg).not.toHaveAttribute('viewBox', home!);
+  await map.getByRole('button', { name: 'Испания' }).click();
+  await expect(map.getByRole('button', { name: 'Испания' })).toHaveAttribute('aria-pressed', 'true');
+  const box = (await svg.boundingBox())!;
+  const before = await svg.getAttribute('viewBox');
+  await page.mouse.move(box.x + 50, box.y + 110);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 115, box.y + 125, { steps: 6 });
+  await page.mouse.up();
+  await expect(svg).not.toHaveAttribute('viewBox', before!);
+  expect(await map.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+});
+
+test('Generative UI map restores Ukrainian subdivisions in light mode', async ({ context, page }, info) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget({ version: 1, blocks: [{
+    type: 'map', id: 'map-1', props: {
+      title: 'Области Украины',
+      regions: [{ code: 'UA-46', label: 'Львовская область' }, { code: 'UA-61', label: 'Тернопольская область' }],
+      markers: [{ label: 'Львов', lat: 49.84, lon: 24.03 }],
+    },
+  }] });
+  await page.goto(`/chat/${chatId}`);
+  const map = page.getByTestId('generative-ui-map');
+  await expect(map).toBeVisible();
+  await page.reload();
+  await expect(map.getByRole('button', { name: 'Львовская область' })).toBeVisible();
+  await map.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await map.screenshot({ path: info.outputPath('regions.png'), scale: 'css' });
+  await map.getByRole('button', { name: 'Тернопольская область' }).click();
+  await expect(map.getByRole('button', { name: 'Тернопольская область' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Generative UI explainer switches scenarios without adding practice tasks', async ({ context, page }, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await seed(context);
+  const f = await fixture(page);
+  const block = parseModelUiBlock({
+    type: 'interactive',
+    props: {
+      title: 'Как работает кэш браузера',
+      summary: 'Браузер сохраняет копию файла, чтобы не скачивать его при каждом посещении.',
+      panels: [
+        { label: 'Первый визит', text: 'Браузер скачивает логотип и сохраняет его на час.' },
+        { label: 'Через 10 минут', text: 'Копия ещё свежая. Браузер показывает логотип без запроса к серверу.' },
+        { label: 'Через час', text: 'Срок истёк. Браузер может спросить сервер, изменился ли файл.' },
+      ],
+    },
+  });
+  expect(block?.type).toBe('interactive');
+  f.setCompletedWidget({ version: 1, blocks: [{ ...block, id: 'widget-0' }] });
+  await page.goto(`/chat/${chatId}`);
+  const card = page.getByTestId('generative-ui-interactive');
+  await expect(card.getByText('Как работает кэш браузера', { exact: true })).toHaveCount(1);
+  await expect(card.getByText(/скачивает логотип/)).toBeVisible();
+  const thread = (await page.getByTestId('chat-thread-scroll').boundingBox())!.width;
+  const width = (await card.boundingBox())!.width;
+  expect(width).toBeCloseTo(info.project.name === 'desktop' ? 876 : thread - 28, 0);
+  const second = card.getByRole('button', { name: 'Через 10 минут' });
+  await expect(second).toHaveAttribute('aria-expanded', 'false');
+  await second.click();
+  await expect(second).toHaveAttribute('aria-expanded', 'true');
+  await expect(card.getByText(/скачивает логотип/)).toBeHidden();
+  await expect(card.getByText(/Копия ещё свежая/)).toBeVisible();
+  await card.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await card.screenshot({ path: info.outputPath('explainer.png'), scale: 'css' });
+  await second.click();
+  await expect(card.getByText(/Копия ещё свежая/)).toBeHidden();
+  await card.getByRole('button', { name: 'Через час' }).click();
+  await expect(card.getByText(/Срок истёк/)).toBeVisible();
+  await expect(page.getByText('Mini-task', { exact: true })).toHaveCount(0);
+  expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+});
+
+test('browser steps stay aligned with the composer at wide and compact sizes', async ({ context, page }, info) => {
+  const desktop = info.project.name === 'desktop';
+  if (desktop) await page.setViewportSize({ width: 1720, height: 1084 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await seed(context);
+  const f = await fixture(page);
+  const block = parseModelUiBlock({
+    type: 'interactive',
+    props: {
+      title: 'От адреса до страницы',
+      summary: 'Браузер превращает имя сайта в IP-адрес, открывает защищённое соединение, получает HTML и рисует страницу.',
+      panels: [
+        { label: '1. Разбор адреса', text: 'Браузер делит строку на схему (https), домен и путь, проверяет кэш и HSTS — возможно, страница уже сохранена локально.' },
+        { label: '2. DNS', text: 'Браузер узнаёт IP-адрес сервера.' },
+        { label: '3. Соединение', text: 'Браузер устанавливает защищённое соединение.' },
+        { label: '4. Запрос и ответ', text: 'Сервер возвращает HTML.' },
+        { label: '5. Отрисовка', text: 'Браузер рисует страницу.' },
+      ],
+    },
+  });
+  f.setCompletedWidget({ version: 1, blocks: [{ ...block, id: 'widget-0' }] });
+  await page.goto(`/chat/${chatId}`);
+  const card = page.getByTestId('generative-ui-interactive');
+  await expect(card.getByRole('button')).toHaveCount(5);
+  await expect(card.getByText(/делит строку/)).toBeVisible();
+  const composer = page.getByTestId('composer-frame');
+  const area = (await page.getByTestId('chat-thread-scroll').boundingBox())!.width;
+  for (const element of [card, composer]) {
+    const box = (await element.boundingBox())!;
+    expect(box.width).toBeCloseTo(desktop ? area * 0.6 : area - (element === card ? 28 : 32), 0);
+  }
+  await card.screenshot({ path: info.outputPath('steps.png'), scale: 'css' });
+  await page.screenshot({ path: info.outputPath('chat.png'), scale: 'css' });
+  await card.getByRole('button', { name: '5. Отрисовка' }).press('Enter');
+  await expect(card.getByText('Браузер рисует страницу.')).toBeVisible();
+  if (desktop) {
+    for (const width of [1920, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 1084 });
+      const remaining = (await page.getByTestId('chat-thread-scroll').boundingBox())!.width;
+      const expected = width === 1920 ? remaining * 0.6 : width === 1280 ? 876 : remaining - 32;
+      for (const element of [card, composer]) {
+        await expect.poll(async () => (await element.boundingBox())!.width).toBeCloseTo(expected, 0);
+      }
+    }
+  }
 });

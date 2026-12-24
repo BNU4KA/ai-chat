@@ -1,8 +1,8 @@
-import { estimateTokens } from '@ai-chat/contracts';
+import { estimateTokens, widgetMarkdown } from '@ai-chat/contracts';
 import { expect, it } from 'vitest';
 import { createStructuredUiStream, STRUCTURED_UI_SCHEMA } from './structured-ui-stream.ts';
 import { planUiOutput } from './ui-output.ts';
-import { COMPACT_UI_INSTRUCTION, UI_INSTRUCTION } from './ui-stream.ts';
+import { COMPACT_UI_INSTRUCTION, MINIMAL_UI_INSTRUCTION, UI_INSTRUCTION } from './ui-stream.ts';
 
 const table = {
   type: 'comparison_table',
@@ -39,6 +39,13 @@ function frame(block: unknown) {
 it.each([
   ['comparison', table],
   ['diagram', diagram],
+  [
+    'map',
+    {
+      type: 'map',
+      props: { title: 'Portugal', markers: [], regions: [{ label: 'Portugal', code: 'PT' }] },
+    },
+  ],
   ['interactive', interactive],
 ] as const)('emits the chosen %s block as soon as the opening closes', (kind, block) => {
   const stream = createStructuredUiStream();
@@ -135,9 +142,21 @@ it('selects the structured format only when advertised and fits the catalog to t
   expect(Object.keys(STRUCTURED_UI_SCHEMA.properties)).toEqual(['presentation', 'segments']);
   expect(
     STRUCTURED_UI_SCHEMA.properties.presentation.anyOf.map(({ required }) => required),
-  ).toEqual([['kind'], ['kind', 'frame'], ['kind', 'frame'], ['kind', 'frame']]);
+  ).toEqual([
+    ['kind', 'title', 'summary', 'panels'],
+    ['kind', 'title', 'summary', 'inputs', 'result', 'unit', 'expected', 'postfix'],
+    ['kind', 'title', 'items'],
+    ['kind', 'title', 'layout', 'labels', 'edges'],
+    ['kind', 'frame'],
+    ['kind', 'frame'],
+    ['kind', 'frame'],
+    ['kind'],
+  ]);
   expect(
     planUiOutput(estimateTokens([UI_INSTRUCTION]) - 1, true)?.responseSchema?.required,
+  ).toEqual(['presentation', 'segments']);
+  expect(
+    planUiOutput(estimateTokens([COMPACT_UI_INSTRUCTION]) + 700, true)?.responseSchema?.required,
   ).toEqual(['segments']);
   expect(planUiOutput(100_000, false)?.responseSchema).toBeUndefined();
   expect(planUiOutput(estimateTokens([COMPACT_UI_INSTRUCTION]), true)?.instruction).toBe(
@@ -191,5 +210,135 @@ it('recovers a missing tree title without accepting a dangling edge', () => {
   expect(createStructuredUiStream().push(raw)).toEqual([
     { kind: 'widget', block: { ...tree, props: { ...tree.props, title: 'Diagram' } } },
     { kind: 'widget', block: null },
+  ]);
+});
+
+it.each([true, false])(
+  'keeps interactive explanations within each context budget (structured %s)',
+  (structured) => {
+    for (const budget of [
+      estimateTokens([MINIMAL_UI_INSTRUCTION]),
+      1800,
+      4000,
+      10000,
+      32000,
+      100000,
+    ]) {
+      const plan = planUiOutput(budget, structured, true)!;
+      expect(estimateTokens([plan.instruction]) + plan.schemaTokens).toBeLessThanOrEqual(budget);
+      expect(plan.instruction).toContain('"panels"');
+      if (budget >= 4000) expect(plan.instruction).toContain('"type":"slider"');
+      if (budget >= 10000 && structured) expect(plan.responseSchema).toBe(STRUCTURED_UI_SCHEMA);
+      const example = plan.instruction.match(/Example: (\{"type":"interactive".*?\]\}\})/)!;
+      const frame = '<ui>' + example[1] + '</ui>';
+      const stream = plan.createStream();
+      const response =
+        plan.responseSchema === STRUCTURED_UI_SCHEMA
+          ? JSON.stringify({ presentation: { kind: 'interactive', frame }, segments: [] })
+          : plan.responseSchema
+            ? JSON.stringify({ segments: [frame] })
+            : frame;
+      const pieces = [...response].flatMap((char) => stream.push(char)).concat(stream.finish());
+      expect(pieces).toHaveLength(1);
+      const piece = pieces[0]!;
+      if (piece.kind !== 'widget' || piece.block?.type !== 'interactive')
+        throw new Error('Missing tabs');
+      expect(piece.block.props.nodes[0]).toMatchObject({ layout: 'tabs' });
+      const text = widgetMarkdown({ ...piece.block, id: 'widget-0' });
+      expect(text).toContain('First visit');
+      expect(text).toContain('Reuse the copy');
+    }
+  },
+);
+
+it('streams an explainer without nested JSON and validates all panels', () => {
+  const panel = { label: 'Start', text: 'At rest' };
+  const presentation = {
+    kind: 'explainer',
+    title: 'Motion',
+    summary: 'Compare stages',
+    panels: [panel, { label: 'End', text: 'Moving' }],
+  };
+  const read = (opening: unknown) => {
+    const stream = createStructuredUiStream();
+    const raw = JSON.stringify({ presentation: opening, segments: [] });
+    return [...raw].flatMap((char) => stream.push(char)).concat(stream.finish());
+  };
+  expect(read(presentation)).toMatchObject([{ kind: 'widget', block: { type: 'interactive' } }]);
+  for (const invalid of [
+    { ...presentation, panels: [panel, panel] },
+    { ...presentation, action: 'send' },
+  ])
+    expect(read(invalid)).toEqual([{ kind: 'widget', block: null }]);
+});
+
+it('recovers a delayed map once and never fills in a missing tree', () => {
+  const map = {
+    type: 'map',
+    props: { title: 'Town', regions: [], markers: [{ label: 'A', lat: 1, lon: 2 }] },
+  };
+  const stream = createStructuredUiStream();
+  const raw = JSON.stringify({
+    presentation: { kind: 'map', frame: 'map' },
+    segments: ['Town', frame(map), frame(map)],
+  });
+  expect([...raw].flatMap((c) => stream.push(c)).concat(stream.finish())).toEqual([
+    { kind: 'text', text: 'Town' },
+    { kind: 'widget', block: map },
+  ]);
+  const truncated = createStructuredUiStream();
+  expect(truncated.push('{"presentation":{"kind":"diagram","frame":"tree"}   ')).toEqual([]);
+  expect(truncated.finish()).toEqual([{ kind: 'widget', block: null }]);
+});
+
+it('accepts a complete bare JSON frame only if the type and content validate', () => {
+  for (const kind of ['diagram', 'comparison']) {
+    const raw = JSON.stringify({
+      presentation: { kind, frame: JSON.stringify(table) },
+      segments: [],
+    });
+    expect(createStructuredUiStream().push(raw)).toEqual([
+      { kind: 'widget', block: kind === 'diagram' ? null : table },
+    ]);
+  }
+});
+
+it('accepts a complete primary with a leaked envelope delimiter but rejects trailing payloads', () => {
+  for (const suffix of ['"},', '"},extra']) {
+    const raw = JSON.stringify({
+      presentation: { kind: 'comparison', frame: frame(table) + suffix },
+      segments: [],
+    });
+    expect(createStructuredUiStream().push(raw)).toEqual([
+      { kind: 'widget', block: suffix.endsWith(',') ? table : null },
+    ]);
+  }
+  const stream = createStructuredUiStream();
+  const presentation = JSON.stringify({ kind: 'comparison', frame: frame(table) });
+  expect(stream.push(`{"presentation":${presentation}  `)).toEqual([
+    { kind: 'widget', block: table },
+  ]);
+  expect(stream.finish()).toEqual([]);
+});
+
+it('drops an echoed summary and malformed tab repeat only when the title and labels match', () => {
+  const props = {
+    title: 'Modes',
+    summary: 'Switch views.',
+    panels: [
+      { label: 'One', text: 'First' },
+      { label: 'Two', text: 'Second' },
+    ],
+  };
+  const broken = (title: string) =>
+    frame({ type: 'interactive', props: { ...props, title } }).replace('}}</ui>', '}</ui>');
+  const raw = JSON.stringify({
+    presentation: { kind: 'explainer', ...props },
+    segments: [props.summary, broken(props.title), broken('Other'), 'More detail.'],
+  });
+  expect(createStructuredUiStream().push(raw)).toMatchObject([
+    { kind: 'widget', block: { type: 'interactive' } },
+    { kind: 'widget', block: null },
+    { kind: 'text', text: 'More detail.' },
   ]);
 });

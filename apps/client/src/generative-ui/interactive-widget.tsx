@@ -75,6 +75,7 @@ export function InteractiveWidget({
         <WidgetBlock
           key={node.id}
           node={node}
+          section={node.type === 'group' && node.label === spec.title}
           groups={groups}
           fields={fields}
           values={values}

@@ -97,6 +97,15 @@ export function WidgetBlock({
       const navigation =
         node.layout === 'tabs' || node.layout === 'accordion' ? node.layout : undefined;
       const children = childrenWith(values, !!navigation);
+      // Static explainers use the same persisted schema as interactive tabs.
+      const explainer =
+        navigation === 'tabs' &&
+        section &&
+        fields.size === 0 &&
+        groups.get(node.id)?.every((panel) => {
+          const body = groups.get(panel.id);
+          return !panel.when && body?.length === 1 && body[0]?.type === 'text' && !body[0].when;
+        });
       return (
         <WidgetGroupLayout
           id={node.id}
@@ -106,7 +115,7 @@ export function WidgetBlock({
           {navigation && node.label ? (
             <WidgetSections
               label={node.label}
-              mode={navigation}
+              mode={explainer ? 'explainer' : navigation}
               panels={children.flatMap(({ id, label, content }) =>
                 label ? [{ id, label, content }] : [],
               )}

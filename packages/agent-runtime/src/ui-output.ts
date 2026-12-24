@@ -8,6 +8,7 @@ import {
 } from './structured-ui-stream.ts';
 import {
   COMPACT_UI_INSTRUCTION,
+  MINIMAL_UI_INSTRUCTION,
   createUiStream,
   IMAGE_SEARCH_UI_INSTRUCTION,
   UI_INSTRUCTION,
@@ -18,7 +19,7 @@ export function planUiOutput(
   supportsResponseSchema: boolean,
   offerImageSearch = false,
 ) {
-  const catalogs = [UI_INSTRUCTION, COMPACT_UI_INSTRUCTION].flatMap((base) =>
+  const catalogs = [UI_INSTRUCTION, COMPACT_UI_INSTRUCTION, MINIMAL_UI_INSTRUCTION].flatMap((base) =>
     offerImageSearch
       ? [
           { base, instruction: `${base} ${IMAGE_SEARCH_UI_INSTRUCTION}`, imageSearch: true },
@@ -28,7 +29,10 @@ export function planUiOutput(
   );
   for (const { base, instruction, imageSearch } of catalogs) {
     if (supportsResponseSchema) {
-      const full = base === UI_INSTRUCTION;
+      // Keep the presentation selector for the compact catalog whenever it fits.
+      const full = base !== MINIMAL_UI_INSTRUCTION &&
+        estimateTokens([`${instruction} ${STRUCTURED_UI_INSTRUCTION}`]) +
+          estimateTokens([STRUCTURED_UI_SCHEMA]) <= availableTokens;
       const responseSchema = full ? STRUCTURED_UI_SCHEMA : STRUCTURED_SEGMENTS_SCHEMA;
       const structured = `${instruction} ${full ? STRUCTURED_UI_INSTRUCTION : STRUCTURED_SEGMENTS_INSTRUCTION}`;
       const schemaTokens = estimateTokens([responseSchema]);

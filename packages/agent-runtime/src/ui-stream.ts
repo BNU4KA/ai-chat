@@ -17,25 +17,41 @@ const presentationSchema = z.discriminatedUnion('type', [
 
 export const IMAGE_SEARCH_UI_INSTRUCTION = [
   'When existing public images are requested or materially improve the answer, you may output one image_gallery frame. Use a short public search phrase; never include private information, conversation details, or URLs.',
+  'For a real geographic map, prefer a sourced map page. An image_gallery may supplement that link for existing public maps, but never treat an unverified preview as current. Never use vector shapes to invent geographic borders.',
   'Use a short public-subject search phrase with no URLs, credentials, private data, or references to attachments, email, or conversations. Do not claim that any image was found. For image creation use the existing tool instead.',
   `Gallery schema: ${JSON.stringify(z.toJSONSchema(modelGallerySchema))}`,
 ].join(' ');
 
+const MAP_INSTRUCTION = 'For geographic requests including follow-ups, show an interactive map when locations are known. Example: {"type":"map","props":{"title":"Portugal","regions":[{"code":"PT","label":"Portugal"}],"markers":[{"label":"Lisbon","lat":38.72,"lon":-9.14}]}}. Use 1–16 known markers (latitude ±85, longitude ±180) and/or 1–12 distinct regions (ISO alpha-2 countries or Ukrainian subdivisions UA-NN, never both UA and UA-NN). Do not invent coordinates. These are general reference boundaries only. Never shade an entire region to represent partial control. For changing boundaries provide a dated verified source link alongside a neutral locator map.';
+
 const UI_FRAME_INSTRUCTION = [
-  'Choose useful UI blocks based on the task, even when the user does not name a format. Prefer a comparison table for several options and criteria, or a code block for runnable examples. Use plain Markdown for answers where a block adds no value.',
-  'For a useful table, code example, calculator, checklist, simulation or diagram, you may output a standalone line',
-  '<ui>JSON</ui> (no indentation, no Markdown fence, escaped newlines inside JSON).',
-  'Mix these lines with ordinary Markdown. Keep each frame under 12,000 characters, do not duplicate blocks in prose, and put follow-up suggestions on a separate final line.',
+  'Choose by what the user needs to understand. For why/how questions show the mechanism through contrasting conditions or stages in interactive panels. For estimates with variable inputs give the answer at the supplied values and a working slider. Prefer simple controls over decorative charts. For hierarchies show a tree, for location relationships a map, and for side-by-side attributes a table. Do not make up inputs or evidence.',
+  'Default to one useful visual or interactive block for substantive explanations, decisions and comparisons, even without an explicit request. Answer the question in its summary or one short sentence. Let the block replace prose, including in short reply mode.',
+  'Use plain text for quick facts, greetings, translations, simple corrections, confirmations and explicit text-only requests. Respect the requested format. Skip redundant widgets and do not repeat an unchanged widget on follow-ups. No unsolicited exercises, quizzes or tasks.',
+  'Write each block on a standalone line <ui>JSON</ui> (no indentation or Markdown fence, escaped newlines, under 12,000 characters). Put citations in adjacent Markdown, follow-up suggestions on a separate final line.',
+].join(' ');
+
+const PANELS = 'For distinct scenarios or stages use this interactive shorthand with 2–5 uniquely labeled panels of plain text. Put the conclusion in summary and show a concrete consequence in each panel. Example: {"type":"interactive","props":{"title":"Cache","summary":"A cache saves repeated work.","panels":[{"label":"First visit","text":"Fetch the page and store a copy."},{"label":"Return visit","text":"Reuse the copy while it is fresh."}]}}';
+const SLIDER = 'For quantities or what-if questions let the user change a meaningful input and see the result. Use known data or clearly labeled illustrative assumptions. Example: {"type":"interactive","props":{"title":"Distance","summary":"At 60 km/h, distance grows with time.","state":[{"key":"hours","type":"number","min":1,"max":8,"initial":2}],"nodes":[{"id":"time","type":"slider","key":"hours","label":"Hours"},{"id":"result","type":"metric","label":"Distance","suffix":"km","value":[{"type":"read","key":"hours"},{"type":"literal","value":60},{"type":"op","op":"*"}]}]}}';
+const DIAGRAM = 'Show connections, processes and hierarchies with flow, sequence or tree diagrams. Example: {"type":"diagram","props":{"kind":"flow","title":"Delivery","nodes":[{"id":"a","label":"Order"},{"id":"b","label":"Dispatch"}],"edges":[{"from":"a","to":"b"}]}}';
+const TABLE_CODE = 'Compare criteria side by side: {"type":"comparison_table","props":{"headers":["Option","Value"],"rows":[["A","1"]]}}. Code: {"type":"code","props":{"language":"ts","source":"const n = 1;"}}.';
+
+// Keep a useful option even when prior turns leave very little context.
+export const MINIMAL_UI_INSTRUCTION = [
+  'Prefer one helpful block for explanations and comparisons. Keep quick facts and text-only requests plain. No tasks. Use one line <ui>JSON</ui> with citations outside.',
+  PANELS, TABLE_CODE,
+  'Map example: {"type":"map","props":{"title":"Paris","markers":[{"label":"Paris","lat":48.86,"lon":2.35}]}}. Only use known coordinates.',
 ].join(' ');
 
 export const COMPACT_UI_INSTRUCTION = [
-  UI_FRAME_INSTRUCTION,
-  'Use only these block shapes: {"type":"comparison_table","props":{"headers":["Option","Value"],"rows":[["A","1"]]}} and {"type":"code","props":{"language":"ts","source":"const n = 1;"}}. Use Markdown if another presentation is needed.',
+  UI_FRAME_INSTRUCTION, PANELS, SLIDER, DIAGRAM, MAP_INSTRUCTION, TABLE_CODE,
+  'Adapt these shapes to the actual question and language. Use only the illustrated block formats.',
 ].join(' ');
 
 export const UI_INSTRUCTION = [
   UI_FRAME_INSTRUCTION,
-  'Use an interactive calculator or simulation when varying inputs helps answer a what-if question; use a reactive chart when it reveals how the result changes. Offer a quiz or practice checklist only on explicit request. Do not add controls to static explanations. Define writable state first, then derived keys in dependency order. Parents must be earlier groups. Expressions are postfix: read a, read b, then op * means a times b. Keep the summary to one short sentence. For calculators use one slider per adjustable input, one result metric, and only the requested chart. Group related metrics in columns. Avoid repeating values in prose that become stale when controls change.',
+  MAP_INSTRUCTION,
+  'Use an interactive calculator or simulation when varying inputs helps answer a what-if question; use a reactive chart when it reveals how the result changes. Offer a quiz or practice checklist only on explicit request. Every control must change a visible result or reveal a meaningful alternative. Define writable state first, then derived keys in dependency order. Parents must be earlier groups. Expressions are postfix: read a, read b, then op * means a times b. Keep the summary to one short sentence. For calculators use one slider per adjustable input, one result metric, and no extra chart unless explicitly requested. Finish the calculator before any optional chart in a separate block. Group related metrics in columns. Avoid repeating values in prose that become stale when controls change.',
   'Use number_input for exact numeric entry. A choice node binds to a choice state field whose distinct numeric option values can be read by expressions; use labels for display.',
   'Use text_input with a text state field for a local draft; set maxLength and optionally multiline on the field. Read text with eq or length (UTF-16 units). Never request secrets. Text is not sent or persisted.',
   'Use choice appearance select for a dropdown, toggle appearance checkbox for a checkbox, and date_input bound to a date field with YYYY-MM-DD initial, min and max. Dates are local and do not schedule anything.',
@@ -50,6 +66,8 @@ export const UI_INSTRUCTION = [
   'Use repeat for at most 8 structured rows and one read-only template. Children reference repeat as parent and may read the keys listed in the same order as each row’s values. Optional where filters rows using those keys. Do not nest repeats or put controls inside them.',
   'Use a compact diagram when requested or when relationships are hard to convey in prose. Always include props.title. Use a single root and parent-to-child tree edges for hierarchies. Keep node labels short enough for a phone. Omit repeated edge labels for obvious hierarchy links. Do not restate a self-contained hierarchy in prose. If explaining it, a child reports to its parent, never the inverse. For example, show which roles manage which resources when defining a permission domain. Use architecture for components and boundaries, sequence for an ordered exchange, or flow for branching steps. Use short node names and label meaningful relationships. Describe details in prose instead of packing them into nodes. Declare nodes before edges, ordered by time for sequence.',
   `Block schemas: ${JSON.stringify(z.toJSONSchema(presentationSchema, { reused: 'ref' }))}`,
+  PANELS, SLIDER,
+  'Choose the presentation before writing. Prefer a working control for cause and effect, tabs for alternative scenarios, a diagram for relationships, a chart for trends, a table for criteria or a map for places. Adapt examples to the question and language. Use one focused block by default for these cases. Keep trivial answers plain.',
 ].join(' ');
 
 export type UiPiece = { kind: 'text'; text: string } | { kind: 'widget'; block: ModelUiBlock | null };
@@ -62,6 +80,19 @@ export function decodeUiFrame(frame: string): ModelUiBlock | null {
     // Supply only a display heading. The full graph must still pass schema and edge validation.
     if (value?.type === 'diagram' && value.props?.kind === 'tree' && value.props.title === undefined)
       value.props.title = 'Diagram';
+    // Models often give constant chart coordinates as numbers instead of postfix literals.
+    // Normalize only numeric data fields, then validate the entire original widget.
+    if (value?.type === 'interactive' && Array.isArray(value.props?.nodes)) {
+      for (const node of value.props.nodes) {
+        if (node?.type !== 'chart' || !Array.isArray(node.points)) continue;
+        for (const point of node.points) {
+          for (const key of ['x', 'value']) {
+            if (typeof point?.[key] === 'number')
+              point[key] = [{ type: 'literal', value: point[key] }];
+          }
+        }
+      }
+    }
     return parseModelUiBlock(value);
   } catch {
     return null;

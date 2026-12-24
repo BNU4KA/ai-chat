@@ -187,6 +187,7 @@ await boss.work('run.execute', { localConcurrency: 4 }, async (jobs) => {
             const generated = await generateOpenRouterImage({
               apiKey: key.apiKey,
               model: chosen.id,
+              imageOnly: chosen.image_only,
               prompt,
               signal,
             });

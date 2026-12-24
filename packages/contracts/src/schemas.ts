@@ -111,6 +111,7 @@ export const modelSchema = z.object({
   supports_tools: z.boolean(),
   supports_images: z.boolean().default(false),
   supports_image_output: z.boolean().optional().default(false),
+  image_only: z.boolean().optional(),
   max_output_tokens: z.number().int().nullable().optional(),
   input_price_per_million_usd: z.string().nullable(),
   output_price_per_million_usd: z.string().nullable(),

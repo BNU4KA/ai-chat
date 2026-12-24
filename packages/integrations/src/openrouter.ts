@@ -41,6 +41,7 @@ type CatalogModel = {
   supports_tools: boolean;
   supports_images: boolean;
   supports_image_output: boolean;
+  image_only: boolean;
   max_output_tokens: number | null;
   input_price_per_million_usd: string | null;
   output_price_per_million_usd: string | null;
@@ -82,6 +83,10 @@ export async function fetchModelCatalog(
         Array.isArray(arch.input_modalities) && arch.input_modalities.includes('image'),
       supports_image_output:
         Array.isArray(arch.output_modalities) && arch.output_modalities.includes('image'),
+      image_only:
+        Array.isArray(arch.output_modalities) &&
+        arch.output_modalities.includes('image') &&
+        !arch.output_modalities.includes('text'),
       max_output_tokens:
         typeof (model.top_provider as { max_completion_tokens?: number })?.max_completion_tokens ===
         'number'
@@ -301,10 +306,12 @@ export async function generateOpenRouterImage(
     apiKey: string;
     model: string;
     prompt: string;
+    imageOnly?: boolean;
     signal?: AbortSignal;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ bytes: Uint8Array; mime: string; costUsd: string | null }> {
+  if (input.imageOnly) return requestImage(input, fetchImpl);
   const signal = input.signal
     ? AbortSignal.any([input.signal, AbortSignal.timeout(LIMITS.modelTimeoutMs)])
     : AbortSignal.timeout(LIMITS.modelTimeoutMs);
@@ -392,10 +399,21 @@ export async function editOpenRouterImage(
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ bytes: Uint8Array; mime: string; costUsd: string | null }> {
+  return requestImage(input, fetchImpl);
+}
+
+async function requestImage(
+  input: Omit<Parameters<typeof editOpenRouterImage>[0], 'reference'> & {
+    reference?: { bytes: Uint8Array; mime: string };
+  },
+  fetchImpl: typeof fetch,
+) {
   const signal = input.signal
     ? AbortSignal.any([input.signal, AbortSignal.timeout(LIMITS.modelTimeoutMs)])
     : AbortSignal.timeout(LIMITS.modelTimeoutMs);
-  const reference = `data:${input.reference.mime};base64,${Buffer.from(input.reference.bytes).toString('base64')}`;
+  const reference = input.reference
+    ? `data:${input.reference.mime};base64,${Buffer.from(input.reference.bytes).toString('base64')}`
+    : undefined;
   const response = await fetchImpl(`${OPENROUTER}/images`, {
     method: 'POST',
     headers: {
@@ -407,11 +425,12 @@ export async function editOpenRouterImage(
       model: input.model,
       prompt: input.prompt,
       n: 1,
-      input_references: [{ type: 'image_url', image_url: { url: reference } }],
+      response_format: 'b64_json',
+      ...(reference ? { input_references: [{ type: 'image_url', image_url: { url: reference } }] } : {}),
     }),
   });
   if (!response.ok) {
-    throw Object.assign(new Error('Image editing failed'), { code: providerCode(response.status) });
+    throw Object.assign(new Error(reference ? 'Image editing failed' : 'Image generation failed'), { code: providerCode(response.status) });
   }
   const body = (await response.json()) as {
     usage?: { cost?: number };

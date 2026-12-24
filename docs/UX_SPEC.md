@@ -23,7 +23,9 @@ and vertical selection on hold. Keep discrete choices for keyboards and assistiv
 technology. Respect reduced motion and preserve existing draft and approval behavior.
 
 Desktop >= 1024 px: 260 px history sidebar that collapses to a 60 px icon rail, flexible main
-area, chat column max-width 800 px. On web it starts collapsed and expands over the chat on
+area, centered chat column using 60% of the remaining width with an 876 px minimum.
+When space is limited, keep 16 px gutters on both sides and let the column shrink.
+On web the sidebar starts collapsed and expands over the chat on
 mouse hover, without shifting content. It collapses when the pointer leaves, except while
 search is focused. The menu toggle pins/unpins the expanded sidebar. Width changes use a 180 ms eased
 transition, disabled when the web user prefers reduced motion.
@@ -229,7 +231,7 @@ and pause non-essential motion while the app is hidden.
 
 ### Review corrections — 2026-12-24
 
-The desktop composer uses up to 760 px inside the message column. Expanded editing
+The desktop composer shares the message column width and alignment. Expanded editing
 grows to 480 px before scrolling. While settings save, wait before submitting the next turn.
 Show the default effort when the selected model does not advertise the saved level.
 Preserve slow upward scrolling during streaming. A late upload stays in its original chat.
@@ -249,7 +251,7 @@ The conversation menu opens Work tools. The work-tools sidebar closes with its o
 control, Escape, or Back. Chat Work tools exposes project
 membership, reviewed context boundaries, documents, workflow starters, research, run budgets
 and primary-calendar meeting suggestions. Selection actions prepare drafts without submitting.
-Original chats and document versions remain available. Source citations open saved evidence;
+Original chats and document versions remain available. Each citation opens its saved URL, owned document or file directly.
 PDF links use actual stored page references. Scheduled results use in-app notices; background
 push outside the application is not claimed. Export is Markdown or escaped standalone HTML.
 

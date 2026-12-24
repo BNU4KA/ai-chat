@@ -1,3 +1,4 @@
+import { mapCodes } from './map-codes.ts';
 import { z } from 'zod';
 import { diagramWidgetSchema, validateDiagram } from './ui-diagram.ts';
 import { galleryWidgetSchema, modelGallerySchema } from './ui-media.ts';
@@ -65,12 +66,36 @@ const fileTree = z
   })
   .strict();
 
+const mapLabel = z.string().trim().min(1).max(90).refine(
+  (text) => safeText(text) && !displayControl.test(text) && !/[\r\n\t]/.test(text),
+);
+const mapWidget = z.strictObject({
+  type: z.literal('map'),
+  props: z.strictObject({
+    title: mapLabel,
+    markers: z.array(z.strictObject({
+      label: mapLabel,
+      lat: z.number().min(-85).max(85),
+      lon: z.number().min(-180).max(180),
+    })).max(16).default([]),
+    regions: z.array(z.strictObject({
+      label: mapLabel,
+      code: z.string().regex(/^[A-Z]{2}(-[0-9]{2})?$/).refine((code) => mapCodes.has(code)),
+    })).max(12).default([]),
+  }).refine(({ regions, markers }) =>
+    regions.length + markers.length > 0 &&
+    new Set(regions.map((r) => r.code)).size === regions.length &&
+    !(regions.some((r) => r.code === 'UA') && regions.some((r) => r.code.startsWith('UA-'))),
+  ),
+});
+
 export const modelUiBlockSchema = z.discriminatedUnion('type', [
   table,
   code,
   developer,
   fileTree,
   interactiveWidgetSchema,
+  mapWidget,
   diagramWidgetSchema,
   modelGallerySchema,
 ]);
@@ -84,6 +109,7 @@ export const uiWidgetSchema = z.discriminatedUnion('type', [
   developer.extend({ id }),
   fileTree.extend({ id }),
   interactiveWidgetSchema.extend({ id }),
+  mapWidget.extend({ id }),
   diagramWidgetSchema.extend({ id }),
   galleryWidgetSchema.extend({ id }),
   z.object({ id, type: z.literal('unavailable'), props: z.object({}).strict() }).strict(),
@@ -271,10 +297,41 @@ function quizWidget(value: unknown): unknown | null {
   };
 }
 
+// A short model-only form for explanations. Clients receive ordinary, validated tabs.
+const panelText = (max: number) => z.string().trim().min(1).max(max)
+  .refine((text) => safeText(text) && !displayControl.test(text));
+const explainer = z.strictObject({
+  type: z.literal('interactive'),
+  props: z.strictObject({
+    title: panelText(90),
+    summary: panelText(240),
+    panels: z.array(z.strictObject({ label: panelText(40), text: panelText(320) })).min(2).max(5),
+  }),
+});
+
+function expandPanels(value: unknown) {
+  const result = explainer.safeParse(value);
+  if (!result.success) return value;
+  const { title, summary, panels } = result.data.props;
+  return {
+    type: 'interactive',
+    props: {
+      title, summary, state: [],
+      nodes: [
+        { id: 'views', type: 'group', layout: 'tabs', label: title },
+        ...panels.flatMap(({ label, text }, i) => [
+          { id: `panel${i}`, type: 'group', parent: 'views', label },
+          { id: `body${i}`, type: 'text', parent: `panel${i}`, text },
+        ]),
+      ],
+    },
+  };
+}
+
 export function parseModelUiBlock(value: unknown): ModelUiBlock | null {
   const quiz = quizWidget(value);
   if (quiz) return parseModelUiBlock(quiz);
-  const parsed = modelUiBlockSchema.safeParse(value);
+  const parsed = modelUiBlockSchema.safeParse(expandPanels(value));
   if (!parsed.success) return null;
   const block = parsed.data;
   if (
@@ -352,9 +409,32 @@ function fencedSource(language: string, source: string): string {
 
 export function widgetMarkdown(block: UiWidget): string {
   if (block.type === 'unavailable') return 'Interactive block unavailable.';
+  if (block.type === 'map') {
+    const { title, markers, regions } = block.props;
+    return [
+      literalCell(title), '',
+      ...regions.map((r) => `- ${literalCell(r.label)} (${r.code})`),
+      ...markers.map((m) => `- ${literalCell(m.label)} (${m.lat}, ${m.lon})`),
+    ].join('\n');
+  }
   if (block.type === 'image_gallery') return `Image gallery: ${literalCell(block.props.title)}`;
-  if (block.type === 'interactive')
-    return `${literalCell(block.props.title)}\n\n${literalCell(block.props.summary)}`;
+  if (block.type === 'interactive') {
+    const { title, summary, nodes, state } = block.props;
+    const lines = [literalCell(title), literalCell(summary)];
+    // Preserve every static tab for follow-up questions, copy and export.
+    // Never project hidden conditional content such as quiz answers.
+    const root = nodes[0];
+    if (!state.length && root?.type === 'group' && root.layout === 'tabs' && !root.when) {
+      for (const panel of nodes) {
+        if (panel.type !== 'group' || panel.parent !== root.id || panel.when || !panel.label) continue;
+        for (const child of nodes) {
+          if (child.type === 'text' && child.parent === panel.id && !child.when)
+            lines.push(`${literalCell(panel.label)} — ${literalCell(child.text)}`);
+        }
+      }
+    }
+    return lines.join('\n\n');
+  }
   if (block.type === 'diagram') {
     if (block.props.kind === 'vector')
       return `${literalCell(block.props.title)}\n\n${literalCell(block.props.description)}`;

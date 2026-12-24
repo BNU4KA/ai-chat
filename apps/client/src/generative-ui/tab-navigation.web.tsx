@@ -18,7 +18,8 @@ const button: CSSProperties = {
   border: '1px solid',
   borderRadius: ui.radius.pill,
   paddingInline: 10,
-  font: 'inherit',
+  fontFamily: 'system-ui, sans-serif',
+  fontSize: ui.type.label,
   cursor: 'pointer',
 };
 
