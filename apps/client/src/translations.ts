@@ -461,6 +461,8 @@ export const russian: Record<string, string> = {
     'Результат не подтверждён. Проверьте сервис перед повторной попыткой.',
   Sources: 'Источники',
   'Jump to latest ↓': 'К последним сообщениям ↓',
+  'Short replies': 'Короткие ответы',
+  'Ask for details when you need them.': 'Подробности — по вашей просьбе.',
   'Tools & conversation': 'Инструменты и разговор',
   'Conversation files': 'Файлы разговора',
   'Chat actions': 'Действия с чатом',

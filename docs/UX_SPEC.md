@@ -267,3 +267,10 @@ When editing a proposal, show full preview values but send only fields explicitl
 the edit baseline, preserving absent PATCH fields and untouched recipient names. Clearing an
 existing recipient list is explicit; untouched optional attendees/description are never emptied.
 Saving still invalidates the old approval and requires review/confirmation of the new preview.
+
+### Short replies
+
+Tools & conversation starts with a Short replies switch. It defaults on in new
+and existing chats. Before the first message the selection applies to the chat
+being created. The saved setting belongs to that conversation and is inherited
+when branching. Users can request details for a single answer without changing it.

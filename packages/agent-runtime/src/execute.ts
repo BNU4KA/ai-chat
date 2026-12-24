@@ -54,12 +54,19 @@ function pinnedRunKey(row: Record<string, unknown>) {
   };
 }
 
+const SHORT_REPLIES = [
+  'Answer briefly, precisely and unambiguously. Lead with the direct answer, then give only essential details.',
+  'Use one idea per sentence. If one word is enough, use one word. Skip introductions, repetition and closing summaries.',
+  'Choose one limit for the entire visible answer, in any language. Do not announce the limit.',
+  'For a factual lookup, give only the requested fact in 1–10 words.',
+  'For a simple explanation, use 1–3 short sentences. Stop once the question is answered. Omit extra examples and background.',
+  'For a complex question, use at most 60 words. Prioritize the conclusion and decisive reasons.',
+  'If the user explicitly asks for more detail, ignore these length limits and explain fully, including any requested examples. Follow any explicit length or format request.',
+  'Keep requested deliverables complete. Preserve essential caveats, citations, and required confirmations.',
+].join(' ');
+
 const SYSTEM = [
-  'You are a concise, practical assistant.',
-  'Answer directly and concretely with specific facts, steps, numbers, or examples.',
-  'Skip filler intros, pleasantries, and generic wrap-ups.',
-  'Default length is short: at most 3 sentences or 5 bullet points, roughly 120 words in total. No headings, tables, or long lists unless the user asks for them.',
-  'Give a longer answer only when the user asks for detail, code, or a comparison; then stay as compact as the task allows.',
+  'You are a practical assistant. Answer directly and concretely.',
   'If key information is missing, state what is missing or ask 1-2 short specific questions.',
   'Match the language of the conversation content. If a message is an English instruction about existing chat or a passage, still answer in the language of that chat or passage unless the user explicitly asks for another language.',
   'If the user explicitly asks to generate/draw/create an image or photo, call generate_image immediately with a clear visual prompt.',
@@ -91,8 +98,8 @@ function checkpointOf(value: unknown): Checkpoint {
   };
 }
 
-export function prepSystemText(): string {
-  return SYSTEM;
+export function prepSystemText(shortReplies = true): string {
+  return shortReplies ? `${SYSTEM}\n${SHORT_REPLIES}` : SYSTEM;
 }
 
 export async function executeRun(runId: string, deps: AgentDeps): Promise<void> {
@@ -313,6 +320,7 @@ async function executeClaimedRun(
       supportsTools?: boolean;
       supportsResponseSchema?: boolean;
       generativeUi?: boolean;
+      shortReplies?: boolean;
     };
     const tools = offeredTools(groups, deps.ports, meta.supportsTools);
     const contextLength = Number(meta.contextLength ?? 32000);
@@ -324,7 +332,8 @@ async function executeClaimedRun(
         Math.floor(contextLength / 2),
       ),
     );
-    let messages = [{ role: 'system', content: SYSTEM }, ...checkpoint.thread];
+    const system = prepSystemText(meta.shortReplies);
+    let messages = [{ role: 'system', content: system }, ...checkpoint.thread];
     try {
       if (deps.prepareMessages)
         messages = await deps.prepareMessages(
@@ -378,14 +387,14 @@ async function executeClaimedRun(
       return;
     }
     const uiOutput =
-      meta.generativeUi && (messages[0] as { content?: unknown } | undefined)?.content === SYSTEM
+      meta.generativeUi && (messages[0] as { content?: unknown } | undefined)?.content === system
         ? planUiOutput(
             availableTokens,
             meta.supportsResponseSchema === true && deps.model.supportsResponseSchema === true,
             imageSearch,
           )
         : undefined;
-    if (uiOutput) messages[0] = { role: 'system', content: `${SYSTEM}\n${uiOutput.instruction}` };
+    if (uiOutput) messages[0] = { role: 'system', content: `${system}\n${uiOutput.instruction}` };
     const projected = estimateCost(
       estimateTokens(messages) + toolTokens + (uiOutput?.schemaTokens ?? 0),
       maxOutput,

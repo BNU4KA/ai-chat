@@ -2464,3 +2464,41 @@ passed 78 tests on disposable PostgreSQL 17. The server was then stopped.
 `EXPO_OFFLINE=1 ./node_modules/.bin/playwright test e2e/chat.spec.ts --workers=2 --output=/tmp/merge-web`
 passed all 112 desktop and mobile-web Chrome tests. Next T13 installed-device
 verification. No live OAuth, remote migration or production deployment in this integration.
+
+## 2026-12-24 — T13 short replies
+
+Added a default-on Short replies switch to Tools & conversation. Each conversation
+stores the preference, including creation before first send and branch copies.
+The worker uses the run snapshot for concise, direct answers with detail on
+explicit request. Turning it off removes the previous general length restriction.
+
+Verified on macOS with Node 26.13.0 and pnpm 12.18.0. `pnpm typecheck`,
+`pnpm lint`, `git diff --check` and `pnpm test` passed (169 tests).
+`DATABASE_URL=postgres://scratch@127.0.0.1:56437/postgres pnpm test:integration`
+passed 79 tests on disposable PostgreSQL 17, including the actual system messages
+sent to a scripted model on initial send, retry and edit. Stopped the test server.
+`EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 -g 'short replies|sidebar row menu|pending effort' --output=/tmp/brief-web`
+passed 8 cases. Inspected English light and Russian dark desktop and mobile-web
+screenshots. Next T13 installed-device checks and T19 live model sampling.
+Apply 0021_short_replies.sql via `pnpm migrate` before updating the API, worker
+and client. No remote migration, live model calls or deployment in this task.
+
+## 2026-12-24 — T13 / T19 short reply calibration
+
+Added the three length targets and explicit override to the enabled prompt only.
+On macOS, Node 26.13.0 and pnpm 12.18.0, `pnpm typecheck`, `pnpm lint`,
+`pnpm test` (170 passed), `git diff --check` and
+`DATABASE_URL=postgres://scratch@127.0.0.1:56437/postgres pnpm test:integration`
+(79 passed) succeeded. Stopped the temporary PostgreSQL 17 server.
+
+Live check via `node --input-type=module -e` with the project OpenRouter adapter,
+Generative UI enabled, no tools or history, and an ephemeral test key. Repeated
+the previous four Russian prompts on anthropic/claude-haiku-5.5 and
+deepseek/deepseek-v4.1-flash-1214 against saved enabled-mode samples. Total
+words for six ordinary answers fell from 300 to 126. Explicit detail changed
+from 199 to 203 and 405 to 407 words. An additional offline note sync question
+used both prompt versions on both models. Claude went from 168 to 51 words.
+DeepSeek went from 265 (text projection including a table, invalid block omitted)
+to 61. The model exceeded the target by one word and overstated a scattering
+ratio in a different answer. One sample per condition, 12 new requests,
+estimated USD 0.0158. No remote migration or deploy. Next T13 device checks.

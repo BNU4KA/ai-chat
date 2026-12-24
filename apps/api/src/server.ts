@@ -314,6 +314,7 @@ export function buildServer(): FastifyInstance {
     const created = await createConversation(request.ownerId, {
       modelId: body.model_id,
       enabledTools: body.enabled_tools ?? defaultTools(),
+      shortReplies: body.short_replies,
     });
     reply.status(201);
     return { data: created };
@@ -346,6 +347,7 @@ export function buildServer(): FastifyInstance {
         title: body.title,
         modelId: body.model_id,
         enabledTools: body.enabled_tools,
+        shortReplies: body.short_replies,
         reasoningEffort: body.reasoning_effort,
         projectId:body.project_id, researchMode:body.research_mode,budgetUsd:body.budget_usd,
       }),

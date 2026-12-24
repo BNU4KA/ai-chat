@@ -32,7 +32,7 @@ with Retry-After. Client retries the same key after network uncertainty, never a
 type ToolGroup = 'web' | 'files' | 'gmail' | 'calendar';
 type RunStatus = 'queued' | 'running' | 'waiting_approval' | 'completed' | 'cancelled' | 'failed';
 type Conversation = {
-  id: string; title: string; model_id: string | null; enabled_tools: ToolGroup[];
+  id: string; title: string; model_id: string | null; enabled_tools: ToolGroup[]; short_replies: boolean;
   version: number; created_at: string; updated_at: string;
 };
 type Message = {
@@ -82,9 +82,9 @@ integration DTOs must expose only the safe columns listed below; lock them as fi
 | DELETE /admin/users/:id | — | 202 account purge scheduled; cannot delete the caller |
 | GET /models | search?, tools_required? | 200 paginated normalized catalog plus cache metadata |
 | GET /conversations | query?, limit?, cursor? | 200 collection |
-| POST /conversations | {model_id?:string,enabled_tools?:ToolGroup[]} | 201 Conversation |
+| POST /conversations | {model_id?:string,enabled_tools?:ToolGroup[],short_replies?:boolean} | 201 Conversation |
 | GET /conversations/:id | — | 200 Conversation |
-| PATCH /conversations/:id | {title?:string,model_id?:string,enabled_tools?:ToolGroup[]} | 200 Conversation |
+| PATCH /conversations/:id | {title?:string,model_id?:string,enabled_tools?:ToolGroup[],short_replies?:boolean} | 200 Conversation |
 | DELETE /conversations/:id | — | 202 {deletion_status:'scheduled'} |
 | GET /conversations/:id/messages | limit?, cursor? | 200 Message collection with attachment metadata |
 | POST /conversations/:id/messages | {client_message_id:uuid,text:string,file_ids:uuid[]} | 202 {message:Message,run:Run} |

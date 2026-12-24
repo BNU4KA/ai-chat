@@ -127,6 +127,7 @@ export const conversationSchema = z.object({
   context_note: z.string().optional(),
   context_through_seq: z.string().optional(),
   research_mode: z.boolean().optional(),
+  short_replies: z.boolean().optional(),
   budget_usd: z.string().nullable().optional(),
   model_id: z.string().nullable(),
   enabled_tools: z.array(toolGroup),
@@ -142,6 +143,7 @@ export const createConversationSchema = z
   .object({
     model_id: z.string().min(1).max(200).default('anthropic/claude-haiku-5.5'),
     enabled_tools: z.array(toolGroup).optional(),
+    short_replies: z.boolean().optional(),
   })
   .strict();
 
@@ -158,6 +160,7 @@ export const conversationPatchSchema = z
       .optional(),
     model_id: z.string().min(1).max(200).nullable().optional(),
     enabled_tools: z.array(toolGroup).optional(),
+    short_replies: z.boolean().optional(),
     reasoning_effort: reasoningEffort.nullable().optional(),
   })
   .strict();

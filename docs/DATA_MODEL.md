@@ -150,3 +150,6 @@ reviewed draft version, attaches the file and uploads it with a bounded timeout.
 An upload failure rolls the transaction back. A competing writer cannot publish
 another file from the same version. Conversation deletion clears cached message
 replays in the same transaction as the soft delete.
+
+Migration 0021_short_replies.sql adds conversations.short_replies, a non-null
+boolean defaulting to true. Apply before updating the API and worker.

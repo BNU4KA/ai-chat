@@ -280,8 +280,8 @@ export async function branchConversation(owner: string, messageId: string, text:
     const chat = await owned(tx, 'conversations', String(m.conversation_id));
     const id = randomUUID();
     await tx.query(
-      `insert into conversations(id,owner_id,title,title_source,model_id,enabled_tools,project_id,research_mode,budget_usd)
- values($1,$2,$3,'manual',$4,$5,$6,$7,$8)`,
+      `insert into conversations(id,owner_id,title,title_source,model_id,enabled_tools,project_id,research_mode,budget_usd,short_replies)
+ values($1,$2,$3,'manual',$4,$5,$6,$7,$8,$9)`,
       [
         id,
         owner,
@@ -291,6 +291,7 @@ export async function branchConversation(owner: string, messageId: string, text:
         chat.project_id,
         chat.research_mode,
         chat.budget_usd,
+        chat.short_replies,
       ],
     );
     await tx.query(

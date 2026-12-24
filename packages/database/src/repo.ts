@@ -507,6 +507,7 @@ function conversationFrom(row: Row) {
     context_note: String(row.context_note ?? ''),
     context_through_seq: String(row.context_through_seq ?? 0),
     research_mode: Boolean(row.research_mode),
+    short_replies: row.short_replies !== false,
     budget_usd: row.budget_usd == null ? null : String(row.budget_usd),
     model_id: (row.model_id as string | null) ?? null,
     enabled_tools: (row.enabled_tools as ToolGroup[]) ?? [],
@@ -537,13 +538,13 @@ async function loadConversation(tx: Tx, id: string) {
 
 export async function createConversation(
   ownerId: string,
-  input: { modelId: string | null; enabledTools: ToolGroup[] },
+  input: { modelId: string | null; enabledTools: ToolGroup[]; shortReplies?: boolean },
 ): Promise<ReturnType<typeof conversationFrom>> {
   return withOwner(ownerId, async (tx) => {
     const inserted = await tx.query(
-      `insert into conversations (owner_id, title, title_source, model_id, enabled_tools)
-       values ($1, 'New chat', 'auto', $2, $3) returning *`,
-      [ownerId, input.modelId, input.enabledTools],
+      `insert into conversations (owner_id, title, title_source, model_id, enabled_tools, short_replies)
+       values ($1, 'New chat', 'auto', $2, $3, $4) returning *`,
+      [ownerId, input.modelId, input.enabledTools, input.shortReplies ?? true],
     );
     return conversationFrom(inserted.rows[0] as Row);
   });
@@ -666,6 +667,7 @@ export async function updateConversation(
     enabledTools?: ToolGroup[];
     projectId?: string | null;
     researchMode?: boolean;
+    shortReplies?: boolean;
     budgetUsd?: string | null;
     reasoningEffort?: 'low' | 'medium' | 'high' | null;
   },
@@ -699,7 +701,7 @@ export async function updateConversation(
          title_source = case when $3::bool then 'manual' else title_source end,
          model_id = $4,
          enabled_tools = $5, project_id=$6, research_mode=$7,budget_usd=$8,
-         reasoning_effort = $9,
+         reasoning_effort = $9, short_replies = $10,
          version = version + 1,
          updated_at = now()
        where id = $1 returning *`,
@@ -713,6 +715,7 @@ export async function updateConversation(
         patch.researchMode ?? row.research_mode,
         patch.budgetUsd === undefined ? row.budget_usd : patch.budgetUsd,
         patch.reasoningEffort === undefined ? row.reasoning_effort : patch.reasoningEffort,
+        patch.shortReplies ?? row.short_replies,
       ],
     );
     return loadConversation(tx, id);
@@ -1096,6 +1099,7 @@ export async function createMessageRun(
           budgetUsd: chat.budget_usd,
           reasoningEffort: selectedEffort(chat, input.reasoningEfforts),
           researchMode: chat.research_mode,
+          shortReplies: chat.short_replies,
           generativeUi,
           keySource: runKey.source,
           managedKeyId: runKey.managedKeyId,
@@ -1562,6 +1566,7 @@ async function startAttempt(
         reasoningEffort: selectedEffort(chat, reasoningEfforts),
         budgetUsd: chat.budget_usd,
         researchMode: chat.research_mode,
+        shortReplies: chat.short_replies,
         generativeUi,
         keySource: runKey.source,
         managedKeyId: runKey.managedKeyId,

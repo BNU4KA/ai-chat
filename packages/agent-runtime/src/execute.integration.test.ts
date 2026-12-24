@@ -24,6 +24,9 @@ import {
   saveOpenRouter,
   seal,
   updateProfile,
+  updateConversation,
+  retryMessage,
+  editMessage,
   withOwner,
 } from '@ai-chat/database';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -902,4 +905,45 @@ it('resumes a read interrupted after insertion without duplicating its tool-call
   expect(reads).toBe(2);
   expect(snap.tool_calls).toHaveLength(1);
   expect(snap.run.status).toBe('completed');
+});
+
+it('freezes reply style at submission and takes a fresh snapshot on retry and edit', async () => {
+  const owner = randomUUID();
+  await ensureProfile(owner, { displayName: 'Style', avatarUrl: null, timezone: 'UTC' });
+  const key = 'synthetic-style';
+  const sealed = seal(loadKeyring(process.env.ENCRYPTION_KEYS), key, credentialAad(owner, 'openrouter', 1));
+  await saveOpenRouter(owner, 0, { ...sealed, lastFour: lastFour(key) });
+  const chat = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
+  const meta = { contextLength: 100_000 };
+  const sent = await createMessageRun(owner, chat.id, randomUUID(), {
+    ...meta, clientMessageId: randomUUID(), text: 'Explain in detail', fileIds: [],
+  });
+  const change = async (shortReplies: boolean) => {
+    const current = await getConversation(owner, chat.id);
+    await updateConversation(owner, chat.id, current.version, { shortReplies });
+  };
+  const prompts: string[] = [];
+  async function run(id: string) {
+    await executeRun(id, {
+      now: () => new Date(), ports: {}, loadKey: async () => ({ version: 1, apiKey: key }),
+      model: {
+        async complete(request) {
+          prompts.push(String((request.messages[0] as { content: string }).content));
+          return scriptedModel([{ text: 'Done.' }]).complete(request);
+        },
+      },
+    });
+    expect((await getSnapshot(owner, id)).run.status).toBe('completed');
+  }
+  const user = sent.body.run.user_message_id;
+  await change(false);
+  await run(sent.body.run.id);
+  const retry = await retryMessage(owner, user, randomUUID(), 'retry-style', meta);
+  await run((retry.body as { run: { id: string } }).run.id);
+  await change(true);
+  const edit = await editMessage(owner, user, 'Revised', randomUUID(), 'edit-style', meta);
+  await run((edit.body as { run: { id: string } }).run.id);
+  expect(prompts.map((prompt) => prompt.includes('If one word is enough'))).toEqual([true, false, true]);
+  expect(prompts[0]).toContain('explicitly asks for more detail');
+  for (const prompt of prompts) expect(prompt).toContain('Block schemas:');
 });

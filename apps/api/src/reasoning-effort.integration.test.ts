@@ -61,14 +61,22 @@ it('stores a per-conversation effort, rejects unknown values, and snapshots only
       reasoning_effort?: string | null;
     };
     expect(conversation.reasoning_effort ?? null).toBeNull();
+    expect(created.json().data.short_replies).toBe(true);
+    const optedOut = await app.inject({
+      method: 'POST', url: '/v1/conversations', headers, payload: { short_replies: false },
+    });
+    expect(optedOut.json().data.short_replies).toBe(false);
 
     const saved = await app.inject({
       method: 'PATCH',
       url: `/v1/conversations/${conversation.id}`,
       headers: { ...headers, 'if-match': `"${conversation.version}"` },
-      payload: { reasoning_effort: 'high' },
+      payload: { reasoning_effort: 'high', short_replies: false },
     });
     expect(saved.statusCode).toBe(200);
+    expect(saved.json().data.short_replies).toBe(false);
+    const reopened = await app.inject({ method: 'GET', url: `/v1/conversations/${conversation.id}`, headers });
+    expect(reopened.json().data.short_replies).toBe(false);
     expect(saved.json().data.reasoning_effort).toBe('high');
 
     const invalid = await app.inject({

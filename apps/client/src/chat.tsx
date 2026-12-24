@@ -86,7 +86,7 @@ import { Attachment } from './attachment';
 import { ComposerFrame } from './composer-frame';
 import { GreetingName } from './greeting-name';
 import { ChatThreadSkeleton, FoolSpinner } from './fool-spinner';
-import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
+import { ChatGptIcon } from './chatgpt-icons';
 import { haptic } from './motion';
 import { ReasoningEffortButton } from './reasoning-effort';
 import { MessageRow } from './message-row';
@@ -138,13 +138,13 @@ function draftFromTool(tool: { name: string; safe_result?: unknown }) {
   return { id: data.draft_id, title: data.title, format: String(data.format ?? 'docx') };
 }
 
-type Group = 'web' | 'files' | 'gmail' | 'calendar';
-const groupLabels: Record<Group, string> = {
-  web: 'Web research',
-  files: 'Photos & files',
-  gmail: 'Gmail',
-  calendar: 'Google Calendar',
-};
+const conversationSwitches = [
+  { key: 'short_replies', label: 'Short replies', icon: 'summary' },
+  { key: 'web', label: 'Web research', icon: 'globe' },
+  { key: 'files', label: 'Photos & files', icon: 'paperclip' },
+  { key: 'gmail', label: 'Gmail', icon: 'edit' },
+  { key: 'calendar', label: 'Google Calendar', icon: 'scheduled' },
+] as const;
 const KNOWN_TOOLS = new Set<string>(ALL_TOOLS);
 const LANGUAGE_HINT =
   'Respond in the same language as the conversation so far (not the language of this instruction).';
@@ -262,6 +262,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [passageOpenId, setPassageOpenId] = useState<string | null>(null);
   const draftRef = useRef('');
   const draftSlot = useRef(activeId ?? 'home');
+  const [homeShortReplies, setHomeShortReplies] = useState(true);
   const [homeTools, setHomeTools] = useState<Conversation['enabled_tools'] | null>(null);
   const [localFiles, setLocalFiles] = useState<HeldFile[]>([]);
   const composerInput = useRef<ComposerHandle>(null);
@@ -563,6 +564,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         '/v1/conversations',
         json('POST', {
           model_id: homeModel,
+          short_replies: homeShortReplies,
           ...(homeTools ? { enabled_tools: homeTools } : {}),
         }),
       );
@@ -596,6 +598,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (owner) writeComposerDraft(owner, 'home', '');
     if (owner) writeRetryAttachments(owner, 'home');
     draftSlot.current = 'home';
+    setHomeShortReplies(true);
     creating.current = null;
     setCreatedChat(null);
     setActiveId(undefined);
@@ -638,7 +641,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (!target) {
       if (body.model_id) setHomeModel(body.model_id);
       if (body.enabled_tools) setHomeTools(body.enabled_tools);
-      if (!body.enabled_tools) setDialog(null);
+      if (body.short_replies !== undefined) setHomeShortReplies(body.short_replies);
+      if (!body.enabled_tools && body.short_replies === undefined) setDialog(null);
       return;
     }
     pendingSettings.current++;
@@ -652,7 +656,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       void cache.invalidateQueries({ queryKey: ['conversations'] });
       if (chatIdRef.current !== id) return;
       setTargetChat(null);
-      if (!body.enabled_tools) setDialog(null);
+      if (!body.enabled_tools && body.short_replies === undefined) setDialog(null);
     } catch (e) {
       setError(e);
       if (target.id === chatIdRef.current) await chat.refetch();
@@ -2284,31 +2288,30 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             overflow: 'hidden',
           }}
         >
-          {(Object.keys(groupLabels) as Group[]).map((group, idx) => {
-            const enabled = activeTools.includes(group);
-            const available = capabilities.data?.tools[group] === 'available';
-            const disabled = !available && !enabled;
-            const iconName: ChatGptIconName =
-              group === 'web'
-                ? 'globe'
-                : group === 'files'
-                  ? 'paperclip'
-                  : group === 'gmail'
-                    ? 'edit'
-                    : 'scheduled';
+          {conversationSwitches.map(({ key, label, icon }, idx) => {
+            const short = key === 'short_replies';
+            const enabled = short
+              ? (id ? chat.data?.short_replies ?? true : homeShortReplies)
+              : activeTools.includes(key);
+            const available = short || capabilities.data?.tools[key] === 'available';
+            const disabled =
+              savingSettings || (id ? !chat.data : busy || uploading) || (!available && !enabled);
             return (
               <Pressable
-                key={group}
-                accessibilityRole="button"
+                key={key}
+                accessibilityRole={short ? 'switch' : 'button'}
+                accessibilityLabel={label}
                 accessibilityState={{ checked: enabled, disabled }}
+                aria-checked={enabled}
                 disabled={disabled}
-                onPress={() =>
+                onPress={() => {
+                  if (short) return void patch({ short_replies: !enabled });
                   void patch({
                     enabled_tools: enabled
-                      ? activeTools.filter((g) => g !== group)
-                      : [...activeTools, group],
-                  })
-                }
+                      ? activeTools.filter((g) => g !== key)
+                      : [...activeTools, key],
+                  });
+                }}
                 style={({ hovered, pressed }) => ({
                   flexDirection: 'row',
                   alignItems: 'center',
@@ -2323,11 +2326,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 })}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                  <ChatGptIcon name={iconName} size={16} color={c.text} />
+                  <ChatGptIcon name={icon} size={16} color={c.text} />
                   <View style={{ flex: 1, gap: 1 }}>
                     <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>
-                      {groupLabels[group]}
+                      {label}
                     </Text>
+                    {short && (
+                      <Text style={{ fontSize: 12, color: c.muted }}>Ask for details when you need them.</Text>
+                    )}
                     {!available && (
                       <Text style={{ fontSize: 12, color: c.subtle }}>Not connected</Text>
                     )}

@@ -67,6 +67,7 @@ async function fixture(
     title: string;
     model_id: string | null;
     enabled_tools: string[];
+    short_replies?: boolean;
     version: number;
     created_at: string;
     updated_at: string;
@@ -168,6 +169,7 @@ async function fixture(
         id: chatId,
         title: 'New chat',
         model_id: req.postDataJSON()?.model_id ?? 'synthetic/model',
+        short_replies: req.postDataJSON()?.short_replies ?? true,
         enabled_tools: ['web', 'files'],
         version: 1,
         created_at: time,
@@ -3420,4 +3422,51 @@ test('three-level hierarchy and generated comparison fit the message width', asy
   const scroller = page.getByLabel('Scrollable table', { exact: true });
   await expect(scroller).toBeVisible();
   expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+});
+
+test('short replies default on, survive creation and reload, and can be re-enabled', async ({
+  context,
+  page,
+}, info) => {
+  await seed(context);
+  const api = await fixture(page);
+  await page.goto('/');
+  const tools = page.getByRole('button', { name: 'Choose tools', exact: true });
+  const toggle = page.getByRole('switch', { name: 'Short replies' });
+  await tools.click();
+  await expect(toggle).toBeChecked();
+  await page.getByTestId('dialog-panel').screenshot({
+    path: info.outputPath('short-replies.png'),
+    scale: 'css',
+    animations: 'disabled',
+  });
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
+  await page.getByLabel('Message', { exact: true }).fill('Give me an overview');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  await page.reload();
+  await tools.click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  expect(api.chatPatches).toContainEqual({ short_replies: true });
+  await page.reload();
+  await tools.click();
+  await expect(toggle).toBeChecked();
+});
+
+test('short replies use the Russian label in dark mode', async ({ context, page }, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await seed(context);
+  await fixture(page, undefined, 'ru');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Выбрать инструменты' }).click();
+  await expect(page.getByRole('switch', { name: 'Короткие ответы' })).toBeChecked();
+  await page.getByTestId('dialog-panel').screenshot({
+    path: info.outputPath('short-ru.png'),
+    scale: 'css',
+    animations: 'disabled',
+  });
 });

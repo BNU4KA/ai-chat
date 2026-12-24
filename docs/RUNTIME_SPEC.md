@@ -201,3 +201,15 @@ most 8000 Unicode characters, total_characters and next_offset. Pin a version wh
 a changed version requires relisting. Every call rechecks current ownership/project membership.
 Sources retain document_id and version/range in section; deletion clears source links/excerpts.
 Project previews are explicitly incomplete and never substitute for reading the requested text.
+
+### Short replies
+
+The worker reads shortReplies from the run snapshot for each model call. New
+messages, edits and retries capture the current conversation preference. When
+enabled, put the answer first, use only essential detail and expand on explicit
+request. The setting does not reduce output token limits, truncate deliverables
+or change citation, approval and Generative UI requirements.
+
+Short replies target 1–10 words for factual lookups, 1–3 short sentences for
+simple explanations and up to 60 words for complex questions. Explicit detail,
+format or length requests take precedence. These are instructions to the model.
