@@ -18,24 +18,17 @@ encrypted credentials unreadable. Never put server secrets in `EXPO_PUBLIC_` var
 compared without case or surrounding spaces, can open the admin panel and manage server
 OpenRouter keys. An empty list grants admin access to nobody.
 
-## Supabase and database
+## Database and files
 
-Create a personal Supabase project and configure these local `.env` variables:
+Use local PostgreSQL 15 or newer and configure these local `.env` variables:
 
-| Variable                                   | Value                                                       |
-| ------------------------------------------ | ----------------------------------------------------------- |
-| `SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_URL` | The same project URL                                        |
-| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`     | The project's publishable key                               |
-| `SUPABASE_SERVICE_ROLE_KEY`                | Server-only Secret key or legacy service-role key           |
-| `DATABASE_URL`                             | Session pooler connection string with the database password |
-| `DATABASE_SSL_CA_FILE`                     | Optional path to the downloaded database CA certificate     |
-
-For a remote database, certificate and hostname verification are enforced. Download the CA
-from **Database → Settings → SSL Configuration**. Save it in `.local/supabase-ca.crt` (the
-automatic default) or set `DATABASE_SSL_CA_FILE=prod-ca-2021.crt` for a file in the repository
-root. Relative paths resolve from the repository root for both API and worker. Do not disable
-certificate validation to work around a connection error. See the
-[Supabase SSL documentation](https://supabase.com/docs/guides/platform/ssl-enforcement).
+| Variable            | Value                                              |
+| ------------------- | -------------------------------------------------- |
+| `DATABASE_URL`      | Local PostgreSQL connection string                 |
+| `AUTH_JWT_SECRET`   | Server-only HMAC secret for access tokens          |
+| `STORAGE_DIR`       | Directory for private uploaded objects             |
+| `PUBLIC_API_URL`    | Public API origin used in capability URLs          |
+| `PUBLIC_WEB_URL`    | Public web origin used after Google sign-in        |
 
 ```bash
 pnpm migrate
@@ -44,21 +37,29 @@ pnpm migrate
 Migrations create application tables and restricted `app_api` / `app_worker` roles. The
 migration database user needs permission to create roles and grant those roles to itself.
 The queue uses its own `pgboss` schema, initialized when the worker starts. Migrations load
-the root `.env`; do not point integration tests at the personal hosted database.
+the root `.env`; do not point integration tests at a personal hosted database.
 
-In Supabase Storage create the bucket named by `STORAGE_BUCKET` (default `chat-files`).
-Set **Public bucket off** and a **20 MiB** maximum file size. Do not add public read/write
-policies. Upload and download access is granted by the authenticated API through signed URLs.
+Create `STORAGE_DIR` before starting the API or worker. Upload and download access is granted
+by the authenticated API through short-lived capability URLs.
+
+To copy missing private objects from the former Supabase `chat-files` bucket into `STORAGE_DIR`:
+
+```bash
+node scripts/restore-supabase-objects.ts --dry-run
+node scripts/restore-supabase-objects.ts
+```
+
+The command needs `DATABASE_URL`, `STORAGE_DIR`, `AUTH_JWT_SECRET`, `SUPABASE_URL`, and
+`SUPABASE_SERVICE_ROLE_KEY`. It skips deleted files and existing correct objects, checks size
+and SHA-256, and never deletes Supabase objects. A hosted `402` download error is reported and
+does not rewrite local files.
 
 ## Google sign-in for web
 
 1. Create a **Web application** OAuth client in a personal Google Cloud project.
-2. Add `https://<project-ref>.supabase.co/auth/v1/callback` as its authorized redirect URI.
-3. In Supabase **Authentication → Sign In / Providers → Google**, enable Google and enter
-   the client ID and secret. These are provider settings; they are not public application keys.
-4. In Supabase **Authentication → URL Configuration**, set Site URL to
-   `http://localhost:8081` and add `http://localhost:8081/auth/callback` to Redirect URLs.
-5. If the Google consent screen is in testing, add the intended personal account as a test user.
+2. Add `http://localhost:3001/v1/auth/google/callback` as an authorized redirect URI.
+3. Set `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`.
+4. If the Google consent screen is in testing, add the intended personal account as a test user.
 
 The login requests identity scopes only. Gmail and Calendar have a separate consent flow.
 
@@ -75,7 +76,7 @@ WEB_COMPLETION_URL=http://localhost:8081/auth/integration
 NATIVE_COMPLETION_URL=aichat://integration
 ```
 
-Supabase sign-in's callback and this integration callback are different. A client can register
+Google sign-in's callback and this integration callback are different. A client can register
 both URIs. The server stores refresh tokens encrypted. Gmail requests `gmail.readonly` and
 `gmail.compose`; Calendar requests `calendar.events` and `calendar.events.freebusy`, together
 with identity scopes. Access is requested incrementally from **Settings → Connections**.
@@ -103,7 +104,7 @@ unconfigured. Restart the processes after changing `.env`.
 
 Public image galleries are separately disabled by default. To enable them, apply
 migration `0017_ui_image_galleries.sql`, set `IMAGE_SEARCH_ENABLED=true` on the worker,
-and configure the Tavily key and the same private Supabase Storage bucket used for files.
+and configure the Tavily key and the same private object directory used for files.
 See [Generative UI image search](GENERATIVE_UI.md#gui-03-trusted-image-search) for limits and behavior.
 
 On a physical phone use the development machine's LAN address for `EXPO_PUBLIC_API_URL`
@@ -114,8 +115,8 @@ An HTTPS API is required for production.
 
 Configure Google OAuth clients for the identifiers in `apps/client/app.config.ts`:
 
-- Set `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` for the native ID-token audience and enable it in
-  the Supabase Google provider's client-ID list.
+- Set `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` for the native ID-token audience. The API verifies
+  that audience against the Google ID token.
 - Create an iOS client for the application's bundle identifier and set
   `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`. Its reversed URL scheme is added by the config plugin.
 - Create an Android client for the application ID and the development/release signing SHA-1
@@ -162,7 +163,7 @@ Uncertain model calls fail safely with partial text rather than automatically st
 paid call. An uncertain mail/calendar write is not automatically retried. Signed upload tokens
 can remain valid for two hours; deletion jobs retain tombstones and retry cleanup through
 that window. Account deletion revokes access, removes private objects and encrypted credentials,
-and deletes the Supabase Auth user; externally sent mail/calendar data remains with its provider.
+and deletes local sessions and identities; externally sent mail/calendar data remains with its provider.
 
 Back up Postgres, private Storage, and encryption keys together. Retain database backups for
 30 days and operational logs for 14 days. Restore into a separate empty database, restore the

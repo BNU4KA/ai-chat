@@ -4,9 +4,8 @@ import { clearWidgetState } from './generative-ui/persistence';
 import { flushWidgetState } from './generative-ui/persistence-storage';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
-import type { Session } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
-import { supabase, authConfigured } from './supabase';
+import { supabase, authConfigured, type Session } from './supabase';
 import { signInGoogle } from './google-signin';
 
 type Auth = {session: Session | null; ready: boolean; configured: boolean; signIn: () => Promise<void>; signOut: () => Promise<void>};
@@ -17,7 +16,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
   const [ready, setReady] = useState(false);
   const user = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!supabase) {setReady(true); return;}
+    if (!authConfigured) {setReady(true); return;}
     let mounted = true;let authEvent=false;
     const update = (next: Session | null) => {
       if (!mounted) return;
@@ -50,7 +49,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
       clearComposerDrafts(owner);
       clearWidgetState(owner);
     }
-    if (supabase) await supabase.auth.signOut({scope: 'local'});
+    await supabase.auth.signOut();
     setSession(null);
   }
   return <Context.Provider value={{session, ready, configured: authConfigured, signIn: signInGoogle, signOut}}>{children}</Context.Provider>;

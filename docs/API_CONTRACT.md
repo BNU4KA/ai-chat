@@ -2,8 +2,8 @@
 
 ## Common rules
 
-Base path `/v1`. Auth: `Authorization: Bearer <Supabase access token>`, except health and OAuth
-callback. Resolve owner from verified token, never a body field. No session tokens in URLs.
+Base path `/v1`. Auth: `Authorization: Bearer <API access token>`, except health, Google SSO,
+object capability URLs, and the Gmail/Calendar OAuth callback. Resolve owner from verified token, never a body field. No session tokens in URLs.
 Use JSON UTF-8, RFC 3339 timestamps, UUID resource IDs. Return private responses with no-store.
 All request/response DTOs are Zod schemas in packages/contracts; generate OpenAPI from the
 same definitions. Reject unknown write fields to catch client/server drift.
@@ -60,7 +60,15 @@ integration DTOs must expose only the safe columns listed below; lock them as fi
 
 | Method / path | Request | Result |
 | --- | --- | --- |
-| GET /profile | — | 200 profile including email and is_admin; provision once from verified Auth identity if needed |
+| GET /auth/google/start | — | 200 {authorization_url}; public Google SSO start with PKCE |
+| GET /auth/google/callback | provider code/state/error | Validate single-use state, 303 to `/auth/callback?login_code=` |
+| POST /auth/google/id-token | {id_token} | 200 session; native Google ID token |
+| POST /auth/session | {login_code} | 200 session; consume the one-time login code |
+| POST /auth/refresh | {refresh_token} | 200 rotated session |
+| POST /auth/logout | {refresh_token?} | 200 {ok:true} |
+| PUT /objects/upload | capability query + file bytes | 200 {ok:true}; unauthenticated HMAC upload; body is raw bytes for every Content-Type |
+| GET /objects/download | capability query | 200 file bytes; unauthenticated HMAC download; missing object is 404 ATTACHMENT_UNAVAILABLE |
+| GET /profile | — | 200 profile including email and is_admin; provision once from verified Google identity if needed |
 | PATCH /profile | display_name?, theme?, timezone? (valid IANA), locale? (auto/en/ru) | 200 profile/version |
 | GET /capabilities | — | 200 configured tool groups, safe limits, disabled reasons |
 | GET /credentials/openrouter | — | 200 {configured,source,has_personal_key,last_four,status,version,validated_at}; source is the key actually used; managed hides last_four; version is the personal slot revision when source is managed |
@@ -90,7 +98,7 @@ integration DTOs must expose only the safe columns listed below; lock them as fi
 | POST /files/uploads | {conversation_id,filename,byte_size,declared_mime} | 201 {file,upload_url,expires_at,required_headers} |
 | POST /files/:id/finalize | {} | 202 file in processing; repeating does not duplicate extraction |
 | GET /files/:id | — | 200 safe file metadata/status/version |
-| GET /files/:id/download | — | 200 {url,expires_at}; private signed URL, five-minute lifetime |
+| GET /files/:id/download | — | 200 {url,expires_at}; private capability URL, five-minute lifetime. After the ownership check, a missing stored object returns 404 ATTACHMENT_UNAVAILABLE and keeps file metadata |
 | GET /messages/:message/image-galleries/:gallery | — | 200 `pending`, `ready` with up to three image records, or `unavailable`; 404 for an unowned or mismatched gallery |
 | GET /messages/:message/image-galleries/:gallery/images/:image | — | 200 {url,expires_at}; private signed preview URL; 404 if missing, mismatched, or not ready |
 | DELETE /files/:id | — | 202 {deletion_status:'scheduled'} |
@@ -178,14 +186,14 @@ endpoint still requires the exact arguments hash.
 | --- | --- |
 | 400 | INVALID_REQUEST (malformed JSON/query) |
 | 401 | UNAUTHENTICATED / SESSION_EXPIRED |
-| 404 | NOT_FOUND for missing or unowned resources |
+| 404 | NOT_FOUND for missing or unowned resources; ATTACHMENT_UNAVAILABLE when an owned ready file has no stored object |
 | 409 | ACTIVE_RUN_EXISTS, USER_RUN_LIMIT, VERSION_CONFLICT, IDEMPOTENCY_CONFLICT, REQUEST_IN_PROGRESS, APPROVAL_ALREADY_DECIDED, TOOL_OUTCOME_UNKNOWN |
 | 410 | APPROVAL_EXPIRED, EVENT_CURSOR_EXPIRED |
 | 413 | FILE_TOO_LARGE / EXTRACTED_CONTENT_TOO_LARGE |
 | 422 | VALIDATION_ERROR, MODEL_TOOLS_UNSUPPORTED, FILE_NOT_READY, KEY_INVALID |
 | 428 | VERSION_REQUIRED |
 | 429 | RATE_LIMITED with Retry-After |
-| 503 | PROVIDER_UNAVAILABLE, TOOL_NOT_CONFIGURED, KEY_VALIDATION_UNAVAILABLE |
+| 503 | PROVIDER_UNAVAILABLE, TOOL_NOT_CONFIGURED, KEY_VALIDATION_UNAVAILABLE, STORAGE_ACCESS_DENIED, STORAGE_IO_ERROR |
 
 Run-level failure codes include KEY_MISSING, KEY_CHANGED, KEY_INVALID, INSUFFICIENT_CREDITS,
 MODEL_UNAVAILABLE, CONTEXT_LIMIT, PROVIDER_RATE_LIMIT, PROVIDER_TIMEOUT, PROVIDER_ERROR,

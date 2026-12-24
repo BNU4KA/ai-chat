@@ -102,7 +102,11 @@ function SidebarNavRow({
   const { colors: c, isDark } = useTheme();
   const [hovered, setHovered] = useState(false);
   return (
-    <View style={{ position: 'relative' }}>
+    <View
+      style={{ position: 'relative' }}
+      onPointerEnter={comingSoon ? () => setHovered(true) : undefined}
+      onPointerLeave={comingSoon ? () => setHovered(false) : undefined}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? label}
@@ -649,6 +653,7 @@ function ConversationSidebarView(props: SidebarProps) {
         <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuTarget(null)} />
         {menuTarget && (
           <View
+            testID="popover-menu"
             style={{
               position: 'absolute',
               left: menuTarget.left,
@@ -664,6 +669,7 @@ function ConversationSidebarView(props: SidebarProps) {
           >
             {props.onTogglePin && (
               <Pressable
+                accessibilityRole="menuitem"
                 onPress={() => {
                   props.onTogglePin?.(menuTarget.item);
                   setMenuTarget(null);
@@ -678,6 +684,7 @@ function ConversationSidebarView(props: SidebarProps) {
             )}
             {props.onRename && (
               <Pressable
+                accessibilityRole="menuitem"
                 onPress={() => {
                   props.onRename?.(menuTarget.item);
                   setMenuTarget(null);
@@ -690,6 +697,7 @@ function ConversationSidebarView(props: SidebarProps) {
             )}
             {props.onDelete && (
               <Pressable
+                accessibilityRole="menuitem"
                 onPress={() => {
                   props.onDelete?.(menuTarget.item);
                   setMenuTarget(null);

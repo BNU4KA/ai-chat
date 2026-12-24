@@ -1,23 +1,186 @@
-import {createClient} from '@supabase/supabase-js';
-import {LIMITS} from '@ai-chat/contracts';
-export function storageConfigured(){return Boolean(process.env.SUPABASE_URL&&!process.env.SUPABASE_URL.includes('your-project')&&process.env.SUPABASE_SERVICE_ROLE_KEY);}
-function storage(signal?:AbortSignal){if(!storageConfigured())throw new Error('Private Storage is not configured');return createClient(process.env.SUPABASE_URL!,process.env.SUPABASE_SERVICE_ROLE_KEY!,{auth:{persistSession:false,autoRefreshToken:false},...(signal?{global:{fetch:(input,init)=>fetch(input,{...init,signal,redirect:'error'})}}:{})}).storage.from(process.env.STORAGE_BUCKET??'chat-files');}
-export async function signUpload(objectKey:string){const {data,error}=await storage().createSignedUploadUrl(objectKey,{upsert:false});if(error||!data)throw new Error('Upload could not be prepared');return {upload_url:data.signedUrl,expires_at:new Date(Date.now()+2*60*60*1000).toISOString(),required_headers:{'x-upsert':'false'}};}
-export async function uploadStoredObject(objectKey:string,bytes:Uint8Array,contentType:string,signal?:AbortSignal){const {error}=await storage(signal).upload(objectKey,bytes,{contentType,upsert:false});if(error)throw new Error('Private object could not be stored');}
-export async function signDownload(objectKey:string,signal?:AbortSignal){const {data,error}=await storage(signal).createSignedUrl(objectKey,LIMITS.downloadSeconds);if(error||!data)throw new Error('Download is not available');return {url:data.signedUrl,expires_at:new Date(Date.now()+LIMITS.downloadSeconds*1000).toISOString()};}
-export async function downloadStoredObject(objectKey:string,fetchImpl:typeof fetch=fetch){
- const signed=await signDownload(objectKey);const response=await fetchImpl(signed.url,{signal:AbortSignal.timeout(20_000)});
- if(!response.ok||!response.body)throw new Error('Stored file could not be read');
- if(Number(response.headers.get('content-length')??0)>LIMITS.fileBytes)throw new Error('FILE_TOO_LARGE');
- const chunks:Uint8Array[]=[];let size=0;const reader=response.body.getReader();
- try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>LIMITS.fileBytes)throw new Error('FILE_TOO_LARGE');chunks.push(part.value);}}
- finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
- return Buffer.concat(chunks);
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { access, link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve, sep } from 'node:path';
+import { LIMITS } from '@ai-chat/contracts';
+
+const KEY = /^[A-Za-z0-9._/-]{1,300}$/;
+
+export class StoredObjectError extends Error {
+  readonly code: 'ATTACHMENT_UNAVAILABLE' | 'STORAGE_ACCESS_DENIED' | 'STORAGE_IO_ERROR';
+  constructor(code: StoredObjectError['code'], message: string) {
+    super(message);
+    this.name = 'StoredObjectError';
+    this.code = code;
+  }
 }
-export async function removeStoredObjects(keys:string[],fetchImpl:typeof fetch=fetch){
- if(!keys.length)return;if(!storageConfigured())throw new Error('Private Storage cleanup is not configured');
- const url=process.env.SUPABASE_URL!;const key=process.env.SUPABASE_SERVICE_ROLE_KEY!;const bucket=process.env.STORAGE_BUCKET??'chat-files';
- for(let offset=0;offset<keys.length;offset+=100){const response=await fetchImpl(`${url.replace(/\/$/,'')}/storage/v1/object/${encodeURIComponent(bucket)}`,{method:'DELETE',headers:{authorization:`Bearer ${key}`,apikey:key,'content-type':'application/json'},body:JSON.stringify({prefixes:keys.slice(offset,offset+100)}),signal:AbortSignal.timeout(20_000)});if(!response.ok)throw new Error('Private Storage cleanup failed');}
+
+export function isStoredObjectError(error: unknown): error is StoredObjectError {
+  return error instanceof StoredObjectError;
 }
-export async function deleteAuthUser(userId:string){if(!storageConfigured())throw new Error('Supabase administration is not configured');const client=createClient(process.env.SUPABASE_URL!,process.env.SUPABASE_SERVICE_ROLE_KEY!,{auth:{persistSession:false,autoRefreshToken:false}});const {error}=await client.auth.admin.deleteUser(userId);if(error&&error.status!==404)throw new Error('Account access revocation failed');}
-export async function verifySupabaseUser(token:string){const url=process.env.SUPABASE_URL;const key=process.env.SUPABASE_PUBLISHABLE_KEY??process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY??process.env.SUPABASE_SERVICE_ROLE_KEY;if(!url||!key)throw new Error('Sign-in is not configured');const client=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});const {data,error}=await client.auth.getUser(token);if(error||!data.user)throw new Error('Session is no longer valid');return data.user.id;}
+
+function signingSecret() {
+  return process.env.AUTH_JWT_SECRET || process.env.AI_CHAT_TEST_JWT_SECRET || '';
+}
+
+function storageRoot() {
+  return process.env.STORAGE_DIR?.trim() ?? '';
+}
+
+export function storageConfigured() {
+  return Boolean(storageRoot() && signingSecret());
+}
+
+function publicApiUrl() {
+  return (process.env.PUBLIC_API_URL ?? process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3001').replace(
+    /\/$/,
+    '',
+  );
+}
+
+function fsCode(error: unknown) {
+  return error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+}
+
+export function classifyStorageFsError(error: unknown): StoredObjectError {
+  const code = fsCode(error);
+  if (code === 'ENOENT') return new StoredObjectError('ATTACHMENT_UNAVAILABLE', 'Stored file is missing');
+  if (code === 'EACCES' || code === 'EPERM')
+    return new StoredObjectError('STORAGE_ACCESS_DENIED', 'Stored file could not be accessed');
+  return new StoredObjectError('STORAGE_IO_ERROR', 'Stored file could not be read');
+}
+
+function assertKey(objectKey: string) {
+  if (!KEY.test(objectKey) || objectKey.includes('..') || objectKey.startsWith('/'))
+    throw new StoredObjectError('STORAGE_IO_ERROR', 'Stored file could not be read');
+}
+
+function objectPath(objectKey: string) {
+  assertKey(objectKey);
+  const root = resolve(storageRoot());
+  const path = resolve(root, objectKey);
+  if (path !== root && !path.startsWith(root + sep))
+    throw new StoredObjectError('STORAGE_IO_ERROR', 'Stored file could not be read');
+  return path;
+}
+
+function capability(method: string, objectKey: string, expires: number) {
+  return createHmac('sha256', signingSecret())
+    .update(`${method}:${objectKey}:${expires}`)
+    .digest('base64url');
+}
+
+function capabilityUrl(method: 'upload' | 'download', objectKey: string, lifetimeSeconds: number) {
+  if (!storageConfigured()) throw new Error('Private Storage is not configured');
+  assertKey(objectKey);
+  const expires = Math.floor(Date.now() / 1000) + lifetimeSeconds;
+  const url = new URL(`${publicApiUrl()}/v1/objects/${method}`);
+  url.searchParams.set('key', objectKey);
+  url.searchParams.set('exp', String(expires));
+  url.searchParams.set('cap', capability(method, objectKey, expires));
+  return { url: url.toString(), expires_at: new Date(expires * 1000).toISOString() };
+}
+
+export function verifyObjectCapability(
+  method: 'upload' | 'download',
+  objectKey: string,
+  expires: string,
+  cap: string,
+) {
+  if (!storageConfigured()) return false;
+  const exp = Number(expires);
+  if (!Number.isInteger(exp) || exp * 1000 <= Date.now()) return false;
+  try {
+    assertKey(objectKey);
+  } catch {
+    return false;
+  }
+  const expected = Buffer.from(capability(method, objectKey, exp));
+  const actual = Buffer.from(cap);
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export async function signUpload(objectKey: string) {
+  const signed = capabilityUrl('upload', objectKey, 2 * 60 * 60);
+  return {
+    upload_url: signed.url,
+    expires_at: signed.expires_at,
+    required_headers: {},
+  };
+}
+
+export async function signDownload(objectKey: string, _signal?: AbortSignal) {
+  return capabilityUrl('download', objectKey, LIMITS.downloadSeconds);
+}
+
+export async function storedObjectExists(objectKey: string) {
+  if (!storageConfigured()) throw new Error('Private Storage is not configured');
+  try {
+    await access(objectPath(objectKey));
+    return true;
+  } catch (error) {
+    const classified = isStoredObjectError(error) ? error : classifyStorageFsError(error);
+    if (classified.code === 'ATTACHMENT_UNAVAILABLE') return false;
+    throw classified;
+  }
+}
+
+export async function uploadStoredObject(
+  objectKey: string,
+  bytes: Uint8Array,
+  _contentType: string,
+  _signal?: AbortSignal,
+) {
+  if (!storageConfigured()) throw new Error('Private Storage is not configured');
+  if (bytes.byteLength > LIMITS.fileBytes) throw new Error('FILE_TOO_LARGE');
+  const path = objectPath(objectKey);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (fsCode(error) === 'EEXIST') throw new Error('Private object could not be stored');
+    throw classifyStorageFsError(error);
+  }
+}
+
+export async function writeStoredObjectExclusive(objectKey: string, bytes: Uint8Array) {
+  if (!storageConfigured()) throw new Error('Private Storage is not configured');
+  if (bytes.byteLength > LIMITS.fileBytes) throw new Error('FILE_TOO_LARGE');
+  const path = objectPath(objectKey);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 });
+    await link(tmp, path);
+  } catch (error) {
+    if (fsCode(error) === 'EEXIST') return false;
+    throw classifyStorageFsError(error);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+  return true;
+}
+
+export async function readStoredObject(objectKey: string) {
+  if (!storageConfigured()) throw new Error('Private Storage is not configured');
+  try {
+    const bytes = await readFile(objectPath(objectKey));
+    if (bytes.byteLength > LIMITS.fileBytes) throw new Error('FILE_TOO_LARGE');
+    return bytes;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'FILE_TOO_LARGE') throw error;
+    if (isStoredObjectError(error)) throw error;
+    throw classifyStorageFsError(error);
+  }
+}
+
+export async function downloadStoredObject(objectKey: string, _fetchImpl: typeof fetch = fetch) {
+  return readStoredObject(objectKey);
+}
+
+export async function removeStoredObjects(keys: string[], _fetchImpl: typeof fetch = fetch) {
+  if (!keys.length) return;
+  if (!storageConfigured()) throw new Error('Private Storage cleanup is not configured');
+  for (const key of keys) {
+    await rm(objectPath(key), { force: true });
+  }
+}

@@ -975,7 +975,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             setViewer({ url: value.url, name: known.filename });
           else void Linking.openURL(value.url);
         })
-        .catch(setError);
+        .catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ATTACHMENT_UNAVAILABLE')
+            setError(new Error('Attachment temporarily unavailable'));
+          else setError(error);
+        });
     },
     [cache, id],
   );

@@ -503,6 +503,7 @@ export const russian: Record<string, string> = {
   'Attached photo': 'Прикреплённое фото',
   'Preparing attachment…': 'Подготовка вложения…',
   'Could not read file': 'Не удалось прочитать файл',
+  'Attachment temporarily unavailable': 'Вложение временно недоступно',
   'Reading file…': 'Чтение файла…',
   'Reading file': 'Чтение файла',
   'Uploading…': 'Загрузка…',

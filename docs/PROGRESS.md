@@ -3,9 +3,13 @@
 ## Current state
 
 The MVP implementation now includes the client, API, durable worker and provider adapters.
-Personal Supabase database and private Storage setup are live verified. Interactive Google
-login and OpenRouter generation remain pending. See the latest dated section below for the
-current evidence and task statuses; older sections preserve the prior review history.
+Production now runs on the VPS with local PostgreSQL, API-issued Google SSO, and disk Storage.
+Hosted Supabase object download still returns `402 exceed_egress_quota`. Local attachment
+recovery is implemented and tested, but it is not deployed. A production Postgres dump and
+object archive were written before any later production change. Existing pre-cutover objects
+remain missing on disk until Storage download works or the files are uploaded again. See the
+latest dated section below for the current evidence and task statuses; older sections preserve
+the prior review history.
 
 ## Historical task tracker — before MVP continuation
 
@@ -2209,3 +2213,72 @@ Published as release `20261216T160509Z` (commit `3d42c09`). Runtime is `/opt/ai-
 The 16 Dec archive `1.2.1` (1) closed on launch because `main.jsbundle` imports `expo-image-picker` from the home screen, and `Podfile.lock` from 14 Nov did not link `ExpoImagePicker`. A Debug install on the iPhone 18 Pro simulator (iOS 27.2) reproduced `Cannot find native module 'ExponentImagePicker'` from `upload.ts` → `chat.tsx` → `app/index.tsx`.
 
 `pod install` added `ExpoImagePicker` 58.0.10 and registered `ImagePickerModule` as `ExponentImagePicker`. `Info.plist` now has the camera and photo usage strings from `app.json`. `CURRENT_PROJECT_VERSION` is 2. Debug rebuild succeeded. The same simulator relaunched, stayed running (pid 13506), and Metro logged no further image-picker error. Android was not rebuilt. The phone still has archive build 1 until a new archive is installed. The `apps/client/ios` tree is gitignored.
+
+## VPS self-host cutover — 2026-12-22
+
+Production left hosted Supabase. Runtime and web release `20261222T113316Z` are live at
+`https://chat.agent-gabena.site`. Previous runtime `20261216T160509Z` and previous web
+`20261216T161527Z` remain on disk. PostgreSQL 17 on the VPS holds the restored public dump:
+9 profiles, 146 conversations, 142 file rows, and migration `0019_local_auth.sql`. All 9
+Google identities map to existing profiles. The API issues HS256 sessions. Private objects
+live under `/var/lib/ai-chat/objects`. Live Caddy kept the `chat.agent-gabena.site` hostname,
+now allows same-origin CSP and 21MB bodies, and still proxies `/v1/*`.
+
+Checks: public `/health/ready` returned database and queue ok; home and `/sign-in` returned
+200; anonymous `/v1/profile` returned 401; `/v1/auth/google/start` returned a Google URL with
+redirect `https://chat.agent-gabena.site/v1/auth/google/callback` and scopes
+`openid email profile`. The sign-in page rendered and the Google button reached Google.
+Google then returned `redirect_uri_mismatch` because that callback is not registered yet.
+A hosted Storage object download still returned 402, so `/var/lib/ai-chat/objects` is empty.
+Users must sign in with Google again after the redirect URI is added. Existing file bytes
+stay unavailable until Storage download works or the files are uploaded again.
+
+Next: add the Google Cloud redirect URIs, then copy objects if Storage download recovers.
+
+## Google redirect URIs accepted — 2026-12-22
+
+The owner added the production callback URIs. `/v1/auth/google/start` still returns
+`https://chat.agent-gabena.site/v1/auth/google/callback` with scopes `openid email profile`.
+Google authorize for that URI and for
+`https://chat.agent-gabena.site/integrations/google/callback` now lands on the Google
+account chooser instead of `redirect_uri_mismatch`. The live sign-in button reached the
+same chooser for application "AI Chat". Completing login was not possible here: the listed
+Google account is signed out in this browser. Hosted Storage download still returned 402,
+and `/var/lib/ai-chat/objects` is still empty.
+
+Next: owner signs in with Google; copy objects if Storage download recovers.
+
+## Attachment recovery after VPS storage cutover — 2026-12-24
+
+PostgreSQL was migrated at cutover; historical Storage bytes were not. Production
+release `20261222T113316Z` still serves `/var/lib/ai-chat/objects` with 10 local
+files. Ready rows: 124. Missing ready objects: 114 (102 images, 12 documents) in
+33 chats and 109 message links. Present post-cutover objects: 10, all images, size
+and SHA-256 matched. Local mismatches: 0. Three runs failed `ATTACHMENT_UNAVAILABLE`
+on 2026-12-23. Hosted bucket metadata still lists; object download still returns
+`402 exceed_egress_quota`. New PNG uploads after cutover succeeded. Six later
+`PUT /v1/objects/upload` 500s left no MIME in remaining logs; a JSON content-type
+PUT previously hit Fastify's default parser and `Buffer.from(object)`.
+
+Local code now keeps chat history usable when an image object is missing, shows an
+unavailable attachment card with a composer remove control, returns 404
+`ATTACHMENT_UNAVAILABLE` after the owner check, reads signed PUT bodies as raw
+bytes for every allowed type, and includes an idempotent restore script. Restore
+was tested on synthetic files only.
+
+Checks on Node v24.2.0, local PostgreSQL `localhost:54329`: `pnpm typecheck`,
+`pnpm lint`, `pnpm test` (154), `DATABASE_URL=postgres://postgres@127.0.0.1:54329/ai_chat pnpm test:integration`
+(76). Signed-in browser verification of the unavailable card was not run. Native
+builds were not run.
+
+Backup before any later production change:
+`/var/backups/ai-chat/pre-attachment-fix-20261224T162413Z/postgres.dump`
+sha256 `22fea5395c857c298cf0ddbacbf62d20caa1993b002d5555e1e36d66fcb92547`;
+`objects.tar.gz` sha256 `5ab439b33d32998795c4f54be7da2a560fd9d247d27ec4036122dada7bc914b3`.
+`pg_restore -l` succeeded. Production services remained active. This change is
+not deployed.
+
+Next: owner decides whether to deploy the attachment recovery release. Live object
+copy stays blocked while Storage download returns 402. Rollback is the current
+release pair `20261222T113316Z` plus the dump and object archive above. No schema
+migration is required.

@@ -1,11 +1,95 @@
-import 'react-native-url-polyfill/auto';
-import { createClient } from '@supabase/supabase-js';
 import { sessionStorage } from './session-storage';
 
-const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
-const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '';
-export const authConfigured = Boolean(url && key && !url.includes('your-project') && !key.startsWith('your-'));
-export const supabase = authConfigured ? createClient(url, key, {auth: {
-  storage: sessionStorage, persistSession: true, autoRefreshToken: true,
-  detectSessionInUrl: false, flowType: 'pkce',
-}}) : null;
+const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3001';
+
+export type Session = {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  expires_at: number;
+  token_type: 'bearer';
+  user: { id: string; email: string | null };
+};
+
+const storageKey = 'ai-chat-auth';
+const listeners = new Set<(session: Session | null) => void>();
+
+export const authConfigured = Boolean(apiUrl);
+
+function parseSession(raw: string | null): Session | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Session;
+    if (!value?.access_token || !value.refresh_token || !value.user?.id) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+async function readSession() {
+  return parseSession(await sessionStorage.getItem(storageKey));
+}
+
+async function writeSession(session: Session | null) {
+  if (session) await sessionStorage.setItem(storageKey, JSON.stringify(session));
+  else await sessionStorage.removeItem(storageKey);
+  for (const listener of listeners) listener(session);
+}
+
+async function postAuth(path: string, body: unknown) {
+  const response = await fetch(`${apiUrl}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json().catch(() => null)) as { data?: Session; error?: { message?: string } } | null;
+  if (!response.ok || !payload?.data) throw new Error(payload?.error?.message ?? 'Sign in again');
+  return payload.data;
+}
+
+export const supabase = {
+  auth: {
+    async getSession() {
+      return { data: { session: await readSession() } };
+    },
+    onAuthStateChange(listener: (_event: string, session: Session | null) => void) {
+      const wrapped = (session: Session | null) => listener('session', session);
+      listeners.add(wrapped);
+      return { data: { subscription: { unsubscribe: () => listeners.delete(wrapped) } } };
+    },
+    async refreshSession() {
+      const current = await readSession();
+      if (!current) return { data: { session: null }, error: new Error('Sign in again') };
+      try {
+        const session = await postAuth('/v1/auth/refresh', { refresh_token: current.refresh_token });
+        await writeSession(session);
+        return { data: { session }, error: null };
+      } catch (error) {
+        await writeSession(null);
+        return { data: { session: null }, error: error instanceof Error ? error : new Error('Sign in again') };
+      }
+    },
+    async signOut() {
+      const current = await readSession();
+      if (current) {
+        await fetch(`${apiUrl}/v1/auth/logout`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ refresh_token: current.refresh_token }),
+        }).catch(() => undefined);
+      }
+      await writeSession(null);
+    },
+    async exchangeLoginCode(loginCode: string) {
+      const session = await postAuth('/v1/auth/session', { login_code: loginCode });
+      await writeSession(session);
+    },
+    async signInWithIdToken(idToken: string) {
+      const session = await postAuth('/v1/auth/google/id-token', { id_token: idToken });
+      await writeSession(session);
+    },
+    startAutoRefresh() {},
+    stopAutoRefresh() {},
+  },
+};

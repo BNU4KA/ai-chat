@@ -129,7 +129,7 @@ export function databaseConnectionString(raw = process.env.DATABASE_URL) {
       ? isAbsolute(configured)
         ? configured
         : resolve(root, configured)
-      : resolve(root, '.local/supabase-ca.crt');
+      : resolve(root, '.local/database-ca.crt');
     if (configured || (!url.searchParams.has('sslrootcert') && existsSync(ca))) {
       url.searchParams.set('sslrootcert', ca);
     }

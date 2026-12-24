@@ -20,7 +20,7 @@ import {
 import { executeRun } from '@ai-chat/agent-runtime';
 import { attachmentMessages } from './attachments.ts';
 import { processFile } from './files.ts';
-import { downloadStoredObject } from '@ai-chat/integrations';
+import { downloadStoredObject, StoredObjectError } from '@ai-chat/integrations';
 import type * as Integrations from '@ai-chat/integrations';
 
 vi.mock('@ai-chat/integrations', async (original) => ({
@@ -199,4 +199,91 @@ it('rejects photo questions for a text-only model before starting paid inference
   } finally {
     provider.mockRestore();
   }
+});
+
+it('keeps a run going when history has both an available and a missing photo', async () => {
+  const sharp = (await import('sharp')).default;
+  const availableBytes = await sharp({
+    create: { width: 12, height: 12, channels: 3, background: '#2244cc' },
+  })
+    .png()
+    .toBuffer();
+  const missingBytes = await sharp({
+    create: { width: 12, height: 12, channels: 3, background: '#cc2222' },
+  })
+    .png()
+    .toBuffer();
+  const { owner, chat } = await fixture();
+  const availableId = await file(owner, chat.id, 'available.png', availableBytes);
+  const missingId = await file(owner, chat.id, 'missing.png', missingBytes);
+  const keys = await withWorker(
+    async (tx) =>
+      (
+        await tx.query<{ id: string; object_key: string }>(
+          'select id, object_key from files where id = any($1::uuid[])',
+          [[availableId, missingId]],
+        )
+      ).rows,
+  );
+  const missingKey = keys.find((row) => row.id === missingId)?.object_key;
+  vi.mocked(downloadStoredObject).mockImplementation(async (key: string) => {
+    if (key === missingKey) throw new StoredObjectError('ATTACHMENT_UNAVAILABLE', 'Stored file is missing');
+    return availableBytes;
+  });
+  const prepared = await attachmentMessages()(
+    owner,
+    chat.id,
+    [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Compare these photos' },
+          { type: 'file_ref', file_id: availableId },
+          { type: 'file_ref', file_id: missingId },
+        ],
+      },
+    ],
+    new AbortController().signal,
+  );
+  const payload = JSON.stringify(prepared);
+  expect(payload).toContain('data:image/jpeg;base64,');
+  expect(payload).toContain('missing.png is temporarily unavailable');
+  expect(payload).toContain('ask them to upload it again');
+  expect(payload).not.toContain('file_ref');
+
+  vi.mocked(downloadStoredObject).mockImplementation(async (key: string) => {
+    if (key === missingKey) throw new StoredObjectError('STORAGE_ACCESS_DENIED', 'denied');
+    return availableBytes;
+  });
+  await expect(
+    attachmentMessages()(
+      owner,
+      chat.id,
+      [
+        {
+          role: 'user',
+          content: [{ type: 'file_ref', file_id: missingId }],
+        },
+      ],
+      new AbortController().signal,
+    ),
+  ).rejects.toMatchObject({ code: 'STORAGE_ACCESS_DENIED' });
+
+  vi.mocked(downloadStoredObject).mockImplementation(async (key: string) => {
+    if (key === missingKey) throw new StoredObjectError('STORAGE_IO_ERROR', 'io');
+    return availableBytes;
+  });
+  await expect(
+    attachmentMessages()(
+      owner,
+      chat.id,
+      [
+        {
+          role: 'user',
+          content: [{ type: 'file_ref', file_id: missingId }],
+        },
+      ],
+      new AbortController().signal,
+    ),
+  ).rejects.toMatchObject({ code: 'STORAGE_IO_ERROR' });
 });

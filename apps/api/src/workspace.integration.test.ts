@@ -47,7 +47,6 @@ vi.mock('@ai-chat/integrations', async (original) => {
   const actual = await original<typeof IntegrationModule>();
   return {
     ...actual,
-    deleteAuthUser: vi.fn(async () => undefined),
     removeStoredObjects: vi.fn(async () => undefined),
     fetchModelCatalog: vi.fn(async () => [
       {

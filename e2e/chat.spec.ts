@@ -18,7 +18,7 @@ function session() {
         sub: owner,
         exp,
         aud: 'authenticated',
-        iss: 'https://synthetic.supabase.co/auth/v1',
+        iss: 'http://localhost:3001',
       }),
     ).toString('base64url') +
     '.synthetic';
@@ -40,8 +40,15 @@ function session() {
 }
 async function seed(context: BrowserContext) {
   await context.addInitScript((value) => {
-    window.localStorage.setItem('sb-synthetic-auth-token', JSON.stringify(value));
+    window.localStorage.setItem('ai-chat-auth', JSON.stringify(value));
   }, session());
+}
+async function openAccountMenu(page: Page, project = test.info().project.name) {
+  if (project === 'mobile-web') {
+    const history = page.getByRole('button', { name: /Open conversation history|Открыть историю/ });
+    if (await history.count()) await history.click();
+  }
+  await page.getByRole('button', { name: 'Synthetic Test User' }).click();
 }
 async function fixture(
   page: Page,
@@ -75,7 +82,6 @@ async function fixture(
   const chatPatches: Record<string, unknown>[] = [];
   const attachments: Record<string, unknown>[] = [];
   const usage = { input_tokens: null, output_tokens: null, cost_usd: null, cost_status: 'unknown' };
-  await page.route('https://synthetic.supabase.co/**', (route) => route.fulfill({ json: {} }));
   await page.route('http://localhost:3001/**', async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -191,10 +197,11 @@ async function fixture(
       };
       attachments.push(file);
       return data(
-        { file, upload_url: `https://synthetic.supabase.co/upload/${id}`, required_headers: {} },
+        { file, upload_url: `http://localhost:3001/v1/objects/upload/${id}`, required_headers: {} },
         201,
       );
     }
+    if (method === 'PUT' && path.startsWith('/v1/objects/upload')) return data({ ok: true });
     if (path.startsWith('/v1/files/')) {
       const id = path.split('/')[3];
       const file = attachments.find((value) => value.id === id);
@@ -429,7 +436,18 @@ test('Google sign-in uses PKCE and does not request Gmail or Calendar scopes', a
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   let authorization: URL | null = null;
-  await page.route('https://synthetic.supabase.co/auth/v1/authorize**', (route) => {
+  await page.route('http://localhost:3001/v1/auth/google/start', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          authorization_url:
+            'https://accounts.google.com/o/oauth2/v2/auth?scope=openid%20email%20profile&code_challenge=synthetic&code_challenge_method=S256',
+        },
+      },
+      headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+    }),
+  );
+  await page.route('https://accounts.google.com/**', (route) => {
     authorization = new URL(route.request().url());
     return route.fulfill({
       contentType: 'text/html',
@@ -441,9 +459,9 @@ test('Google sign-in uses PKCE and does not request Gmail or Calendar scopes', a
   await expect(page.getByText('Synthetic authorization screen')).toBeVisible();
   expect(authorization).not.toBeNull();
   const url = authorization as unknown as URL;
-  expect(url.searchParams.get('provider')).toBe('google');
   expect(url.searchParams.get('code_challenge')).toBeTruthy();
-  expect(url.searchParams.get('scopes')).not.toMatch(/gmail|calendar/);
+  expect(url.searchParams.get('scope')).toBe('openid email profile');
+  expect(url.searchParams.get('scope')).not.toMatch(/gmail|calendar/);
   expect(errors).toEqual([]);
 });
 test('an authenticated user creates a chat, chooses a model and receives one persisted answer', async ({
@@ -499,8 +517,7 @@ test('an authenticated user creates a chat, chooses a model and receives one per
   });
 
   expect(errors).toEqual([]);
-  if (test.info().project.name === 'mobile-web')
-    await page.getByRole('button', { name: 'Open conversation history' }).click();
+  await openAccountMenu(page);
   await expect(page.getByRole('button', { name: 'Settings', exact: true }).first()).toBeVisible();
 });
 test('the first send keeps the bubble, thinking indicator, and composer mounted through acknowledgement', async ({
@@ -600,6 +617,8 @@ test('a running chat shows a spark in the sidebar', async ({ context, page }) =>
     });
   });
   await page.goto('/');
+  if (test.info().project.name === 'mobile-web')
+    await page.getByRole('button', { name: 'Open conversation history' }).click();
   const mark = page.getByRole('progressbar', { name: 'Answering' });
   await expect(mark).toBeVisible();
   await expect(mark.getByTestId('answering-spark')).toBeVisible();
@@ -2231,11 +2250,7 @@ test('workspace persists project memory, document versions and scheduled task pa
     if (m.type() === 'error') errors.push(m.text());
   });
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
-  if (testInfo.project.name === 'mobile-web') {
-    await page.getByRole('button', { name: 'Open conversation history' }).click();
-  }
-  await page.getByRole('button', { name: 'Projects', exact: true }).last().click();
+  await page.goto('/workspace');
   await page.getByLabel('Project name', { exact: true }).fill('Synthetic career project');
   await page
     .getByLabel('Project memory', { exact: true })
@@ -2299,7 +2314,7 @@ test('response tools save a versioned document and prepare passage follow-ups wi
   await page.getByLabel('Selected response passage', { exact: true }).fill('synthetic answer');
   await page.getByRole('button', { name: 'Explain', exact: true }).click();
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
-    'Explain the following passage:\n\nsynthetic answer',
+    'Explain the following passage. Respond in the same language as the passage (not the language of this instruction):\n\nsynthetic answer',
   );
   expect(base.submissions).toHaveLength(1);
   await page.getByRole('button', { name: 'More message actions', exact: true }).click();
@@ -2452,9 +2467,7 @@ for (const scheme of ['light', 'dark'] as const) {
       if (m.type() === 'error') errors.push(m.text());
     });
     await page.goto('/');
-    if (info.project.name === 'mobile-web') {
-      await page.getByRole('button', { name: 'Open conversation history' }).click();
-    }
+    await openAccountMenu(page, info.project.name);
     await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
     await expect(page.getByTestId('settings-modal')).toBeVisible();
     await expect(page.getByText('Settings', { exact: true }).last()).toHaveCSS(
@@ -2466,10 +2479,7 @@ for (const scheme of ['light', 'dark'] as const) {
       path: `/tmp/ai-chat-style-settings-${scheme}-${info.project.name}.png`,
     });
     await page.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
-    if (info.project.name === 'mobile-web') {
-      await page.getByRole('button', { name: 'Open conversation history' }).click();
-    }
-    await page.getByRole('button', { name: 'Projects', exact: true }).last().click();
+    await page.goto('/workspace');
     await page.getByLabel('Project name', { exact: true }).fill('Synthetic shared project');
     await page
       .getByLabel('Project memory', { exact: true })
@@ -2617,11 +2627,7 @@ test('Russian workspace keeps localized navigation and shared selection styling'
   await fixture(page, 'Synthetic answer', 'ru');
   await workspaceFixture(page);
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
-  if (info.project.name === 'mobile-web') {
-    await page.getByRole('button', { name: 'Открыть историю', exact: true }).click();
-  }
-  await page.getByRole('button', { name: 'Проекты', exact: true }).last().click();
+  await page.goto('/workspace');
   await expect(page.getByText('Рабочее пространство', { exact: true })).toBeVisible();
   const scheduleTab = page.getByRole('button', { name: 'Задачи по расписанию', exact: true });
   await scheduleTab.click();
@@ -2705,6 +2711,7 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
       version: 1,
       created_at: time,
       updated_at: new Date().toISOString(),
+      pinned_at: null as string | null,
     },
     {
       id: chatTwoId,
@@ -2714,6 +2721,7 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
       version: 1,
       created_at: time,
       updated_at: new Date().toISOString(),
+      pinned_at: null as string | null,
     },
   ];
   await page.route('http://localhost:3001/v1/conversations**', async (route) => {
@@ -2721,7 +2729,16 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
     const u = new URL(req.url());
     if (req.method() === 'GET' && u.pathname === '/v1/conversations' && u.searchParams.get('pinned') === 'true') {
       return route.fulfill({
-        json: { data: [], next_cursor: null },
+        json: { data: conversations.filter((item) => item.pinned_at), next_cursor: null },
+        headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+      });
+    }
+    if ((req.method() === 'PUT' || req.method() === 'DELETE') && u.pathname.endsWith('/pin')) {
+      const id = u.pathname.split('/')[3];
+      const item = conversations.find((value) => value.id === id);
+      if (item) item.pinned_at = req.method() === 'PUT' ? time : null;
+      return route.fulfill({
+        json: { data: item ?? conversations[0] },
         headers: { 'access-control-allow-origin': 'http://localhost:8092' },
       });
     }

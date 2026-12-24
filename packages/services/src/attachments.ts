@@ -1,6 +1,6 @@
 import { AppError } from '@ai-chat/contracts';
 import { withWorker } from '@ai-chat/database';
-import { downloadStoredObject, extractIsolated } from '@ai-chat/integrations';
+import { downloadStoredObject, extractIsolated, isStoredObjectError } from '@ai-chat/integrations';
 
 type Part = { type: string; file_id?: string; filename?: string; text?: string };
 type Message = { role: string; content: string | Part[] };
@@ -58,16 +58,29 @@ export function attachmentMessages() {
         const key = `${owner}:${id}:${row.sha256}`;
         let url = images.get(key);
         if (!url) {
-          const bytes = await downloadStoredObject(String(row.object_key));
-          const decoded = await extractIsolated(bytes, String(row.original_name));
-          if (!decoded.image)
-            throw new AppError(
-              422,
-              'IMAGE_INVALID',
-              'This photo could not be opened. Upload a JPG or PNG copy.',
-            );
-          url = `data:${decoded.image.mime};base64,${Buffer.from(decoded.image.data).toString('base64')}`;
-          images.set(key, url);
+          try {
+            const bytes = await downloadStoredObject(String(row.object_key));
+            const decoded = await extractIsolated(bytes, String(row.original_name));
+            if (!decoded.image)
+              throw new AppError(
+                422,
+                'IMAGE_INVALID',
+                'This photo could not be opened. Upload a JPG or PNG copy.',
+              );
+            url = `data:${decoded.image.mime};base64,${Buffer.from(decoded.image.data).toString('base64')}`;
+            images.set(key, url);
+          } catch (error) {
+            if (isStoredObjectError(error) && error.code === 'ATTACHMENT_UNAVAILABLE') {
+              content.set(id, [
+                {
+                  type: 'text',
+                  text: `[Attachment ${row.original_name} is temporarily unavailable. Its contents cannot be read. If the user asks to analyze this file, ask them to upload it again.]`,
+                },
+              ]);
+              continue;
+            }
+            throw error;
+          }
         }
         content.set(id, [
           { type: 'text', text: `[Attached photo: ${row.original_name}]` },

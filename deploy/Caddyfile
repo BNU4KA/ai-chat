@@ -1,6 +1,6 @@
 (ai_chat_csp) {
     @ai_chat_html path *.html
-    header @ai_chat_html Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: {args[0]}; media-src 'self' blob: {args[0]}; connect-src 'self' {args[0]}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    header @ai_chat_html Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
 chat.72-56-89-122.sslip.io {
@@ -12,7 +12,11 @@ chat.72-56-89-122.sslip.io {
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
     }
 
-    @api path /v1/* /health/* /integrations/google/callback /openapi.json
+    request_body {
+        max_size 21MB
+    }
+
+    @api path /v1/* /health/* /integrations/google/callback /auth/google/callback /openapi.json
     handle @api {
         reverse_proxy 127.0.0.1:3001 {
             flush_interval -1

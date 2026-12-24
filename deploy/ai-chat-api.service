@@ -11,7 +11,7 @@ User=aichat
 Group=aichat
 WorkingDirectory=/opt/ai-chat/current
 EnvironmentFile=/etc/ai-chat/server.env
-Environment=NODE_OPTIONS=--max-old-space-size=128
+Environment=NODE_OPTIONS=--max-old-space-size=256
 ExecStart=/opt/ai-chat/toolchain/node/bin/node apps/api/src/index.ts
 Restart=on-failure
 RestartSec=5
@@ -19,11 +19,12 @@ TimeoutStopSec=30
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
+ReadWritePaths=/var/lib/ai-chat
 ProtectHome=true
 RestrictSUIDSGID=true
 UMask=0077
-MemoryHigh=192M
-MemoryMax=256M
+MemoryHigh=384M
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

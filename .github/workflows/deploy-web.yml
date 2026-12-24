@@ -38,24 +38,18 @@ jobs:
         working-directory: apps/client
         env:
           EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           assert.ok(process.env.EXPO_PUBLIC_API_URL === 'https://chat.agent-gabena.site',
             'The web API must be on the application origin for the CSP.');
-          const storage = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
-          const url = URL.parse(storage);
-          assert.ok(url?.protocol === 'https:' && url.origin === storage,
-            'Use the exact HTTPS Supabase origin without a trailing slash.');
           JS
           node node_modules/expo/bin/cli export --platform web
       - name: Reject a build that contains server secrets
         working-directory: apps/client
         run: |
-          if grep -R -E -q 'service_role|ENCRYPTION_KEYS|postgres://|GOOGLE_OAUTH_CLIENT_SECRET|synthetic\.supabase|your-project\.supabase' dist; then
-            for pattern in 'service_role' 'ENCRYPTION_KEYS' 'postgres://' 'GOOGLE_OAUTH_CLIENT_SECRET' 'synthetic\.supabase' 'your-project\.supabase'; do
+          if grep -R -E -q 'service_role|ENCRYPTION_KEYS|AUTH_JWT_SECRET|postgres://|GOOGLE_OAUTH_CLIENT_SECRET' dist; then
+            for pattern in 'service_role' 'ENCRYPTION_KEYS' 'AUTH_JWT_SECRET' 'postgres://' 'GOOGLE_OAUTH_CLIENT_SECRET'; do
               grep -R -l -E "$pattern" dist | sed "s|^|matched pattern ${pattern} in |" || true
             done
             echo 'The web export contains a private or placeholder value.' >&2

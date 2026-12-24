@@ -4,9 +4,9 @@ import { assertRuntimeIsProductionSafe } from './auth.ts';
 assertRuntimeIsProductionSafe();
 if (
   process.env.NODE_ENV === 'production' &&
-  (!process.env.DATABASE_URL || !process.env.ENCRYPTION_KEYS)
+  (!process.env.DATABASE_URL || !process.env.ENCRYPTION_KEYS || !process.env.AUTH_JWT_SECRET || !process.env.STORAGE_DIR)
 ) {
-  throw new Error('DATABASE_URL and ENCRYPTION_KEYS are required in production');
+  throw new Error('DATABASE_URL, ENCRYPTION_KEYS, AUTH_JWT_SECRET and STORAGE_DIR are required in production');
 }
 
 const app = buildServer();
