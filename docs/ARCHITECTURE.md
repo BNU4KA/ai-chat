@@ -9,14 +9,14 @@
 | Server state       | TanStack Query; React state for transient UI                                            |
 | API                | Fastify on Node.js active LTS, compatible with the chosen Expo tooling                  |
 | Validation         | Zod schemas shared through packages/contracts                                           |
-| Identity           | Supabase Auth with Google provider                                                      |
-| Data               | Supabase PostgreSQL; SQL migrations; private Supabase Storage                           |
+| Identity           | API-issued Google SSO sessions                                                          |
+| Data               | PostgreSQL on the application host; SQL migrations; private local object storage        |
 | Durable jobs       | pg-boss, separate worker; dedicated queue schema and DB role                            |
 | Database access    | pg parameterized SQL; no ORM in MVP                                                     |
 | Models             | OpenRouter chat/completions over fetch; tools and SSE in one adapter                    |
 | Search             | Tavily Search via server fetch; no user-managed search key                              |
 | Document retrieval | PostgreSQL full-text search over extracted chunks; no embeddings                        |
-| Tests              | Vitest, Fastify inject, local PostgreSQL/Supabase integration tests, Playwright web E2E |
+| Tests              | Vitest, Fastify inject, local PostgreSQL integration tests, Playwright web E2E |
 | Formatting         | ESLint and Prettier with a shared root configuration                                    |
 
 At T01 select exact mutually compatible versions and pin the package manager and Node version.
@@ -42,25 +42,25 @@ docs                        # Requirements, progress, decisions, setup
 
 Create packages as implementation needs them. No empty service frameworks. Shared packages
 must not import apps. The runtime accepts adapters and does not depend on Fastify or React.
-All business writes go through the API. The client does not write application tables directly;
-Supabase Auth is used directly for sign-in. Realtime conversation invalidations are optional;
+All business writes go through the API. The client does not write application tables directly.
+Google sign-in is completed by the API. Realtime conversation invalidations are optional;
 focus refresh + five-second foreground polling must work without them.
 
 Deploy web as static assets; API and worker as long-running processes from the same codebase.
-Use containers with managed Supabase; do not buy/select a hosting account without owner input.
+Use the application VPS for API, worker, PostgreSQL, and files; do not buy extra hosting without owner input.
 API reverse proxy must support SSE and disable buffering for that route. The worker must not
 depend on mobile background execution, an open browser, or a long-lived HTTP request.
 
 ## Authentication and Google connections
 
-Web sign-in: Supabase Google OAuth with PKCE and an allowlisted web callback.
-Native sign-in: @react-native-google-signin/google-signin to obtain an ID token, exchanged via
-Supabase signInWithIdToken. Use development builds and configure iOS/Android OAuth clients.
-Use the provider SDK's documented nonce/audience checks; never implement token verification by parsing alone.
+Web sign-in: API Google OAuth with PKCE and an allowlisted callback.
+Native sign-in: @react-native-google-signin/google-signin to obtain an ID token, verified by the API
+against Google JWKS, issuer, audience, and expiry. Use development builds and configure iOS/Android OAuth clients.
+Never implement token verification by parsing alone.
 
-Validate Supabase access JWTs against the project's supported signing configuration and claims
+Validate API access JWTs against `AUTH_JWT_SECRET` and claims
 (issuer, audience, expiry, subject); do not trust client user IDs. Native session storage must use
-a documented secure adapter, including SDK-specific size constraints. Web uses SDK session storage
+a documented secure adapter, including SDK-specific size constraints. Web uses local session storage
 and a strict CSP; acknowledge the residual XSS risk, sanitize Markdown, and never enable raw HTML.
 Refresh once on 401; then return to sign-in. Keep private content out of anonymous caches.
 
@@ -68,7 +68,7 @@ Integration OAuth is independent of SSO. Use server authorization-code flow with
 single-use state bound to the user/capability, and encrypted offline refresh tokens. Never put bearer
 credentials in URLs. Callback is on the API; mobile receives only a completion signal/deep link.
 Polling integration status is the fallback if the app was closed. Do not require browser cookies
-for API authentication or send Supabase tokens to Google. Request minimal scopes for the
+for API authentication. Request minimal scopes for the
 capability being enabled; do not interpret SSO scopes as Gmail permission.
 
 A single Google grant backs both capabilities. Incremental consent may add Gmail or Calendar
@@ -89,8 +89,8 @@ Reject invalid credentials without replacing a working key. UI receives only las
 status, and timestamps. Google refresh tokens never reach the application client or model context.
 Redact Authorization, cookies, provider keys, request bodies containing secrets, and tokens in errors.
 
-Validate secret configuration at startup. Public Expo env contains only API URL, Supabase URL,
-publishable key, and required public OAuth client IDs. Service-role keys, DB credentials, encryption
+Validate secret configuration at startup. Public Expo env contains only API URL
+and required public OAuth client IDs. DB credentials, `AUTH_JWT_SECRET`, encryption
 keys, Google client secret, and Tavily key are server-only. Include placeholders in .env.example.
 Do not add a shared operator OpenRouter key as a fallback for users without keys.
 
@@ -122,7 +122,7 @@ Use request_id/run_id logs with timing and status, without message/mail/file bod
 Runtime events retain only UI-safe bounded data; raw model requests/responses are not log archives.
 Keep provider billable usage where supplied; unknown cost remains null, never zero by assumption.
 
-Local setup: client, API, worker, Supabase CLI or documented local Supabase, test DB, public
+Local setup: client, API, worker, local PostgreSQL, object directory, test DB, public
 Google client IDs, server integration credentials, and authorized OpenRouter test key. Use separate
 Google test/production projects. Missing providers show unavailable capability and actionable setup.
 
@@ -135,9 +135,8 @@ Record hosting/search/storage and OAuth verification dependencies separately fro
 
 - [Expo Router](https://docs.expo.dev/router/introduction/)
 - [Expo Google authentication](https://docs.expo.dev/guides/google-authentication/)
-- [Supabase Google](https://supabase.com/docs/guides/auth/social-login/auth-google)
-- [Supabase social sign-in and provider tokens](https://supabase.com/docs/guides/auth/social-sign-in)
-- [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)
+- [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+- [PostgreSQL row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
 - [OpenRouter current key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key)
 - [OpenRouter streaming](https://openrouter.ai/docs/api_reference/streaming)
 - [OpenRouter tool calling](https://openrouter.ai/blog/tutorials/tool-calling/)

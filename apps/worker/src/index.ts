@@ -47,6 +47,9 @@ import { imageSearchAvailable, processImageGallery } from './image-gallery.ts';
 if (process.env.NODE_ENV === 'production' && process.env.AI_CHAT_MODEL_ADAPTER) {
   throw new Error('AI_CHAT_MODEL_ADAPTER cannot be set in production');
 }
+if (process.env.NODE_ENV === 'production' && (!process.env.STORAGE_DIR || !process.env.AUTH_JWT_SECRET)) {
+  throw new Error('STORAGE_DIR and AUTH_JWT_SECRET are required in production');
+}
 
 if (!process.env.DATABASE_URL) {
   console.log({ service: 'worker', queue: 'unconfigured' });

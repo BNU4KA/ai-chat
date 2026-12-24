@@ -4,16 +4,18 @@ import { consumeReturnPath } from '../../src/return-path';
 import { Platform } from 'react-native';
 import { supabase } from '../../src/supabase';
 import { Loading, Page, ErrorNotice, Button } from '../../src/ui';
+
 let exchange: { code: string; promise: Promise<void> } | null = null;
+
 export default function Callback() {
   const router = useRouter();
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
-    if (Platform.OS !== 'web' || !supabase) {
+    if (Platform.OS !== 'web') {
       setError(new Error('This sign-in link is not available.'));
       return;
     }
-    const code = new URL(window.location.href).searchParams.get('code');
+    const code = new URL(window.location.href).searchParams.get('login_code');
     if (!code) {
       void supabase.auth.getSession().then(({ data }) => {
         if (data.session) router.replace('/');
@@ -25,9 +27,8 @@ export default function Callback() {
       exchange = {
         code,
         promise: (async () => {
-          const result = await supabase!.auth.exchangeCodeForSession(code);
+          await supabase.auth.exchangeLoginCode(code);
           window.history.replaceState({}, '', '/auth/callback');
-          if (result.error) throw new Error('Sign-in could not be completed. Please try again.');
         })(),
       };
     void exchange.promise

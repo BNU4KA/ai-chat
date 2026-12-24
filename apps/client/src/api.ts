@@ -5,7 +5,6 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details: Record<string, unknown> = {}) {super(message);}
 }
 export async function authorizedFetch(path: string, init: RequestInit = {}, refreshed = false): Promise<Response> {
-  if(!supabase)throw new ApiError(401,'UNAUTHENTICATED','Sign in is not available.');
   const {data} = await supabase.auth.getSession();
   if (!data.session) throw new ApiError(401, 'UNAUTHENTICATED', 'Sign in to continue');
   const headers = new Headers(init.headers);
@@ -13,10 +12,10 @@ export async function authorizedFetch(path: string, init: RequestInit = {}, refr
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
   const response = await streamingFetch(`${apiUrl}${path}`, {...init, headers});
   if (response.status === 401 && !refreshed) {
-    const refreshedSession = await supabase!.auth.refreshSession();
+    const refreshedSession = await supabase.auth.refreshSession();
     if (!refreshedSession.error && refreshedSession.data.session) return authorizedFetch(path, init, true);
   }
-  if(response.status===401&&refreshed)await supabase?.auth.signOut({scope:'local'});
+  if(response.status===401&&refreshed)await supabase.auth.signOut();
   if (!response.ok) {
     const body = await response.json().catch(() => null) as {
       message?: string;

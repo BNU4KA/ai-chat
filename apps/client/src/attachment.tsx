@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, StyleSheet, View } from 'react-native';
 import Reanimated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useQuery } from '@tanstack/react-query';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { ChatGptIcon } from './chatgpt-icons';
 import { useTheme } from './theme';
 import { useMotionPaused } from './motion';
@@ -57,7 +57,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  unavailable: {
+    alignSelf: 'flex-start',
+    maxWidth: 320,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  unavailableRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  unavailableCopy: { flex: 1, gap: 4, minWidth: 0 },
+  unavailableName: { fontSize: 13, fontWeight: '500' },
+  unavailableMeta: { fontSize: 12 },
 });
+
+function isUnavailable(error: unknown) {
+  return error instanceof ApiError && error.code === 'ATTACHMENT_UNAVAILABLE';
+}
 
 function PhotoSkeleton({ size }: { size: number }) {
   const { colors: c, isDark } = useTheme();
@@ -142,14 +159,50 @@ export function Attachment({
   const preview = useQuery({
     queryKey: ['attachment-preview', id],
     queryFn: () => api<{ url: string }>(`/v1/files/${id}/download`),
-    enabled: photo && file?.status === 'ready',
+    enabled: file?.status === 'ready',
     staleTime: 240000,
     refetchInterval: 240000,
+    retry: (count, error) => !isUnavailable(error) && count < 2,
   });
   const ready = file?.status === 'ready';
   const failed = file?.status === 'failed';
-  const photoLoading = photo && !failed && (!ready || preview.isLoading || !preview.data);
+  const unavailable = ready && isUnavailable(preview.error);
+  const photoLoading = photo && !failed && !unavailable && (!ready || preview.isLoading || !preview.data);
   const extension = (file?.filename.split('.').pop() ?? 'FILE').toUpperCase().slice(0, 4);
+
+  if (unavailable) {
+    return (
+      <View
+        testID="attachment-unavailable"
+        style={[
+          styles.unavailable,
+          onRemove ? styles.unavailableRow : null,
+          { borderColor: c.border, backgroundColor: c.raised },
+        ]}
+      >
+        <View style={styles.unavailableCopy}>
+          <Text translate={false} numberOfLines={1} style={[styles.unavailableName, { color: c.text }]}>
+            {file?.filename ?? 'File'}
+          </Text>
+          <Text style={[styles.unavailableMeta, { color: c.muted }]}>Attachment temporarily unavailable</Text>
+        </View>
+        {onRemove && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Remove attachment from message"
+            onPress={onRemove}
+            hitSlop={8}
+            style={({ hovered }) => [
+              styles.download,
+              { backgroundColor: hovered ? c.hover : 'transparent' },
+            ]}
+          >
+            <ChatGptIcon name="close" size={14} color={c.muted} />
+          </Pressable>
+        )}
+      </View>
+    );
+  }
 
   if (!photo && ready && !compact) {
     return (

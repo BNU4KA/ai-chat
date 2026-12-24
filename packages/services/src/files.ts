@@ -62,9 +62,11 @@ export async function processFile(id: string) {
     });
   } catch (error) {
     const code =
-      error instanceof Error && /^[A-Z_]+$/.test(error.message)
-        ? error.message
-        : 'EXTRACTION_FAILED';
+      error instanceof Error && 'code' in error && /^[A-Z_]+$/.test(String(error.code))
+        ? String(error.code)
+        : error instanceof Error && /^[A-Z_]+$/.test(error.message)
+          ? error.message
+          : 'EXTRACTION_FAILED';
     await withWorker(async (tx) => {
       await tx.query(
         "update files set status='failed',error_code=$3,processing_token=null,processing_until=null,version=version+1,updated_at=now() where id=$1 and processing_token=$2 and deleted_at is null",

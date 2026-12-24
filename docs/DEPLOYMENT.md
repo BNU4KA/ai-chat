@@ -17,7 +17,7 @@ Caddy hostname unchanged.
 Verified: trusted public HTTPS; web, callback and deep-link routes return 200; readiness reports
 database/queue ok; anonymous profile access returns 401; private env path returns 404. Actual
 Google login returned to the hosted origin and displayed the signed-in home screen. The owner
-added the Supabase redirect/site URLs. With the local development worker stopped, synthetic
+added the Google redirect and site URLs. With the local development worker stopped, synthetic
 photo and legacy Word uploads through the public API reached ready on the VPS worker.
 The synthetic identity/files were cleaned up; no paid model inference was needed for this
 deployment check. Previous live Gemini photo/DOCX proof remains in PROGRESS.
@@ -42,13 +42,13 @@ dependencies and Linux Sharp prebuilds were installed on the VPS.
 | `/srv/ai-chat/releases/<release>` | Public static web assets only                            |
 | `/srv/ai-chat/current`            | Active web release symlink                               |
 | `/etc/ai-chat/server.env`         | Root-owned secret environment, mode 0600                 |
-| `/etc/ai-chat/supabase-ca.crt`    | Public CA certificate, mode 0644                         |
+| `/var/lib/ai-chat/objects`        | Private uploaded files, owned by `ai-chat`               |
 | `/etc/caddy/conf.d/ai-chat.caddy` | Dedicated chat hostname and API proxy                    |
 
-The application uses its existing Supabase database, Auth and private Storage. Preserve
-`ENCRYPTION_KEYS` to retain access to existing encrypted user keys. Supply production
-`CLIENT_ORIGINS`, callback origins and the explicit database CA path; omit all test adapter
-and test JWT settings. Do not use another project's `.env`.
+The application uses local PostgreSQL, API-issued Google SSO, and private local Storage.
+Preserve `ENCRYPTION_KEYS` to retain access to existing encrypted user keys. Supply production
+`CLIENT_ORIGINS`, callback origins, `AUTH_JWT_SECRET`, `STORAGE_DIR`, and a local `DATABASE_URL`;
+omit all test adapter and test JWT settings. Do not use another project's `.env`.
 
 ## GitHub web deploy
 
@@ -65,8 +65,6 @@ Repository Actions secrets, not committed values:
 | `SSH_HOST` | VPS address |
 | `SSH_PRIVATE_KEY` | Dedicated deploy key, public half in root `authorized_keys` |
 | `EXPO_PUBLIC_API_URL` | Public site origin |
-| `EXPO_PUBLIC_SUPABASE_URL` | Hosted Supabase project URL |
-| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public Supabase key baked into the web client |
 
 The server environment at `/etc/ai-chat/server.env` stays only on the VPS.
 
@@ -78,21 +76,19 @@ Apply the header configuration to the actual static-site block for the target
 host. The web-only workflow does not modify or reload Caddy.
 
 Before the first rollout, add the following line to
-`/etc/caddy/conf.d/ai-chat-origin.conf` (root-owned, mode 0644). Replace the
-example with the exact HTTPS origin used by `EXPO_PUBLIC_SUPABASE_URL`; no key,
-wildcard, path, or trailing slash belongs in the file.
+`/etc/caddy/conf.d/ai-chat-origin.conf` (root-owned, mode 0644):
 
 ```caddy
-import ai_chat_csp https://project-ref.supabase.co
+import ai_chat_csp
 ```
 
 `deploy/Caddyfile` defines `ai_chat_csp` and imports the host-specific file
 inside the static route. When updating an existing host, retain its hostname,
 root, health handling, and SSE reverse proxy. Validate the complete
 `/etc/caddy/Caddyfile` with `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
-before reloading. The exact Supabase origin is shared by the browser's PKCE
-exchange, signed uploads, photo previews, and gallery images. The API and SSE
-are same-origin; upstream image-provider origins are not on the allowlist.
+before reloading. Sign-in, uploads, photo previews, and gallery images are
+same-origin. The API and SSE are same-origin; upstream image-provider origins
+are not on the allowlist.
 Google sign-in is a top-level redirect, not a Google script or iframe.
 Expo uses same-origin scripts and inline styles; the policy permits the styles
 but does not allow inline JavaScript or `eval`. The current bundle's Zod JIT
@@ -106,14 +102,12 @@ root with the pinned Node version and dependencies installed:
 ```bash
 (cd apps/client && CI=1 EXPO_NO_DOTENV=1 \
   EXPO_PUBLIC_API_URL=http://127.0.0.1:8098 \
-  EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:8099 \
-  EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=synthetic-public-key \
   node node_modules/expo/bin/cli export --platform web --output-dir ../../.local/csp-web)
 node deploy/csp-smoke.mjs
 ```
 
 The smoke serves the production export and the checked-in header value over
-loopback. It does not exercise Caddy, Google, or hosted Supabase. On authorized
+loopback. It does not exercise Caddy or Google. On authorized
 staging, confirm exactly one enforcing header on `/`, `/auth/callback`, and a
 conversation deep link, and no policy on the API. Then use an authorized test
 account to verify Google login, streamed replies, and a synthetic photo upload
@@ -132,11 +126,10 @@ do not loosen script restrictions to work around an export change.
    Resolve any conflict before installation; a 1 GB VPS is a small staging deployment,
    with limits on the API, worker and document-processing child processes.
 2. Confirm the chat hostname resolves to the server. Upload only the release archive,
-   reviewed deployment scripts, separate environment and public CA through authenticated SSH.
+   reviewed deployment scripts, and the separate environment through authenticated SSH.
 3. Run `deploy/bootstrap-runtime.sh` as root. It installs a checksum-verified Node distribution
    and pinned pnpm under the app's own toolchain, without replacing system Node.
-4. Install the environment at `/etc/ai-chat/server.env` (root:root, 0600) and CA at
-   `/etc/ai-chat/supabase-ca.crt` (root:root, 0644).
+4. Install the environment at `/etc/ai-chat/server.env` (root:root, 0600).
 5. Run `deploy/install-release.sh <archive> <release-id>`. It installs production dependencies
    on Linux, verifies the image decoder, activates dedicated systemd services, waits for
    readiness, backs up the existing Caddyfile, adds only the dedicated host and validates
@@ -148,19 +141,18 @@ do not loosen script restrictions to work around an export change.
 
 ## Authentication configuration
 
-In Supabase Authentication → URL Configuration, add:
+Register the Google SSO callback on the web OAuth client:
 
 ```text
-https://chat.72-56-89-122.sslip.io/auth/callback
+https://chat.agent-gabena.site/v1/auth/google/callback
+http://localhost:3001/v1/auth/google/callback
 ```
 
-Set Site URL to `https://chat.72-56-89-122.sslip.io` for the hosted deployment and retain
-`http://localhost:8081/auth/callback` if local development should continue working. The
-Google SSO provider still redirects to the same Supabase `/auth/v1/callback`; it does not
-need a new provider callback for this frontend hostname.
+Keep the web completion URL at `/auth/callback`. Users sign in with Google again after
+the hosted identity cutover.
 
 Optional Gmail/Calendar integration authorization is separate. Register
-`https://chat.72-56-89-122.sslip.io/integrations/google/callback` in its Google OAuth web
+`https://chat.agent-gabena.site/integrations/google/callback` in its Google OAuth web
 client, configure the corresponding client secret on the server, and keep its web completion
 URL at `/auth/integration`. This is not required for ordinary Google login and chat.
 

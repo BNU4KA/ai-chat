@@ -112,6 +112,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 60,
   },
+  headerChevron: { flexShrink: 0 },
   thread: { gap: 16 },
   composer: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
@@ -974,7 +975,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             setViewer({ url: value.url, name: known.filename });
           else void Linking.openURL(value.url);
         })
-        .catch(setError);
+        .catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ATTACHMENT_UNAVAILABLE')
+            setError(new Error('Attachment temporarily unavailable'));
+          else setError(error);
+        });
     },
     [cache, id],
   );
@@ -1595,7 +1600,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             },
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, overflow: 'hidden' }}>
             {!wide && (
               <Pressable
                 accessibilityRole="button"
@@ -1619,7 +1624,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               onPress={() => setDialog(dialog === 'models' ? null : 'models')}
               style={({ hovered, pressed }) => ({
                 height: 38,
-                maxWidth: wide ? 360 : 210,
+                flexGrow: wide ? 0 : 1,
+                flexShrink: 1,
+                minWidth: 0,
+                maxWidth: wide ? 360 : undefined,
                 paddingHorizontal: 10,
                 borderRadius: 10,
                 flexDirection: 'row',
@@ -1632,15 +1640,17 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               <Text
                 translate={false}
                 numberOfLines={1}
-                style={{ color: c.text, fontSize: 16, fontWeight: '600' }}
+                style={{ flexShrink: 1, color: c.text, fontSize: 16, fontWeight: '600' }}
               >
                 {modelLabel}
               </Text>
-              <ChatGptIcon name="chevronDown" size={15} color={c.muted} />
+              <View style={styles.headerChevron}>
+                <ChatGptIcon name="chevronDown" size={15} color={c.muted} />
+              </View>
             </Pressable>
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: 4 }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Progress"

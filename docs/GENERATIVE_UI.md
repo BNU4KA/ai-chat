@@ -330,7 +330,7 @@ when existing public images are requested or materially improve the answer.
 The query is a short public phrase, not a URL; it must not include private
 information or conversation details. The worker must also have
 `IMAGE_SEARCH_ENABLED=true`, `TAVILY_API_KEY`, and the existing private
-Supabase Storage configuration. Without them chat still works and no image
+local object storage configuration. Without them chat still works and no image
 search starts. Apply `0017_ui_image_galleries.sql` before deploying the API
 and worker. When rolling back, leave the additive migration, disable
 `IMAGE_SEARCH_ENABLED`, and allow queued gallery jobs and their outbox records

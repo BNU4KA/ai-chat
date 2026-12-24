@@ -1,5 +1,5 @@
 import {galleryCleanup,withWorker} from '@ai-chat/database';
-import {removeStoredObjects,deleteAuthUser} from '@ai-chat/integrations';
+import {removeStoredObjects} from '@ai-chat/integrations';
 import {revokeConnection} from './google.ts';
 export async function purgeAccount(owner:string){
  const fileKeys=await withWorker(async tx=>{
@@ -13,10 +13,10 @@ export async function purgeAccount(owner:string){
  if(fileKeys.expires>Date.now())throw new Error('Signed upload links are expiring');
  const revocations=await withWorker(async tx=>(await tx.query('select id from integration_revocations where owner_id=$1',[owner])).rows);
  for(const row of revocations)await revokeConnection(String(row.id));
- // Delete the Auth user before removing the profile. Old JWTs cannot recreate it: API
- // provisioning checks Auth.getUser when a profile does not exist.
- await deleteAuthUser(owner);
  await withWorker(async tx=>{
+  await tx.query('delete from auth_sessions where profile_id=$1',[owner]);
+  await tx.query('delete from login_codes where profile_id=$1',[owner]);
+  await tx.query('delete from auth_identities where profile_id=$1',[owner]);
   for(const table of ['run_sources','notices','schedule_occurrences','schedules','document_revisions','documents','project_files','message_files','document_chunks','approvals','tool_calls','run_events'])await tx.query(`delete from ${table} where owner_id=$1`,[owner]);
   await tx.query('update messages set run_id=null where owner_id=$1',[owner]);
   for(const table of ['runs','messages','files','oauth_states','encrypted_credentials','credential_revisions','integration_revocations','idempotency_records','rate_limits','integrations','conversations','projects','outbox'])await tx.query(`delete from ${table} where owner_id=$1`,[owner]);

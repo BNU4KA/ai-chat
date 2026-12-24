@@ -3,16 +3,15 @@
 ## Conventions
 
 UUID primary keys generated server-side; timestamptz stored in UTC; IANA timezone separately.
-All owned tables carry owner_id referencing the Auth user, directly or through an enforced
+All owned tables carry owner_id referencing the application user, directly or through an enforced
 composite FK. Cross-owner associations must fail even through privileged API code. JSONB
 uses shared schema validation; it is not an escape hatch for arbitrary provider payloads.
 Integer sequences use bigint in SQL and decimal strings in JSON where overflow is possible.
 All mutable top-level resources have version integer >= 1, incremented atomically.
 
 Business reads/writes go through API ownership checks. Enable RLS for owned data as defense
-in depth. Deny application client access to secret, queue, idempotency, outbox, and OAuth-state
-records entirely. Never expose Supabase service-role credentials. Service role bypasses RLS;
-a server-side owner check is mandatory even when a policy exists.
+in depth. Deny application client access to secret, queue, idempotency, outbox, OAuth-state,
+and login-session records entirely. A server-side owner check is mandatory even when a policy exists.
 
 ## Tables: minimum fields
 
@@ -22,7 +21,11 @@ Unless listed otherwise, rows have id uuid, owner_id uuid, created_at timestampt
 
 | Table | Additional fields |
 | --- | --- |
-| profiles | id = auth.users.id, email text?, display_name text?, avatar_url text?, locale text auto/en/ru default auto (existing values preserved), timezone text, theme system/light/dark, deletion_requested_at timestamptz?, managed_openrouter_key_id uuid?, key_priority personal/server default personal; no separate owner_id |
+| profiles | id = application user UUID, email text?, display_name text?, avatar_url text?, locale text auto/en/ru default auto (existing values preserved), timezone text, theme system/light/dark, deletion_requested_at timestamptz?, managed_openrouter_key_id uuid?, key_priority personal/server default personal; no separate owner_id |
+| auth_identities | google_subject text PK, profile_id uuid unique, email text? |
+| auth_sessions | profile_id uuid, refresh_hash text unique, expires_at timestamptz |
+| login_states | state_hash text PK, encrypted PKCE verifier, expires_at, consumed_at? |
+| login_codes | code_hash text PK, profile_id uuid, encrypted refresh_token text, expires_at, consumed_at? |
 | conversations | title text, title_source auto/manual, model_id text?, enabled_tools text[], deleted_at timestamptz? |
 | messages | conversation_id uuid, run_id uuid?, seq bigint, role user/assistant, content text, status pending/complete/partial/failed/cancelled, client_message_id uuid? |
 | runs | conversation_id uuid, user_message_id uuid, assistant_message_id uuid, attempt int, status enum, model_id text, tool_snapshot jsonb, credential_version int, cancel_requested_at timestamptz?, execution_ms int, model_calls int, tool_calls int, checkpoint jsonb, error_code text?, usage jsonb, started_at timestamptz?, finished_at timestamptz? |

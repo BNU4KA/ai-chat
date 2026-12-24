@@ -4,7 +4,8 @@ import { googleStatus } from '@ai-chat/services';
 import { googleConfigured, GoogleError } from '@ai-chat/integrations';
 import { registerFiles } from './files.ts';
 import { registerImageGalleries } from './ui-media.ts';
-import { storageConfigured, verifySupabaseUser } from '@ai-chat/integrations';
+import { registerLogin } from './login.ts';
+import { storageConfigured } from '@ai-chat/integrations';
 import { modelCatalog, validateChatModel } from '@ai-chat/services';
 import { randomUUID } from 'node:crypto';
 import { AppError, isAppError, applicationOpenApi } from '@ai-chat/contracts';
@@ -70,6 +71,15 @@ const PUBLIC = new Set([
   '/openapi.json',
   '/integrations/google/callback',
   '/v1/integrations/google/callback',
+  '/v1/auth/google/start',
+  '/v1/auth/google/callback',
+  '/auth/google/callback',
+  '/v1/auth/google/id-token',
+  '/v1/auth/session',
+  '/v1/auth/refresh',
+  '/v1/auth/logout',
+  '/v1/objects/upload',
+  '/v1/objects/download',
 ]);
 
 export function buildServer(): FastifyInstance {
@@ -85,6 +95,9 @@ export function buildServer(): FastifyInstance {
     genReqId: () => randomUUID(),
     bodyLimit: 1_000_000,
   });
+  app.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 20 * 1024 * 1024 }, (_request, body, done) => {
+    done(null, body);
+  });
 
   app.addHook('onRequest', async (request, reply) => {
     reply.header('cache-control', 'no-store');
@@ -97,7 +110,7 @@ export function buildServer(): FastifyInstance {
       reply.header('vary', 'origin');
       reply.header(
         'access-control-allow-headers',
-        'authorization,content-type,idempotency-key,if-match,last-event-id',
+        'authorization,content-type,idempotency-key,if-match,last-event-id,x-upsert',
       );
       reply.header('access-control-allow-methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     }
@@ -188,12 +201,7 @@ export function buildServer(): FastifyInstance {
     if (profile?.deletion_requested_at)
       throw new AppError(401, 'SESSION_EXPIRED', 'This account is being deleted.');
     if (!profile && !process.env.AI_CHAT_TEST_JWT_SECRET) {
-      try {
-        if ((await verifySupabaseUser(header.slice(7))) !== request.ownerId)
-          throw new Error('Invalid identity');
-      } catch {
-        throw new AppError(401, 'SESSION_EXPIRED', 'Sign in again');
-      }
+      throw new AppError(401, 'SESSION_EXPIRED', 'Sign in again');
     }
     await ensureProfile(request.ownerId, profileInput(request.claims));
   });
@@ -602,6 +610,7 @@ export function buildServer(): FastifyInstance {
   registerFiles(app, versionOf);
   registerImageGalleries(app);
   registerGoogle(app, versionOf);
+  registerLogin(app);
   return app;
 }
 

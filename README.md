@@ -59,7 +59,7 @@ web search have separate infrastructure costs; bringing a model key does not cov
 | -------------------------- | ---------------------------------------------------- |
 | App                        | Expo · React Native · React Native Web · Expo Router |
 | API & background execution | TypeScript · Fastify · PostgreSQL job queue          |
-| Accounts & data            | Supabase Auth · PostgreSQL · private Storage         |
+| Accounts & data            | Google SSO · PostgreSQL · private local Storage      |
 | Models & integrations      | OpenRouter · Tavily · Gmail · Google Calendar        |
 
 ## Roadmap
