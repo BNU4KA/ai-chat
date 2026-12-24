@@ -4,12 +4,11 @@
 
 The MVP implementation now includes the client, API, durable worker and provider adapters.
 Production now runs on the VPS with local PostgreSQL, API-issued Google SSO, and disk Storage.
-Hosted Supabase object download still returns `402 exceed_egress_quota`. Local attachment
-recovery is implemented and tested, but it is not deployed. A production Postgres dump and
-object archive were written before any later production change. Existing pre-cutover objects
-remain missing on disk until Storage download works or the files are uploaded again. See the
-latest dated section below for the current evidence and task statuses; older sections preserve
-the prior review history.
+Hosted Supabase object download still returns `402 exceed_egress_quota`. Attachment recovery
+is live in release `20261224T162944Z`. A production Postgres dump and object archive were
+written before that release. Existing pre-cutover objects remain missing on disk until
+Storage download works or the files are uploaded again. See the latest dated section below
+for the current evidence and task statuses; older sections preserve the prior review history.
 
 ## Historical task tracker — before MVP continuation
 
@@ -2275,10 +2274,20 @@ Backup before any later production change:
 `/var/backups/ai-chat/pre-attachment-fix-20261224T162413Z/postgres.dump`
 sha256 `22fea5395c857c298cf0ddbacbf62d20caa1993b002d5555e1e36d66fcb92547`;
 `objects.tar.gz` sha256 `5ab439b33d32998795c4f54be7da2a560fd9d247d27ec4036122dada7bc914b3`.
-`pg_restore -l` succeeded. Production services remained active. This change is
-not deployed.
+`pg_restore -l` succeeded. Production services remained active.
 
-Next: owner decides whether to deploy the attachment recovery release. Live object
-copy stays blocked while Storage download returns 402. Rollback is the current
-release pair `20261222T113316Z` plus the dump and object archive above. No schema
-migration is required.
+Published as release `20261224T162944Z` from commit `5992be1`. Runtime is
+`/opt/ai-chat/releases/20261224T162944Z` and web is
+`/srv/ai-chat/releases/20261224T162944Z`. Archive sha256
+`bd0ec0613a2c8b64b4de43d22b7ae18429c0e284d743b7c7a6515f0f0d1b18ea`. Previous
+runtime and web `20261222T113316Z` remain on disk. Caddy was not changed.
+No migration. Readiness returned database and queue ok. Home and `/sign-in`
+returned 200; anonymous `/v1/profile` returned 401. A present PNG capability
+download returned 200. A missing ready object capability download returned 404
+`ATTACHMENT_UNAVAILABLE`. The live API source contains `ATTACHMENT_UNAVAILABLE`
+and the live web bundle contains `Attachment temporarily unavailable`. Journal
+showed no error entries after the restart. `/var/lib/ai-chat/objects` still has
+10 files. A signed-in browser check of an old chat was not run.
+
+Next: copy objects if Storage download recovers. Rollback is the previous
+release pair `20261222T113316Z` plus the dump and object archive above.
