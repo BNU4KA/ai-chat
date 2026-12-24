@@ -130,9 +130,13 @@ pnpm --filter @ai-chat/client exec expo run:ios
 ```
 
 Generated `ios` and `android` directories are ignored (Expo Continuous Native Generation).
-No signing credentials are committed. Xcode 26.2 failed compiling the SDK 58
-ExpoModulesJSI dependency with `sending 'slot' risks causing data races`; see
-[upstream issue #52754](https://github.com/expo/expo/issues/52754).
+No signing credentials are committed. The workspace applies a version-specific patch to
+`expo-modules-jsi@58.0.22` for the Swift 6.2.3 compiler error in
+[Expo issue #52754](https://github.com/expo/expo/issues/52754). It follows the synchronous
+pointer capture pattern in [Expo PR #54073](https://github.com/expo/expo/pull/54073).
+Run `pnpm install --frozen-lockfile` at the repository root and `pod install` in
+`apps/client/ios` before rebuilding an existing workspace. The patch changes the resolved
+pod path. Retire the patch when the installed SDK ships a compatible fix.
 Xcode 27.2 (27B52) successfully built the Debug iPhone Simulator target for this
 repository after `expo prebuild --platform ios` and `pod install`. Open
 `apps/client/ios/AIChat.xcworkspace`, not the `.xcodeproj`. Simulator compile success
@@ -234,3 +238,7 @@ Review corrections add migration 0005 for document-source ownership. The worker 
 updated project-document tools as well as the shared contracts/runtime. Schedule maintenance is
 independent of the outbox timer. Apply all pending migrations before starting an authorized target
 release; this task tested them only against disposable local PostgreSQL.
+
+Apply migration 0020_draft_visibility.sql before the updated API to hide draft rows
+as soon as the conversation is deleted. Upgrade the client together with the API
+for the If-Match requirement on draft creation. No new credentials are needed.

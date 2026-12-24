@@ -1,5 +1,6 @@
 import { Children, useCallback, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { ui } from '../ui-tokens';
 import { useTheme } from '../theme';
 
 interface GroupLayoutProps {
@@ -17,10 +18,7 @@ export function WidgetGroupLayout({ id, label, layout, children }: GroupLayoutPr
   }, []);
   const columns = layout === 'columns';
   return (
-    <View
-      onLayout={columns ? onLayout : undefined}
-      style={[styles.group, { borderColor: colors.border }]}
-    >
+    <View onLayout={columns ? onLayout : undefined} style={styles.group}>
       {!!label && (
         <Text accessibilityRole="header" style={[styles.label, { color: colors.text }]}>
           {label}
@@ -40,8 +38,8 @@ export function WidgetGroupLayout({ id, label, layout, children }: GroupLayoutPr
 }
 
 const styles = StyleSheet.create({
-  group: { gap: 12, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: 10 },
-  label: { fontWeight: '600' },
+  group: { gap: ui.gap.medium, minWidth: 0 },
+  label: { fontSize: ui.type.body, fontWeight: '600' },
   items: { gap: 12, minWidth: 0 },
   columns: { flexDirection: 'row', flexWrap: 'wrap' },
   item: { minWidth: 0 },

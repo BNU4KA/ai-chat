@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { AnsweringSpark, FoolSpinner } from './fool-spinner';
 import { memo, useEffect, useMemo, useState } from 'react';
@@ -116,13 +117,13 @@ function SidebarNavRow({
         onHoverOut={() => setHovered(false)}
         onPress={onPress}
         style={({ pressed }) => ({
-          height: 36,
+          height: 40,
           flexDirection: 'row',
           alignItems: 'center',
           gap: 10,
           paddingHorizontal: expanded ? 10 : 0,
           justifyContent: expanded ? 'flex-start' : 'center',
-          borderRadius: 8,
+          borderRadius: ui.radius.row,
           backgroundColor:
             active || (!comingSoon && (pressed || hovered)) ? c.selected : 'transparent',
           opacity: comingSoon ? 0.38 : disabled ? 0.45 : 1,
@@ -132,14 +133,14 @@ function SidebarNavRow({
         })}
       >
         <View style={{ width: 20, alignItems: 'center', justifyContent: 'center' }}>
-          <ChatGptIcon name={icon} size={17} color={comingSoon ? c.subtle : c.text} />
+          <ChatGptIcon name={icon} size={19} color={comingSoon ? c.subtle : c.text} />
         </View>
         {expanded && (
           <Text
             numberOfLines={1}
             style={{
               flex: 1,
-              fontSize: 14,
+              fontSize: ui.type.label,
               color: comingSoon ? c.subtle : c.text,
               fontWeight: '400',
             }}
@@ -287,9 +288,9 @@ function ConversationSidebarView(props: SidebarProps) {
               accessibilityLabel={BRAND_NAME}
               onPress={triggerKawasaki}
               style={({ hovered }) => ({
-                height: 36,
+                height: 40,
                 paddingHorizontal: 8,
-                borderRadius: 8,
+                borderRadius: ui.radius.row,
                 justifyContent: 'center',
                 backgroundColor: hovered ? c.hover : 'transparent',
               })}
@@ -299,7 +300,7 @@ function ConversationSidebarView(props: SidebarProps) {
                 testID={partyActive ? 'kawasaki-party' : undefined}
                 translate={false}
                 numberOfLines={1}
-                style={{ fontSize: 14, fontWeight: '600', color: c.text }}
+                style={{ fontSize: 13, fontWeight: '600', color: c.text }}
               >
                 {BRAND_NAME}
               </Text>
@@ -374,30 +375,30 @@ function ConversationSidebarView(props: SidebarProps) {
                 icon="projects"
                 label="Projects"
                 expanded={props.expanded}
-                comingSoon
-                onPress={() => {}}
+                active={props.activeSection === 'projects'}
+                onPress={() => props.onWorkspace?.('projects')}
               />
               <SidebarNavRow
                 icon="library"
                 label="Library"
                 expanded={props.expanded}
-                comingSoon
-                onPress={() => {}}
+                active={props.activeSection === 'documents'}
+                onPress={() => props.onWorkspace?.('documents')}
               />
               <SidebarNavRow
                 icon="scheduled"
                 label="Scheduled"
                 expanded={props.expanded}
-                comingSoon
-                onPress={() => {}}
+                active={props.activeSection === 'schedules'}
+                onPress={() => props.onWorkspace?.('schedules')}
               />
               <SidebarNavRow
                 icon="bell"
                 label="Notifications"
                 expanded={props.expanded}
-                comingSoon
+                active={props.activeSection === 'notices'}
                 badge={props.unreadNotices}
-                onPress={() => {}}
+                onPress={() => props.onWorkspace?.('notices')}
               />
             </>
           )}
@@ -429,10 +430,10 @@ function ConversationSidebarView(props: SidebarProps) {
                       dataSet={{ active: selected || menuOpen ? 'true' : 'false' }}
                       testID="sidebar-chat-row"
                       style={{
-                        height: 36,
+                        height: 40,
                         flexDirection: 'row',
                         alignItems: 'center',
-                        borderRadius: 8,
+                        borderRadius: ui.radius.row,
                         backgroundColor: selected || menuOpen ? c.selected : 'transparent',
                       }}
                     >
@@ -446,12 +447,12 @@ function ConversationSidebarView(props: SidebarProps) {
                         }}
                         style={({ pressed, hovered }) => ({
                           flex: 1,
-                          height: 36,
+                          height: 40,
                           flexDirection: 'row',
                           alignItems: 'center',
                           gap: 6,
                           paddingHorizontal: 10,
-                          borderRadius: 8,
+                          borderRadius: ui.radius.row,
                           backgroundColor:
                             !selected && !menuOpen && (pressed || hovered) ? c.hover : 'transparent',
                         })}
@@ -464,7 +465,7 @@ function ConversationSidebarView(props: SidebarProps) {
                           numberOfLines={1}
                           style={{
                             flex: 1,
-                            fontSize: 14,
+                            fontSize: ui.type.label,
                             color: c.text,
                             fontWeight: selected ? '500' : '400',
                           }}
@@ -538,10 +539,10 @@ function ConversationSidebarView(props: SidebarProps) {
                 disabled={props.loadingMore}
                 onPress={props.onMore}
                 style={({ hovered }) => ({
-                  height: 36,
+                  height: 40,
                   justifyContent: 'center',
                   paddingHorizontal: 10,
-                  borderRadius: 8,
+                  borderRadius: ui.radius.row,
                   backgroundColor: hovered ? c.hover : 'transparent',
                 })}
               >
@@ -615,8 +616,9 @@ function ConversationSidebarView(props: SidebarProps) {
         )}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={props.displayName ?? 'Account menu'}
-          onPress={() => setProfileMenu((v) => !v)}
+          accessibilityLabel={props.expanded ? props.displayName ?? 'Account menu' : 'Settings'}
+          accessibilityState={{ expanded: profileMenu }}
+          onPress={() => props.expanded ? setProfileMenu((v) => !v) : props.onSettings?.()}
           style={({ hovered }) => [
             styles.footerRow,
             {
@@ -653,6 +655,7 @@ function ConversationSidebarView(props: SidebarProps) {
         <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuTarget(null)} />
         {menuTarget && (
           <View
+            accessibilityRole="menu"
             testID="popover-menu"
             style={{
               position: 'absolute',
@@ -660,7 +663,7 @@ function ConversationSidebarView(props: SidebarProps) {
               top: menuTarget.top,
               width: 168,
               padding: 6,
-              borderRadius: 12,
+              borderRadius: ui.radius.card,
               backgroundColor: c.raised,
               borderWidth: StyleSheet.hairlineWidth,
               borderColor: c.border,
@@ -726,7 +729,7 @@ const styles = StyleSheet.create({
   iconButton: {
     width: 34,
     height: 34,
-    borderRadius: 8,
+    borderRadius: ui.radius.row,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -735,7 +738,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderRadius: 8,
+    borderRadius: ui.radius.row,
   },
   menuItem: {
     flexDirection: 'row',
@@ -743,7 +746,7 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: ui.radius.row,
   },
 });
 

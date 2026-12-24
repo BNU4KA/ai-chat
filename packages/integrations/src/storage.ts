@@ -128,14 +128,14 @@ export async function uploadStoredObject(
   objectKey: string,
   bytes: Uint8Array,
   _contentType: string,
-  _signal?: AbortSignal,
+  signal?: AbortSignal,
 ) {
   if (!storageConfigured()) throw new Error('Private Storage is not configured');
   if (bytes.byteLength > LIMITS.fileBytes) throw new Error('FILE_TOO_LARGE');
   const path = objectPath(objectKey);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   try {
-    await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
+    await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal });
   } catch (error) {
     if (fsCode(error) === 'EEXIST') throw new Error('Private object could not be stored');
     throw classifyStorageFsError(error);

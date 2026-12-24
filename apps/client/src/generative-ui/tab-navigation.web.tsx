@@ -1,3 +1,4 @@
+import { ui } from '../ui-tokens';
 import {
   useCallback,
   useLayoutEffect,
@@ -15,7 +16,7 @@ const button: CSSProperties = {
   maxWidth: '100%',
   overflowWrap: 'anywhere',
   border: '1px solid',
-  borderRadius: 10,
+  borderRadius: ui.radius.pill,
   paddingInline: 10,
   font: 'inherit',
   cursor: 'pointer',
@@ -120,8 +121,8 @@ export function WidgetTabNavigation({
             style={{
               ...button,
               color: colors.text,
-              borderColor: selected ? colors.accent : colors.border,
-              background: selected ? colors.raised : colors.control,
+              borderColor: selected ? colors.info : colors.border,
+              background: selected ? colors.infoSoft : colors.control,
               fontWeight: selected ? '600' : '400',
             }}
             onClick={select}

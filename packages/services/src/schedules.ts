@@ -234,7 +234,7 @@ export async function maintainSchedules() {
   await withWorker(async (tx) => {
     const rows = (
       await tx.query(
-        `select o.id,o.owner_id,o.run_id,r.status,s.title from schedule_occurrences o join runs r on r.id=o.run_id join schedules s on s.id=o.schedule_id where o.status not in ('completed','cancelled','failed') and r.status in ('completed','cancelled','failed','waiting_approval') and o.status<>r.status for update of o skip locked limit 50`,
+        `select o.id,o.owner_id,o.run_id,r.status,s.title from schedule_occurrences o join runs r on r.id=o.run_id join schedules s on s.id=o.schedule_id where o.status not in ('completed','cancelled','failed') and r.status in ('completed','cancelled','failed','waiting_approval','waiting_input') and o.status<>r.status for update of o skip locked limit 50`,
       )
     ).rows;
     for (const row of rows) {

@@ -1,3 +1,5 @@
+import { NewChatPull } from './new-chat-pull';
+import { ui } from './ui-tokens';
 import { ModelList } from './model-list';
 import { ComposerInput, type ComposerHandle } from './composer-input';
 import { EMPTY_SHAPE, sameShape, type ComposerShape } from './composer-shape';
@@ -48,6 +50,7 @@ import * as Crypto from 'expo-crypto';
 import {
   ALL_TOOLS,
   emptyPrep,
+  requestsPractice,
   isInterviewGoal,
   prepSnapshotSchema,
   type PrepSnapshot,
@@ -113,8 +116,8 @@ const styles = StyleSheet.create({
     zIndex: 60,
   },
   headerChevron: { flexShrink: 0 },
-  thread: { gap: 16 },
-  composer: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
+  thread: { gap: 20 },
+  composer: { width: '100%', maxWidth: 792, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 4, gap: 8 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
   expandedComposer: { maxHeight: '88%' },
@@ -222,6 +225,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const { language, t } = useLocale();
   const width = useWindowDimensions().width;
   const wide = width >= 1024;
+  const [actionWidth, setActionWidth] = useState(wide ? 134 : 74);
   const inset = useSafeAreaInsets();
   const sidebarTransition = useSidebarTransition();
   const [drawer, setDrawer] = useState(false);
@@ -274,6 +278,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const submittedSlot = useRef<string | null>(null);
   const sentKeys = useRef(new Map<string, string>());
   const [error, setError] = useState<unknown>(null);
+  const pendingSettings = useRef(0);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const canSendRef = useRef(false);
@@ -290,6 +296,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [atBottom, setAtBottom] = useState(true);
   const stickRef = useRef(true);
   const scrollY = useRef(0);
+  const scrollHeight = useRef(0);
+  const upwardTravel = useRef(0);
   const following = useRef(false);
   const [focusedWidgetInputs] = useState(() => new Set<string>());
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -332,6 +340,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     setError(null);
     setEditingMessageId(null);
     setPassageOpenId(null);
+    stickRef.current = true;
+    scrollY.current = scrollHeight.current = upwardTravel.current = 0;
     setAtBottom(true);
   }, [activeId, profile.data?.id, setDraft, isLocallyCreated]);
 
@@ -523,6 +533,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   }, [messages.data, liveMessage, targetMessage.data]);
 
   const lastMessage = visibleMessages.at(-1);
+  const showPractice = useMemo(() => !!prep?.steps.length && requestsPractice(
+    visibleMessages.findLast(message => message.role === 'user')?.content ?? '',
+  ), [prep, visibleMessages]);
   const replySuggestions =
     lastMessage?.role === 'assistant' && lastMessage.status === 'complete'
       ? (lastMessage.suggestions ?? [])
@@ -628,18 +641,23 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       if (!body.enabled_tools) setDialog(null);
       return;
     }
+    pendingSettings.current++;
+    setSavingSettings(true);
     try {
       const value = await api<Conversation>(
         `/v1/conversations/${target.id}`,
         json('PATCH', body, target.version),
       );
-      if (target.id === id) cache.setQueryData(['conversation', id], value);
+      cache.setQueryData(['conversation', target.id], value);
       void cache.invalidateQueries({ queryKey: ['conversations'] });
+      if (chatIdRef.current !== id) return;
       setTargetChat(null);
       if (!body.enabled_tools) setDialog(null);
     } catch (e) {
       setError(e);
-      if (target.id === id) void chat.refetch();
+      if (target.id === chatIdRef.current) await chat.refetch();
+    } finally {
+      if (--pendingSettings.current === 0) setSavingSettings(false);
     }
   }
 
@@ -669,6 +687,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     const outgoingFiles = overridden ? [] : selectedFiles;
     const outgoingLocal = overridden ? [] : localFiles;
     if (
+      pendingSettings.current ||
       sending.current ||
       running ||
       uploading ||
@@ -708,6 +727,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       content: '',
       file_ids: [],
     };
+    setPrep(current => current ? { ...current, steps: [] } : null);
     setOptimisticSend({ navigation: epoch, usesDraft: !overridden, user, assistant });
     stickRef.current = true;
     setAtBottom(true);
@@ -890,6 +910,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   }
 
   async function retry() {
+    if (pendingSettings.current) return;
     setDialog(null);
     const user = [...visibleMessages].reverse().find((message) => message.role === 'user');
     if (!user) return;
@@ -928,7 +949,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const cancelEdit = useCallback(() => setEditingMessageId(null), []);
   const submitEdit = useCallback(
     async (messageId: string, text: string) => {
-      if (!id) return false;
+      if (!id || pendingSettings.current) return false;
       setError(null);
       try {
         const value = await api<{ run: Run }>(
@@ -988,6 +1009,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   }, []);
 
   async function upload(picked?: File, source: 'file' | 'camera' | 'library' = 'file') {
+    const epoch = navigation.current;
     setUploading(true);
     setError(null);
     try {
@@ -998,21 +1020,23 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           : source === 'library'
             ? await pickFromLibrary()
             : await pickFile();
-      if (!chosen) return;
+      if (!chosen || epoch !== navigation.current) return;
       if (selectedFiles.length + localFiles.length >= 5) return;
       const chatId = await ensureChat();
+      if (epoch !== navigation.current) return;
       const file = await uploadPicked(chosen, chatId);
+      if (epoch !== navigation.current) return;
       setSelectedFiles((old) => [...old, file.id]);
       cache.setQueryData(['files', chatId], (old: FileRecord[] | undefined) => [
         file,
         ...(old ?? []).filter((item) => item.id !== file.id),
       ]);
       await cache.invalidateQueries({ queryKey: ['files', chatId] });
-      if (!activeId && Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (epoch === navigation.current && !activeId && Platform.OS === 'web' && typeof window !== 'undefined') {
         window.history.replaceState(null, '', `/chat/${chatId}`);
       }
     } catch (e) {
-      setError(e);
+      if (epoch === navigation.current) setError(e);
     } finally {
       setUploading(false);
     }
@@ -1067,10 +1091,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const widgetActions = useMemo(
     () => ({
       submit: submitWidget,
-      disabled: busy || running || uploading || !credential.data?.configured || !chat.data?.model_id,
+      disabled: savingSettings || busy || running || uploading || !credential.data?.configured || !chat.data?.model_id,
       textError: widgetModelError,
     }),
-    [busy, running, uploading, credential.data?.configured, chat.data?.model_id, submitWidget, widgetModelError],
+    [savingSettings, busy, running, uploading, credential.data?.configured, chat.data?.model_id, submitWidget, widgetModelError],
   );
   const onComposerText = useCallback(
     (text: string) => {
@@ -1099,9 +1123,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const onDropFiles = useCallback(
     (files: File[]) => {
       void (async () => {
+        const epoch = navigation.current;
         let left = 5 - selectedFiles.length - localFiles.length;
         for (const file of files) {
-          if (left <= 0) break;
+          if (left <= 0 || epoch !== navigation.current) break;
           await uploadRef.current(file);
           left -= 1;
         }
@@ -1156,6 +1181,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
   const attachmentCount = selectedFiles.length + localFiles.length;
   const canSendReply =
+    !savingSettings &&
     !busy &&
     !uploading &&
     !!credential.data?.configured &&
@@ -1183,7 +1209,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const webEnabled = activeTools.includes('web');
   const webAvailable = capabilities.data?.tools.web === 'available';
   const multilineComposer = shape.multiline || attachmentCount > 0;
-  const stackedComposer = !wide || multilineComposer;
+  const stackedComposer = multilineComposer || composerExpanded || (!wide && shape.hasText);
 
   const attachBtn = (
     <Pressable
@@ -1291,14 +1317,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         flexShrink: 0,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: canSend ? c.accent : isDark ? '#424242' : '#d7d7d7',
+        backgroundColor: canSend ? ui.blue : c.control,
         opacity: pressed && canSend ? 0.8 : 1,
       })}
     >
       <ChatGptIcon
         name="arrowUp"
         size={17}
-        color={canSend ? c.accentText : isDark ? '#212121' : '#ffffff'}
+        color={canSend ? '#ffffff' : c.subtle}
       />
     </Pressable>
   );
@@ -1409,7 +1435,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           <View
             style={{
               paddingLeft: stackedComposer ? 0 : 40,
-              paddingRight: stackedComposer ? 0 : wide ? 122 : 84,
+              paddingRight: stackedComposer ? 0 : actionWidth + 4,
               minHeight: stackedComposer ? undefined : 36,
               justifyContent: 'center',
             }}
@@ -1435,6 +1461,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           >
             {attachBtn}
             <View
+              onLayout={(event) => setActionWidth(Math.ceil(event.nativeEvent.layout.width))}
               style={{
                 flexDirection: 'row',
                 gap: 6,
@@ -1444,8 +1471,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             >
               {!!id && !!currentModel?.reasoning_efforts?.length && (
                 <ReasoningEffortButton
+                  key={JSON.stringify([id, currentModel.id, currentModel.reasoning_efforts])}
                   efforts={currentModel.reasoning_efforts}
-                  value={chat.data?.reasoning_effort ?? null}
+                  value={chat.data?.reasoning_effort && currentModel.reasoning_efforts.includes(chat.data.reasoning_effort)
+                    ? chat.data.reasoning_effort : null}
                   wide={wide}
                   onSelect={(next) => void patch({ reasoning_effort: next })}
                 />
@@ -1609,10 +1638,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 style={({ hovered, pressed }) => ({
                   width: 36,
                   height: 36,
-                  borderRadius: 8,
+                  borderRadius: ui.radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                  backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
                 <ChatGptIcon name="sidebarHidden" size={18} color={c.muted} />
@@ -1628,13 +1657,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 flexShrink: 1,
                 minWidth: 0,
                 maxWidth: wide ? 360 : undefined,
-                paddingHorizontal: 10,
-                borderRadius: 10,
+                paddingHorizontal: wide ? 10 : 9,
+                borderRadius: ui.radius.pill,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 6,
                 backgroundColor:
-                  dialog === 'models' ? c.hover : hovered || pressed ? c.hover : 'transparent',
+                  dialog === 'models' ? c.hover : hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
               })}
             >
               <Text
@@ -1660,16 +1689,16 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 else setPrepSheet((value) => !value);
               }}
               style={({ hovered, pressed }) => ({
-                height: 34,
-                paddingHorizontal: 10,
-                borderRadius: 8,
+                height: 36,
+                paddingHorizontal: wide ? 10 : 9,
+                borderRadius: ui.radius.pill,
                 alignItems: 'center',
                 justifyContent: 'center',
                 opacity: prepBlocked ? 0.4 : 1,
-                backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
               })}
             >
-              <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Progress</Text>
+              {wide ? <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Progress</Text> : <ChatGptIcon name="progress" size={18} color={c.text} />}
             </Pressable>
             {!!id && visibleMessages.length > 0 && (
               <Pressable
@@ -1678,16 +1707,16 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 disabled={running || busy}
                 onPress={summarize}
                 style={({ hovered, pressed }) => ({
-                  height: 34,
-                  paddingHorizontal: 10,
-                  borderRadius: 8,
+                  height: 36,
+                  paddingHorizontal: wide ? 10 : 9,
+                  borderRadius: ui.radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
                   opacity: running || busy ? 0.4 : 1,
-                  backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                  backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
-                <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Summarize</Text>
+                {wide ? <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Summarize</Text> : <ChatGptIcon name="summary" size={18} color={c.text} />}
               </Pressable>
             )}
             {!!id && (
@@ -1699,12 +1728,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   setDialog('tools');
                 }}
                 style={({ hovered, pressed }) => ({
-                  width: 34,
-                  height: 34,
-                  borderRadius: 8,
+                  width: 36,
+                  height: 36,
+                  borderRadius: ui.radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                  backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
                 <ChatGptIcon name="dots" size={17} color={c.muted} />
@@ -1736,23 +1765,23 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               accessibilityRole="button"
               accessibilityLabel="Close dialog"
               onPress={() => setDialog(null)}
-              style={[StyleSheet.absoluteFill, { zIndex: 35 }]}
+              style={[StyleSheet.absoluteFill, { zIndex: 61 }]}
             />
             <View
               testID="model-popover"
               style={{
                 position: 'absolute',
-                top: 50,
+                top: headerOffset,
                 left: 16,
                 width: 340,
                 maxHeight: 430,
-                backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-                borderRadius: 16,
+                backgroundColor: c.surface,
+                borderRadius: ui.radius.bubble,
                 borderWidth: 1,
                 borderColor: c.border,
                 padding: 10,
                 gap: 8,
-                zIndex: 40,
+                zIndex: 62,
                 ...(Platform.OS === 'web'
                   ? {
                       boxShadow: isDark
@@ -1768,7 +1797,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   placeholder="Search models"
                   value={modelSearch}
                   onChangeText={setModelSearch}
-                  style={{ minHeight: 38, borderRadius: 10, fontSize: 14, paddingVertical: 6 }}
+                  style={{ minHeight: 38, borderRadius: ui.radius.card, backgroundColor: c.raised, fontSize: 14, paddingVertical: 6 }}
                 />
               </View>
               <ErrorNotice error={models.error} />
@@ -1914,9 +1943,17 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   const n = event.nativeEvent;
                   const y = n.contentOffset.y;
                   const near = y + n.layoutMeasurement.height >= n.contentSize.height - 100;
-                  const movedUp = y < scrollY.current - 8;
+                  // Web can clamp scrollTop while a streaming widget changes height.
+                  // A layout correction is not a request to stop following the answer.
+                  const shrink = Platform.OS === 'web'
+                    ? Math.max(0, scrollHeight.current - n.contentSize.height) : 0;
+                  const delta = scrollY.current - y - shrink;
+                  upwardTravel.current = delta < 0 ? 0 : upwardTravel.current + delta;
+                  const movedUp = upwardTravel.current > 8;
+                  scrollHeight.current = n.contentSize.height;
                   scrollY.current = y;
                   if (near) {
+                    upwardTravel.current = 0;
                     stickRef.current = true;
                     if (!atBottom) setAtBottom(true);
                     return;
@@ -1995,7 +2032,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   onError={setError}
                 />
               ))}
-              {prep && prep.stepsEnabled && prep.steps.length > 0 && !running && rows.at(-1)?.role === 'assistant' && (
+              {showPractice && prep && prep.stepsEnabled && prep.steps.length > 0 && !running && rows.at(-1)?.role === 'assistant' && (
                 <PrepSteps
                   key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')}
                   steps={prep.steps}
@@ -2134,6 +2171,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             onLayout={onDockLayout}
             style={[styles.dock, fades.dock, { paddingBottom: inset.bottom }]}
           >
+            {!wide && !!id && !composerExpanded && !uploading && !currentSend && attachmentCount === 0 && (
+              <NewChatPull key={id} onNew={() => void createChat()} />
+            )}
             {(!composerExpanded || isHome) && composer}
           </KeyboardStickyView>
           {composerExpanded && !isHome && (
@@ -2237,7 +2277,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
         <View
           style={{
-            borderRadius: 12,
+            borderRadius: ui.radius.card,
+            backgroundColor: c.raised,
             borderWidth: 1,
             borderColor: c.borderSubtle,
             overflow: 'hidden',
@@ -2324,7 +2365,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         {!!id && (
         <View
           style={{
-            borderRadius: 12,
+            borderRadius: ui.radius.card,
+            backgroundColor: c.raised,
             borderWidth: 1,
             borderColor: c.borderSubtle,
             overflow: 'hidden',

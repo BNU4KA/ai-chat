@@ -21,7 +21,6 @@ import {
   listDocumentDrafts,
   getDocumentDraft,
   updateDocumentDraft,
-  markDocumentDraftCreated,
   projects,
   saveProject,
   removeProject,
@@ -96,11 +95,13 @@ export function registerWorkspace(
   }));
   app.post('/v1/document-drafts/:id/create', async (r) => {
     const draft = await getDocumentDraft(r.ownerId, uuid(r));
-    if (draft.status !== 'draft')
-      throw new AppError(409, 'DRAFT_CREATED', 'This draft already became a file');
+    if (draft.status === 'created') return { data: draft };
     if (!draft.assistant_message_id)
       throw new AppError(422, 'VALIDATION_ERROR', 'This draft cannot be saved as a file');
+    if (versionOf(r) !== draft.version)
+      throw new AppError(409, 'VERSION_CONFLICT', 'Reload the draft before creating a file.');
     const outcome = await createDocumentFile({
+      draft: { id: draft.id, version: draft.version },
       ownerId: r.ownerId,
       conversationId: draft.conversation_id,
       assistantMessageId: draft.assistant_message_id,
@@ -110,12 +111,11 @@ export function registerWorkspace(
     });
     if (!outcome.ok || !outcome.data)
       throw new AppError(
-        422,
+        outcome.error?.code === 'VERSION_CONFLICT' ? 409 : 422,
         outcome.error?.code ?? 'DOCUMENT_FAILED',
         outcome.error?.message ?? 'The file could not be created.',
       );
-    const fileId = String((outcome.data as { file_id: string }).file_id);
-    return { data: await markDocumentDraftCreated(r.ownerId, draft.id, fileId) };
+    return { data: await getDocumentDraft(r.ownerId, draft.id) };
   });
   app.get('/v1/documents', async (r) => ({ data: await documentList(r.ownerId) }));
   app.get('/v1/documents/:id', async (r) => ({

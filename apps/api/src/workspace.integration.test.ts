@@ -561,6 +561,20 @@ it('durably deduplicates scheduled occurrences, pauses future dispatch and publi
       )
     ).rowCount,
   ).toBe(1);
+  await withWorker((tx) =>
+    tx.query("update runs set status='waiting_input' where id=$1", [occurrence.run_id]),
+  );
+  await maintainSchedules();
+  await maintainSchedules();
+  const notices = await withOwner(owner, (tx) =>
+    tx.query("select id from notices where run_id=$1 and title='Daily synthetic: waiting_input'", [
+      occurrence.run_id,
+    ]),
+  );
+  expect(notices.rowCount).toBe(1);
+  await withWorker((tx) =>
+    tx.query("update runs set status='queued' where id=$1", [occurrence.run_id]),
+  );
   await executeRun(String(occurrence.run_id), {
     now: () => new Date(),
     model: scriptedModel([{ text: 'Scheduled synthetic result' }]),

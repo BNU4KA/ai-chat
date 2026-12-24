@@ -221,6 +221,12 @@ are not accepted. Undefined chart values keep their categories and break line an
 area segments. Slider stops include both endpoints even when the range is not
 divisible by the step.
 
+Graph layout measures the response column. A hierarchy that would shrink below 80%
+uses an indented outline with the root first and every edge label alongside its child.
+Graphs with cycles, multiple parents or parallel edges keep their full topology in a
+fit-to-width overview. Full size enables horizontal panning. Text details remain
+available at both sizes. Heatmaps scroll within the widget when the values need more room.
+
 For custom drawings, use `diagram` with `kind: "vector"`, a title (up to 64
 characters), a plain-text description of what the drawing conveys (up to 400
 characters), and an integer canvas size of 32–512 units per side. Supply
@@ -368,3 +374,21 @@ open images visible. An unavailable status or an authorization or not-found
 response removes them. Chat/account deletion blocks access and purges preview
 objects with the rest of the private files. Already issued signed URLs have
 the same short lifetime as other private file links.
+
+### Responsive rendering and provider variations
+
+The structured stream accepts standalone UI frames surrounded by Markdown in
+one segment, including when a provider sends only the segments array. Fenced
+examples stay literal. A segment that expands beyond the document widget limit
+is rejected. The decoder drops exact repetitions of the primary presentation
+after validation. A tree with an omitted title gets a localized generic heading.
+Invalid relationships, unknown properties and truncated JSON remain invalid.
+
+Diagrams and interactive blocks share the chat card surface, heading and spacing.
+A wide, single-root, three-level tree groups children under their parents in
+columns based on measured space. Narrow layouts stack the branches. Other wide
+forests use indented rows. Full size and textual details remain available.
+Cartesian charts measure their own column. Short series align the captions with
+the data points. Longer series and scatter data use a wrapping legend. Generated
+tables with two or three short columns share available width. Tables with long
+values keep intrinsic widths and local keyboard scrolling.

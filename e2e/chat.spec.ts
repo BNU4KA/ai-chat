@@ -56,6 +56,7 @@ async function fixture(
   initialLocale: 'auto' | 'en' | 'ru' = 'en',
   evidenceSources: Record<string, unknown>[] = [],
   generatesFile = false,
+  suggestedPractice = false,
 ) {
   let supportsTools = true;
   let profileLocale = initialLocale;
@@ -350,7 +351,12 @@ async function fixture(
         {
           seq: generatesFile ? '5' : '3',
           type: 'run.completed',
-          payload: { assistant_message_id: assistantId, final_content: messages[1].content, usage },
+          payload: { assistant_message_id: assistantId, final_content: messages[1].content, usage,
+            ...(suggestedPractice ? {conversation_id:chatId,prep:{
+              goal:'Team',topics:[],removed:[],summary:'',stepsEnabled:true,mode:'coach',criteria:[],
+              steps:[{kind:'mini_task',title:'List the team members',why:'Remember roles'}],
+            }} : {}),
+          },
         },
       ].filter((event) => generatesFile || !event.type.startsWith('tool.'));
       return route.fulfill({
@@ -547,8 +553,8 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   await expect(greeting).toBeVisible();
   await expect(composer).not.toBeFocused();
   const composerWidth = (await page.getByTestId('composer-frame').boundingBox())!.width;
-  expect(composerWidth).toBeLessThanOrEqual(620);
-  if (info.project.name === 'desktop') expect(composerWidth).toBeLessThanOrEqual(540);
+  expect(composerWidth).toBeLessThanOrEqual(760);
+  if (info.project.name === 'desktop') expect(composerWidth).toBeGreaterThan(700);
   const originalComposer = await composer.elementHandle();
 
   await composer.fill('A message visible before chat creation');
@@ -755,7 +761,10 @@ test('reply suggestions appear under a finished answer and send the chosen reply
   await expect(page.getByTestId('user-message-bubble')).toHaveText('Add examples');
 });
 
-test('reasoning effort is chosen next to Tools and saved on the chat', async ({ context, page }) => {
+test('reasoning effort is chosen next to Tools and saved on the chat', async ({
+  context,
+  page,
+}) => {
   await seed(context);
   const f = await fixture(page);
   await page.goto('/');
@@ -767,7 +776,57 @@ test('reasoning effort is chosen next to Tools and saved on the chat', async ({ 
   await page.getByTestId('reasoning-effort-button').click();
   await page.getByTestId('reasoning-effort-high').click();
   await expect.poll(() => f.chatPatches.at(-1)?.reasoning_effort).toBe('high');
-  await expect(page.getByTestId('reasoning-effort-button')).toContainText('High');
+  await expect(page.getByTestId('reasoning-effort-button')).toHaveAccessibleName(/High/);
+  await page.screenshot({ path: test.info().outputPath('chat-active.png') });
+  await page.getByTestId('reasoning-effort-button').click();
+  const track = page.getByTestId('effort-track');
+  await expect(track).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('effort.png'), animations: 'disabled' });
+  const bar = (await track.boundingBox())!;
+  await page.mouse.move(bar.x + bar.width - 18, bar.y + 22);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width * 0.36, bar.y + 22, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => f.chatPatches.at(-1)?.reasoning_effort).toBe('low');
+  await expect(page.getByTestId('reasoning-effort-button')).toHaveAccessibleName(/Low/);
+  const trigger = (await page.getByTestId('effort-trigger').boundingBox())!;
+  await page.mouse.move(trigger.x + 15, trigger.y + 16);
+  await page.mouse.down();
+  await expect(page.getByTestId('effort-hold')).toBeVisible();
+  await page.mouse.move(trigger.x + 15, trigger.y + 16 - 88, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => f.chatPatches.at(-1)?.reasoning_effort).toBe('medium');
+  await expect(track).toBeHidden();
+  const effort = page.getByTestId('reasoning-effort-button');
+  await effort.focus();
+  await effort.press('Enter');
+  await expect(track).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(track).toBeHidden();
+  expect(f.chatPatches.at(-1)?.reasoning_effort).toBe('medium');
+  if (test.info().project.name === 'mobile-web') {
+    const grip = page.getByTestId('new-chat-pull');
+    const box = (await grip.boundingBox())!;
+    const touch = await context.newCDPSession(page);
+    for (const dy of [36, 96]) {
+      const point = { x: box.x + 56, y: box.y + 12 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ ...point, y: point.y - dy }],
+      });
+      await expect(page.getByTestId('new-chat-preview')).toBeVisible();
+      if (dy === 96)
+        await page.screenshot({
+          path: test.info().outputPath('new-chat.png'),
+          animations: 'disabled',
+        });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      if (dy === 36) await expect(grip).toBeVisible();
+    }
+    await expect(page.getByText(/What are we doing today/)).toBeVisible();
+    expect(f.submissions).toHaveLength(1);
+  }
 });
 
 async function pasteImage(page: Page, name: string) {
@@ -2096,7 +2155,7 @@ test('Russian auto locale and profile override persist on the ChatGPT home layou
   await expect(page.getByText(/Что будем делать сегодня/)).toBeVisible();
   await expect(page.getByLabel('Сообщение', { exact: true })).toHaveAttribute(
     'placeholder',
-    "Спросите it's kawasaki, bitches",
+    'Напишите сообщение',
   );
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
   await page.goto('/settings');
@@ -2124,6 +2183,11 @@ test('Russian auto locale and profile override persist on the ChatGPT home layou
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.screenshot({ path: test.info().outputPath('chatgpt-home.png'), animations: 'disabled' });
 });
+
+async function openWorkspace(page: Page, name: string) {
+  await page.getByRole('button', { name, exact: true }).last().click();
+  await expect(page).toHaveURL(/workspace.*tab=projects/);
+}
 
 async function workspaceFixture(page: Page) {
   const projects: Record<string, unknown>[] = [];
@@ -2250,7 +2314,11 @@ test('workspace persists project memory, document versions and scheduled task pa
     if (m.type() === 'error') errors.push(m.text());
   });
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/workspace');
+  await page.goto('/');
+  if (testInfo.project.name === 'mobile-web') {
+    await page.getByRole('button', { name: 'Open conversation history' }).click();
+  }
+  await openWorkspace(page, 'Projects');
   await page.getByLabel('Project name', { exact: true }).fill('Synthetic career project');
   await page
     .getByLabel('Project memory', { exact: true })
@@ -2479,7 +2547,10 @@ for (const scheme of ['light', 'dark'] as const) {
       path: `/tmp/ai-chat-style-settings-${scheme}-${info.project.name}.png`,
     });
     await page.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
-    await page.goto('/workspace');
+    if (info.project.name === 'mobile-web') {
+      await page.getByRole('button', { name: 'Open conversation history' }).click();
+    }
+    await openWorkspace(page, 'Projects');
     await page.getByLabel('Project name', { exact: true }).fill('Synthetic shared project');
     await page
       .getByLabel('Project memory', { exact: true })
@@ -2627,7 +2698,11 @@ test('Russian workspace keeps localized navigation and shared selection styling'
   await fixture(page, 'Synthetic answer', 'ru');
   await workspaceFixture(page);
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/workspace');
+  await page.goto('/');
+  if (info.project.name === 'mobile-web') {
+    await page.getByRole('button', { name: 'Открыть историю', exact: true }).click();
+  }
+  await openWorkspace(page, 'Проекты');
   await expect(page.getByText('Рабочее пространство', { exact: true })).toBeVisible();
   const scheduleTab = page.getByRole('button', { name: 'Задачи по расписанию', exact: true });
   await scheduleTab.click();
@@ -2859,11 +2934,8 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
     await page.getByRole('button', { name: "it's kawasaki, bitches", exact: true }).click();
     await expect(page.getByTestId('kawasaki-party')).toBeVisible();
 
-    await expect(page.getByRole('button', { name: 'Library', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Scheduled', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'Library', exact: true }).hover({ force: true });
-    await expect(page.getByTestId('coming-soon-tooltip')).toHaveText('Coming soon');
+    for (const name of ['Library', 'Scheduled', 'Notifications'])
+      await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
 
     const secondRow = page.getByRole('button', { name: 'Second synthetic chat', exact: true });
     const yBefore = (await secondRow.boundingBox())!.y;
@@ -2906,6 +2978,7 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
 
   await page.getByRole('button', { name: 'Choose tools', exact: true }).click();
   await expect(page.getByText('Tools & conversation', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('dialog-panel')).toHaveCSS('opacity', '1');
   await page.screenshot({
     path: `/tmp/ai-chat-tools-dialog-${info.project.name}.png`,
     animations: 'disabled',
@@ -3071,4 +3144,280 @@ test('switching chats keeps sidebar mounted and shows chat skeleton while loadin
   await expect(page.getByTestId('chat-thread-skeleton')).toBeVisible();
   releaseChat();
   await expect(page.getByTestId('chat-thread-skeleton')).toHaveCount(0);
+});
+
+test('a wide hierarchy shows its root and all branches without horizontal panning', async ({
+  context,
+  page,
+}) => {
+  await seed(context);
+  const f = await fixture(page);
+  const nodes = [
+    'Руководитель',
+    'Северный отдел',
+    'Южный отдел',
+    'Западный отдел',
+    'Восточный отдел',
+    'Производство',
+    'Логистика',
+  ].map((label, i) => ({ label, id: 'node' + i }));
+  const edges = nodes.slice(1).map(({ id }) => ({ from: 'node0', to: id, label: 'Координирует' }));
+  f.setCompletedWidget({
+    version: 1,
+    blocks: [
+      { id: 'team', type: 'diagram', props: { title: 'Команда', kind: 'tree', nodes, edges } },
+    ],
+  });
+  await page.goto('/chat/' + chatId);
+  const outline = page.getByTestId('diagram-outline');
+  await expect(outline).toBeVisible();
+  for (const { label } of nodes) {
+    const item = outline.getByText(label, { exact: true });
+    await expect(item).toBeVisible();
+    expect(
+      await item.evaluate(
+        (n) =>
+          n.getBoundingClientRect().left >= 0 &&
+          n.getBoundingClientRect().right <= innerWidth &&
+          n.scrollWidth <= n.clientWidth + 1,
+      ),
+    ).toBe(true);
+  }
+  const tree = page.getByTestId('generative-ui-diagram-tree');
+  await tree.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await tree.screenshot({ path: test.info().outputPath('hierarchy.png'), scale: 'css' });
+  await page.getByRole('button', { name: 'Full size' }).click();
+  await expect(page.getByTestId('generative-ui-diagram-tree').locator('svg path')).toHaveCount(6);
+  await page.getByRole('button', { name: 'Fit to width' }).click();
+  await expect(outline).toBeVisible();
+});
+
+test('pending effort blocks send and an unsupported saved level falls back to default', async ({
+  page,
+  context,
+}) => {
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget(undefined);
+  const release = Promise.withResolvers<void>();
+  await page.route('**/v1/conversations/' + chatId, async (route) => {
+    if (route.request().method() === 'PATCH') await release.promise;
+    return route.fallback();
+  });
+  await page.goto('/chat/' + chatId);
+  const input = page.getByLabel('Message', { exact: true });
+  await input.fill('Wait for settings');
+  const trigger = page.getByTestId('reasoning-effort-button');
+  const send = page.getByRole('button', { name: 'Send ↑', exact: true });
+  await trigger.click();
+  await page.getByTestId('reasoning-effort-high').click();
+  try {
+    await expect(send).toBeDisabled();
+    await input.press('Enter');
+    expect(f.submissions).toHaveLength(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(trigger).toHaveAccessibleName(/High/);
+  await expect(send).toBeEnabled();
+  await page.route('**/v1/models?*', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            id: 'synthetic/model',
+            name: 'Synthetic Model',
+            supports_tools: true,
+            reasoning_efforts: ['low'],
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await expect(trigger).toHaveAccessibleName(/Default/);
+  await trigger.click();
+  await expect(page.getByTestId('reasoning-effort-default')).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+});
+
+test('slow upward scroll pauses following and expanded input exceeds the compact height', async ({
+  page,
+  context,
+}) => {
+  await seed(context);
+  await fixture(page, 'Synthetic answer with paragraph.\n\n'.repeat(45));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  const input = page.getByLabel('Message', { exact: true });
+  await input.fill('Show a long answer');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/).first()).toBeVisible();
+  const thread = page.getByTestId('chat-thread-scroll');
+  await expect.poll(() => thread.evaluate((v) => v.scrollTop)).toBeGreaterThan(250);
+  await thread.evaluate(async (v) => {
+    v.scrollTop = v.scrollHeight;
+    for (let i = 0; i < 38; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 36));
+      v.scrollTop -= 5;
+    }
+  });
+  await expect(page.getByLabel(/Jump to latest/)).toBeVisible();
+  await input.fill('Long draft line\n'.repeat(28));
+  await page.getByTestId('composer-expand').click();
+  await expect.poll(async () => (await input.boundingBox())?.height).toBeGreaterThan(300);
+  await expect(input).toHaveValue('Long draft line\n'.repeat(28));
+});
+
+test('late upload completion does not attach a file to the next chat', async ({
+  page,
+  context,
+}) => {
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget(undefined);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/v1/files/*/finalize', async (route) => {
+    started.resolve();
+    await release.promise;
+    return route.fallback();
+  });
+  await page.goto('/chat/' + chatId);
+  await expect(page.getByTestId('reasoning-effort-button')).toBeVisible();
+  await pasteImage(page, 'previous.png');
+  await started.promise;
+  await page.evaluate(() => {
+    history.pushState(null, '', '/');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.getByText(/What are we doing today/)).toBeVisible();
+  const done = page.waitForResponse('**/v1/files/*/finalize');
+  release.resolve();
+  await done;
+  await page.getByLabel('Message', { exact: true }).fill('Different conversation');
+  await expect(page.getByRole('button', { name: 'Send ↑', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Remove attachment from message' })).toHaveCount(0);
+});
+
+test('switching chats flushes an edit before the draft debounce', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Draft a report');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  f.addDraft({
+    id: 'draft-switch',
+    title: 'Report',
+    format: 'docx',
+    blocks: [{ type: 'paragraph', text: 'Test' }],
+  });
+  await page.reload();
+  await page.getByTestId('draft-link').click();
+  await page.getByLabel('Draft title').fill('Last change');
+  await page.evaluate(() => {
+    history.pushState(null, '', '/');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.getByTestId('draft-panel')).toHaveCount(0);
+  await expect.poll(() => f.draftPatches.at(-1)?.title).toBe('Last change');
+});
+
+for (const [prompt, explicit] of [
+  ['От чего формируется название семьи?', false],
+  ['Дай мне задание', true],
+] as const) {
+  test('practice cards respect explicit request = ' + explicit, async ({ context, page }) => {
+    await seed(context);
+    await fixture(page, 'Synthetic explanation', 'en', [], false, true);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Choose model' }).click();
+    await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+    await page.getByLabel('Message', { exact: true }).fill(prompt);
+    await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+    await expect(page.getByText('Synthetic explanation', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('prep-steps')).toHaveCount(explicit ? 1 : 0);
+  });
+}
+
+test('responsive generated card keeps the chart and its controls in the chat column', async ({
+  context,
+  page,
+}, info) => {
+  await page.emulateMedia({ colorScheme: info.project.name === 'mobile-web' ? 'dark' : 'light' });
+  await seed(context);
+  const api = await fixture(page);
+  api.setCompletedWidget({
+    version: 1,
+    blocks: [{
+      type: 'interactive',
+      id: 'calculator',
+      props: {
+        ...calculator,
+        summary: 'Adjust the quantity to see how the total compares with a $50 budget.',
+        nodes: calculator.nodes.filter((node) =>
+          ['quantity_input', 'estimate', 'budget_chart'].includes(node.id),
+        ).map((node) => ({ ...node, parent: undefined })),
+      },
+    }],
+  });
+  await page.goto('/chat/' + chatId);
+  const card = page.getByTestId('assistant-message-body');
+  const chart = card.getByTestId('widget-chart');
+  await expect(chart.getByText('Total: 20')).toBeVisible();
+  await card.getByRole('slider').press('ArrowRight');
+  await expect(chart.getByText('Total: 30')).toBeVisible();
+  await expect(card.getByTestId('widget-value-estimate')).toHaveText('30 USD');
+  await page.mouse.click(2, 2);
+  const bars = chart.locator('svg rect');
+  await expect(bars).toHaveCount(2);
+  const firstBar = await bars.first().boundingBox();
+  const firstLabel = await chart.getByText('Total: 30').boundingBox();
+  expect(Math.abs(firstBar!.x + firstBar!.width / 2 - firstLabel!.x - firstLabel!.width / 2)).toBeLessThan(2);
+  await card.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await card.screenshot({ path: info.outputPath('calculator.png'), scale: 'css' });
+  expect(await chart.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test('three-level hierarchy and generated comparison fit the message width', async ({
+  context,
+  page,
+}, info) => {
+  await seed(context);
+  const api = await fixture(page);
+  const parents = ['Design', 'Engineering', 'Marketing'];
+  const edges = parents.flatMap((id) => [
+    { from: 'Director', to: id },
+    { from: id, to: id + '1', label: 'Lead' },
+    { from: id, to: id + '2' },
+  ]);
+  const nodes = ['Director', ...edges.map((edge) => edge.to)].map((id) => ({ id, label: id }));
+  api.setCompletedWidget({
+    version: 1,
+    blocks: [
+      { id: 'team', type: 'diagram', props: { title: 'Studio', kind: 'tree', nodes, edges } },
+      {
+        id: 'travel',
+        type: 'comparison_table',
+        props: { headers: ['Criterion', 'Train', 'Bus'], rows: [['Time', '3 hours', '5 hours']] },
+      },
+    ],
+  });
+  await page.goto('/chat/' + chatId);
+  const branches = page.getByTestId('diagram-branches');
+  await expect(branches.getByText('Lead', { exact: true })).toHaveCount(3);
+  await expect.poll(() => branches.evaluate((node) => {
+    const first = node.firstElementChild!.getBoundingClientRect();
+    const last = node.lastElementChild!.getBoundingClientRect();
+    return Math.abs(first.top - last.top) < 1;
+  })).toBe(info.project.name === 'desktop');
+  const scroller = page.getByLabel('Scrollable table', { exact: true });
+  await expect(scroller).toBeVisible();
+  expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 });

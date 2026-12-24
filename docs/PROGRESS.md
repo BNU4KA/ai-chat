@@ -2291,3 +2291,176 @@ showed no error entries after the restart. `/var/lib/ai-chat/objects` still has
 
 Next: copy objects if Storage download recovers. Rollback is the previous
 release pair `20261222T113316Z` plus the dump and object archive above.
+
+## T13 / UI-01 through UI-08 — Open UI chat redesign — 2026-12-24
+
+Owner request: adapt the [Open UI ChatGPT collection](https://github.com/21ar/open-ui/blob/main/browse/app-chatgpt-49526526.md)
+and interactions from clips 2200, 2053 and 1977. The existing app identity, Expo client,
+provider contracts and approval flows remain in place.
+
+- UI-01: shared geometry, typography, blue action color and elevation. The dark canvas
+  and history are black, with charcoal surfaces.
+- UI-02: the empty composer fits on one line and expands for typing on narrow screens.
+  The input reserves the measured width of the actions and stays mounted during layout
+  changes. New concise English and Russian placeholders.
+- UI-03: adjusted bubble padding and thread spacing. Web animates entry with opacity
+  and translation. Animating row geometry on the web left a streaming response shorter
+  than its children. The scroll handler distinguishes a height correction from scrolling up.
+- UI-04: compact header icons on narrow screens, rounded model selector, history rows,
+  accessible history actions, disabled-row hover feedback and search surface.
+- UI-05: tools and model selection use grouped rows. Tap the effort button in an
+  existing supported chat to open a horizontal track or use the labeled options. Only
+  the default and the selected model's advertised choices are shown.
+- UI-06: narrow dialogs open from below. Settings fills the narrow viewport and groups
+  preferences. Desktop keeps centered dialogs.
+- UI-07: hold effort for 350 ms and move vertically to preview choices, release to apply.
+  Drag the grip above the narrow composer up 76 points to open a fresh draft. Reversing
+  below the threshold cancels. The grip is absent during uploads, pending sends, expanded
+  editing and when files are attached. Ordinary navigation remains available. Web uses
+  backdrop blur on the effort picker. Native uses a dimmed background.
+- UI-08: consistent widget cards, tabs, accordions, charts and question choices. Existing
+  contracts, saved state and review boundaries are unchanged.
+
+Validation on macOS, Node 26.13.0 and pnpm 12.18.0, using synthetic data:
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (154 passed in 38 files) and `git diff --check` passed.
+The first full browser run had 77 passes and 17 failures. Updated stale navigation,
+localization and pin fixtures. The existing Projects sidebar entry is disabled by design,
+so workspace tests verify this and exercise the workspace directly via its route.
+Fixed the history menu semantics, tooltip and web streaming scroll behavior.
+`EXPO_OFFLINE=1 pnpm exec playwright test --workers=2 -g 'resumes following|streams blocks|sidebar row menu'`
+passed all six cases on desktop and mobile web.
+
+Final run: `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2`
+passed 94/94 (desktop Chrome and Chromium mobile emulation, 2 minutes). This includes
+mouse dragging, long press, keyboard Enter/Escape, short and full touch pulls through
+Chromium, theme, localization, attachment, settings, approval and widget checks.
+Reviewed screenshots of the composer, active conversation, settings, tools, pull gesture
+and slider. `EXPO_OFFLINE=1 EXPO_PUBLIC_API_URL=http://localhost:3001 EXPO_PUBLIC_SUPABASE_URL=https://synthetic.supabase.co EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=synthetic-public-key pnpm --filter @ai-chat/client exec expo export --platform all --max-workers 2 --output-dir /tmp/ai-ui6-export`
+passed for web, Android and iOS. No new configuration, migrations, live provider calls
+or release. Next: T13 native verification on installed iOS and Android clients with
+synthetic sessions, including keyboard, safe areas, haptics, screen reader and gestures.
+
+## T13 / T19 — Post-redesign build verification — 2026-12-24
+
+Local macOS ARM64, Node 26.13.0, pnpm 12.18.0. No deployment, installation on a
+device, signing for distribution, migration or provider call.
+
+- `pnpm build` passed (API and worker typecheck plus the Expo web export). Used
+  synthetic client configuration for the initial build. Repeated the web export
+  with the API origin required by deploy-web.yml and the local public Supabase
+  settings, without modifying .env. The workflow origin and forbidden-pattern
+  checks passed. GitHub secrets and the remote pipeline were not exercised.
+- `pod install --no-repo-update` synchronized the ignored iOS project with the
+  client, including ExpoImagePicker 58.0.10. On Xcode 26.2, Swift 6.2.3 failed in
+  JavaScriptObject.swift:946 with the known Expo #52754 diagnostic. Added a narrow
+  pnpm patch based on Expo PR #54073 to wrap the pointer borrowed only by the
+  synchronous actor closure. No SDK version changes or global Swift flag changes.
+  The ExpoModulesJSI xcframework then compiled successfully.
+- `pnpm install --lockfile-only --ignore-scripts`, `pnpm install --frozen-lockfile`,
+  `pnpm typecheck`, `pnpm lint`, `pnpm test` (154 passed), `git diff --check` passed.
+  From apps/client, `pnpm exec expo export --platform ios --platform android --output-dir /tmp/ai-ui-native-check --max-workers 2`
+  and `node --env-file=../../.env node_modules/expo/bin/cli export --platform web`
+  passed after the patch. No additional application configuration is needed.
+- Android with JDK 17 and Gradle 9.4.1: first offline attempt lacked the Foojay
+  resolver. From apps/client/android, `./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --max-workers=3`
+  passed in 5m29s. Repeating with `--offline` passed in 8s. `unzip -tq app/build/outputs/apk/debug/app-debug.apk`
+  passed. Gradle reported deprecations for a future 10.x upgrade.
+- iOS after the patch, from apps/client/ios: `pod install --no-repo-update` then
+  `xcodebuild -workspace AIChat.xcworkspace -scheme AIChat -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -jobs 3 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build`
+  passed with BUILD SUCCEEDED on Xcode 26.2. The generated module provider imports ExpoImagePicker.
+- Next: T13 native interaction checks. Debug compilation does not verify installed
+  behavior or signed release builds. Database integration tests were not repeated
+  in this build check (no local Docker daemon).
+
+## 2026-12-24 — T13, T19, CHAT-206, CHAT-207, GUI-02, GUI-04 review follow-up
+
+Addressed the 14 review findings across session retries, deleted draft visibility,
+versioned DOCX creation, model and branch validation, pending settings, effort on
+edit and retry, slow scrolling, sidebar routes, photo history, late uploads, draft
+flush on navigation, unsupported effort, waiting-input alerts and expanded input.
+The desktop composer allows 760 px of actual field width. Wide hierarchies use
+an indented outline with an optional full graph. Other diagrams have a fitted view.
+Improved widget overflow, labels and accessible controls. Practice cards require an
+explicit request in the current turn. English and Russian phrase matching can miss
+unusual wording.
+
+Verified on macOS with Node 26.13.0 and pnpm 12.18.0 using synthetic fixtures.
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm test` passed, 159 tests across 39 files.
+- `DATABASE_URL=postgres://scratch@127.0.0.1:56437/postgres pnpm test:integration`
+  passed 74 tests across 16 files on isolated PostgreSQL 17, including migration
+  0019 (renumbered to 0020 during integration), concurrent DOCX creation and retry after storage failure. Stopped the temporary server.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 --output=/tmp/chat-reg-browser`
+  passed 108 desktop and mobile-web cases after fixing the effort radio checked state.
+- After refining practice matching and screenshot positioning,
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 -g 'practice cards|wide hierarchy|pending effort|slow upward|late upload|switching chats flushes' --output=/tmp/chat-reg-new`
+  passed 14 cases. Inspected the mobile hierarchy with six branches.
+- With offline Expo and synthetic public configuration, `pnpm build` and
+  `pnpm --filter @ai-chat/client exec expo export --platform ios --platform android --output-dir /tmp/reg-mobile-final --max-workers 2` passed.
+- `git diff --check` passed.
+
+Before rollout run `pnpm migrate` and coordinate client and API updates for the
+required If-Match header on new draft exports. Storage and database commits are
+separate, so a process crash after upload can leave an unlinked object.
+No remote migration or deployment performed. Next T13 and GUI-04 installed-device
+checks and T19 live provider verification require a configured test environment.
+
+## 2026-12-24 — GUI-03B, GUI-04 live model and layout follow-up
+
+Used the OpenRouter streaming adapter with an ephemeral owner-authorized test
+key and synthetic Russian prompts only. Checked the catalog and parameter support
+before sampling anthropic/claude-haiku-5.5 and deepseek/deepseek-v4.1-flash-1214.
+The live harness ran with `node --input-type=module -e`, using
+`fetchModelCatalog`, `planUiOutput` and `createOpenRouterModel().complete`.
+No external tools were offered. The first eight calls used a short probe prompt
+and 3,200 output tokens. One Claude calculator stopped at that cap. Eight more
+used the runtime system prompt, empty preparation context and an 8,192-token
+test ceiling. Both produced a tree, calculator, comparison and plain answer.
+Two additional hierarchy calls checked the direction of reporting relationships
+after Claude described it backwards once. Across 18 calls the adapter estimated
+about USD 0.0265. No user messages, keys or provider transcripts were added to Git.
+
+Fixed mixed prose and standalone UI frames, duplicate primary blocks and missing
+tree titles observed in DeepSeek samples. Preserved schema validation, fenced
+examples and text fallback. Reused the chat card surface, responsive grouped
+hierarchies, measured chart geometry, short comparison columns, and themed controls.
+The initial full browser pass exposed two long-cell scrolling regressions and
+a layout assertion that sampled two different frames during scroll. Kept wide
+cells scrollable and sampled both branches together.
+
+Checks on macOS, Node 26.13.0 and pnpm 12.18.0
+
+- `pnpm typecheck`, `pnpm lint`, `git diff --check` and `pnpm test` passed (163 tests).
+- `DATABASE_URL=postgres://scratch@127.0.0.1:56437/postgres pnpm test:integration`
+  passed 74 tests. Stopped the temporary PostgreSQL 17 instance.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 --output=/tmp/gui-full`
+  passed 109 of 112 before the corrections above.
+- `EXPO_OFFLINE=1 REPLAY_DIR=/tmp/live-gui-IsEmZm pnpm exec playwright test e2e/local-replay.spec.ts e2e/chat.spec.ts -g 'live .*json|Generative UI calculator|three-level hierarchy|responsive generated card|wide hierarchy|Generative UI streams' --workers=2 --output=/tmp/gui-verified`
+  passed 32 of 32 after corrections, including all three previous failures.
+  The temporary harness replayed 11 captured responses through the structured
+  decoder and chat fixture on desktop and mobile-web Chrome. Verified the
+  six-seat result of 72 and inspected the light and dark screenshots.
+  Removed the temporary replay spec. Permanent regression cases use synthetic data.
+- `pnpm build` and `pnpm --filter @ai-chat/client exec expo export --platform ios --platform android --output-dir /tmp/gui-mobile-export --max-workers 2`
+  passed with offline Expo and synthetic public configuration.
+
+Next GUI-04 and T13 installed-device checks. Live adapter and browser replay were
+separate. No signed release, authenticated live chat or production deployment.
+
+## 2026-12-24 — T13 / T19 master integration
+
+Rebased the local review changes on bf0c9b3. Preserved the mobile model header,
+local login and attachment recovery, including both attachment test groups.
+Guarded refresh and sign-out completion against a changed local session and
+passed the draft upload abort signal through to the filesystem write.
+Migration 0019 is already used by local auth. Apply 0020_draft_visibility.sql
+via `pnpm migrate` before updating the API and client. Preview screenshots stay local.
+
+On macOS with Node 26.13.0 and pnpm 12.18.0, `pnpm install --frozen-lockfile`,
+`pnpm typecheck`, `pnpm lint`, `pnpm test` (169 passed), `git diff --cached --check`
+and `EXPO_OFFLINE=1 EXPO_PUBLIC_API_URL=http://localhost:3001 pnpm build` passed.
+`DATABASE_URL=postgres://scratch@127.0.0.1:56437/postgres pnpm test:integration`
+passed 78 tests on disposable PostgreSQL 17. The server was then stopped.
+`EXPO_OFFLINE=1 ./node_modules/.bin/playwright test e2e/chat.spec.ts --workers=2 --output=/tmp/merge-web`
+passed all 112 desktop and mobile-web Chrome tests. Next T13 installed-device
+verification. No live OAuth, remote migration or production deployment in this integration.

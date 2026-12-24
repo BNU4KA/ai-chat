@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { filesFromDataTransfer } from './upload-allow';
 import { useTheme } from './theme';
@@ -50,6 +51,7 @@ export function ComposerFrame({
       onDragOver={onDragOver}
       onDrop={onDrop}
       style={{
+        boxSizing: 'border-box',
         borderWidth: 1,
         borderStyle: 'solid',
         borderColor: isDark
@@ -61,13 +63,14 @@ export function ComposerFrame({
           : dragging
             ? 'rgba(13, 13, 13, 0.4)'
             : active
-              ? 'rgba(13, 13, 13, 0.22)'
+              ? 'rgba(13, 13, 13, 0.32)'
               : 'rgba(13, 13, 13, 0.1)',
-        borderRadius: 26,
-        minHeight: compact ? 52 : undefined,
+        borderRadius: compact ? ui.radius.sheet : ui.radius.bubble,
+        height: compact ? 52 : 'auto',
+        minHeight: 52,
         backgroundColor: c.composer,
-        paddingLeft: compact ? 10 : 14,
-        paddingRight: compact ? 10 : 14,
+        paddingLeft: compact ? 7 : 12,
+        paddingRight: compact ? 7 : 12,
         paddingTop: compact ? 7 : 10,
         paddingBottom: compact ? 7 : 10,
         display: 'flex',
@@ -75,8 +78,8 @@ export function ComposerFrame({
         gap: compact ? 0 : 6,
         justifyContent: 'center',
         boxShadow: isDark
-          ? 'inset 0 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 24px rgba(0, 0, 0, 0.22)'
-          : '0 0 0 1px rgba(0, 0, 0, 0.03), 0 2px 8px rgba(0, 0, 0, 0.04), 0 8px 32px rgba(0, 0, 0, 0.04)',
+          ? 'inset 0 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 24px rgba(0, 0, 0, 0.32)'
+          : ui.floatingShadow,
       }}
     >
       {children}

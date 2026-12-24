@@ -1,3 +1,4 @@
+import { ui } from '../ui-tokens';
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme';
@@ -30,7 +31,13 @@ export function WidgetTabNavigation({
           nativeID={`${prefix}-tab-${tab.id}`}
           accessibilityRole="tab"
           accessibilityState={{ selected: tab.id === active }}
-          style={[styles.tab, { borderColor: tab.id === active ? colors.accent : colors.border }]}
+          style={[
+            styles.tab,
+            {
+              borderColor: tab.id === active ? colors.info : colors.border,
+              backgroundColor: tab.id === active ? colors.infoSoft : colors.control,
+            },
+          ]}
           onPress={tab.press}
         >
           <Text style={{ color: colors.text }}>{tab.label}</Text>
@@ -46,7 +53,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: ui.radius.pill,
     paddingHorizontal: 10,
     maxWidth: '100%',
   },

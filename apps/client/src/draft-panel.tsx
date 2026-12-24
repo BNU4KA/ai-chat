@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { PanResponder, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -182,6 +182,7 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
   const versionRef = useRef(draft.version);
   const saved = useRef({ title: draft.title, blocks: JSON.stringify(draft.content.blocks) });
   const chain = useRef<Promise<boolean>>(Promise.resolve(true));
+  const [creating, setCreating] = useState(false);
   const locked = state === 'created';
   const dirty = title.trim() !== saved.current.title || JSON.stringify(blocks) !== saved.current.blocks;
   const editBlocks = useCallback((recipe: (current: DocumentBlock[]) => DocumentBlock[]) => {
@@ -207,6 +208,7 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
           `/v1/document-drafts/${draft.id}`,
           json('PATCH', body, versionRef.current),
         );
+        cache.setQueryData(['document-draft', draft.id], next);
         versionRef.current = next.version;
         setVersion(next.version);
         saved.current = { title: next.title, blocks: serialized };
@@ -230,16 +232,30 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
     return () => clearTimeout(timer);
   }, [title, blocks, locked]);
 
+  // The sidebar and chat gestures can unmount the panel before the debounce fires.
+  const flush = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    flush.current = dirty && !locked && !creating ? () => { void save(title, blocks); } : null;
+  });
+  useLayoutEffect(() => () => flush.current?.(), []);
+
   async function close() {
     if (dirty && !(await save(title, blocks))) return;
     onClose();
   }
 
   async function createFile() {
-    if (!(await save(title, blocks))) return;
+    if (creating) return;
+    setCreating(true);
+    if (!(await save(title, blocks))) {
+      setCreating(false);
+      return;
+    }
     setState('saving');
     try {
-      await api(`/v1/document-drafts/${draft.id}/create`, { method: 'POST' });
+      const created = await api<DocumentDraft>(`/v1/document-drafts/${draft.id}/create`, json('POST', undefined, versionRef.current));
+      cache.setQueryData(['document-draft', draft.id], created);
+      setVersion(created.version);
       setError(null);
       setState('created');
       void cache.invalidateQueries({ queryKey: ['document-drafts', draft.conversation_id] });
@@ -248,6 +264,8 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
     } catch (e) {
       setError(e);
       setState('error');
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -273,7 +291,7 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
           </Text>
         </View>
         {!locked && (
-          <Button disabled={state === 'saving'} onPress={() => void createFile()}>
+          <Button disabled={creating || state === 'saving'} onPress={() => void createFile()}>
             Create file
           </Button>
         )}
@@ -284,10 +302,10 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
           accessibilityLabel="Draft title"
           value={title}
           onChangeText={setTitle}
-          editable={!locked}
+          editable={!locked && !creating}
           maxLength={200}
         />
-        <DraftDocument blocks={blocks} locked={locked} onChange={editBlocks} />
+        <DraftDocument blocks={blocks} locked={locked || creating} onChange={editBlocks} />
         {locked ? (
           <Copy small muted>
             The file was created from this draft. Ask the assistant for a revised copy to change it.

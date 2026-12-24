@@ -6,7 +6,7 @@ import {
   createConversation,
   createDocumentDraft,
   ensureProfile,
-  markDocumentDraftCreated,
+  reserveDraftFile, withWorker, deleteConversation,
   migrate,
 } from '@ai-chat/database';
 import { buildServer } from './server.ts';
@@ -34,7 +34,10 @@ it('keeps a draft editable with version checks until its file is created', async
     .setExpirationTime('5m')
     .sign(new TextEncoder().encode(process.env.AI_CHAT_TEST_JWT_SECRET));
   const headers = { authorization: `Bearer ${token}` };
-  const conversation = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
+  const conversation = await createConversation(owner, {
+    modelId: 'openai/gpt-test',
+    enabledTools: [],
+  });
   const draft = await createDocumentDraft(owner, {
     conversationId: conversation.id,
     assistantMessageId: null,
@@ -78,7 +81,17 @@ it('keeps a draft editable with version checks until its file is created', async
     });
     expect(withoutMessage.statusCode).toBe(422);
 
-    await markDocumentDraftCreated(owner, draft.id, randomUUID());
+    const reserve = (version: number) =>
+      withWorker((tx) => reserveDraftFile(tx, owner, draft.id, version, randomUUID()));
+    await expect(reserve(draft.version)).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+    const race = await Promise.allSettled([reserve(draft.version + 1), reserve(draft.version + 1)]);
+    expect(race.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const replay = await app.inject({
+      method: 'POST',
+      url: `/v1/document-drafts/${draft.id}/create`,
+      headers,
+    });
+    expect(replay.json().data.status).toBe('created');
     const locked = await app.inject({
       method: 'PATCH',
       url: `/v1/document-drafts/${draft.id}`,
@@ -87,6 +100,12 @@ it('keeps a draft editable with version checks until its file is created', async
     });
     expect(locked.statusCode).toBe(409);
     expect(locked.json().error.code).toBe('DRAFT_CREATED');
+    await deleteConversation(owner, conversation.id);
+    for (const url of [
+      `/v1/document-drafts/${draft.id}`,
+      `/v1/conversations/${conversation.id}/document-drafts`,
+    ])
+      expect((await app.inject({ method: 'GET', url, headers })).statusCode).toBe(404);
   } finally {
     await app.close();
   }

@@ -1,5 +1,5 @@
 import { AppError, type DocumentBlock } from '@ai-chat/contracts';
-import { withOwner } from './pool.ts';
+import { withOwner, type Tx } from './pool.ts';
 import { mustIso } from './repo.ts';
 
 type Row = Record<string, unknown>;
@@ -51,6 +51,8 @@ export async function createDocumentDraft(
 
 export async function listDocumentDrafts(ownerId: string, conversationId: string) {
   return withOwner(ownerId, async (tx) => {
+    if (!(await tx.query('select id from conversations where id=$1', [conversationId])).rowCount)
+      throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     const found = await tx.query(
       'select * from document_drafts where conversation_id = $1 order by updated_at desc, id desc limit 50',
       [conversationId],
@@ -98,14 +100,23 @@ export async function updateDocumentDraft(
   });
 }
 
-export async function markDocumentDraftCreated(ownerId: string, id: string, fileId: string) {
-  return withOwner(ownerId, async (tx) => {
-    const updated = await tx.query(
-      `update document_drafts set status = 'created', file_id = $2, version = version + 1, updated_at = now()
-       where id = $1 and status = 'draft' returning *`,
-      [id, fileId],
-    );
-    if (!updated.rowCount) throw new AppError(409, 'DRAFT_CREATED', 'This draft already became a file');
-    return draftFrom(updated.rows[0] as Row);
-  });
+// Reserve exactly the reviewed version inside the transaction that attaches the file.
+// A competing creator waits for commit. A failed upload rolls the reservation back.
+export async function reserveDraftFile(
+  tx: Tx,
+  ownerId: string,
+  id: string,
+  version: number,
+  fileId: string,
+) {
+  const result = await tx.query(
+    `update document_drafts set status='created', file_id=$4, version=version+1, updated_at=now()
+      where owner_id=$1 and id=$2 and version=$3 and status='draft'
+      and exists (select 1 from conversations c where c.id=document_drafts.conversation_id
+        and c.owner_id=$1 and c.deleted_at is null)
+      returning id`,
+    [ownerId, id, version, fileId],
+  );
+  if (!result.rowCount)
+    throw new AppError(409, 'VERSION_CONFLICT', 'Draft changed. Reload it before creating a file.');
 }

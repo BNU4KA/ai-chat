@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
@@ -117,8 +118,8 @@ export function SearchModal({
             width: '100%',
             maxWidth: 620,
             maxHeight: '76%',
-            backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-            borderRadius: 16,
+            backgroundColor: c.surface,
+            borderRadius: ui.radius.sheet,
             borderWidth: 1,
             borderColor: c.border,
             overflow: 'hidden',
@@ -194,7 +195,7 @@ export function SearchModal({
                   gap: 10,
                   height: 40,
                   paddingHorizontal: 12,
-                  borderRadius: 10,
+                  borderRadius: ui.radius.row,
                   backgroundColor: hovered ? c.hover : 'transparent',
                 })}
               >
@@ -230,7 +231,7 @@ export function SearchModal({
                       gap: 10,
                       height: 38,
                       paddingHorizontal: 12,
-                      borderRadius: 10,
+                      borderRadius: ui.radius.row,
                       backgroundColor: hovered ? c.hover : 'transparent',
                     })}
                   >
@@ -270,7 +271,7 @@ export function SearchModal({
                     style={({ hovered }) => ({
                       paddingHorizontal: 12,
                       paddingVertical: 8,
-                      borderRadius: 10,
+                      borderRadius: ui.radius.row,
                       gap: 2,
                       backgroundColor: hovered ? c.hover : 'transparent',
                     })}

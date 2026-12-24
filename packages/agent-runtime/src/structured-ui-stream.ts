@@ -1,4 +1,4 @@
-import { MAX_UI_FRAME_CHARS } from '@ai-chat/contracts';
+import { canonicalJson, MAX_UI_FRAME_CHARS, MAX_UI_WIDGETS } from '@ai-chat/contracts';
 import { createUiStream, decodeUiFrame, type UiPiece } from './ui-stream.ts';
 
 const PRIMARY_BLOCK = {
@@ -62,14 +62,23 @@ const MAX_RECORDS = 128;
 const unavailable: UiPiece = { kind: 'widget', block: null };
 const whitespace = /^[ \t\r\n]$/;
 
-function decodeRecord(raw: string): UiPiece {
+function decodeRecord(raw: string): UiPiece[] {
   try {
     const text: unknown = JSON.parse(raw);
-    if (typeof text !== 'string') return unavailable;
-    if (!text.startsWith(FRAME_START)) return { kind: 'text', text };
-    return { kind: 'widget', block: decodeUiFrame(text.slice(FRAME_START.length)) };
+    if (typeof text !== 'string') return [unavailable];
+    // Some providers merge prose and standalone frames into one JSON segment.
+    if (!text.includes(FRAME_START)) return [{ kind: 'text', text }];
+    if (text.startsWith(FRAME_START)) {
+      const block = decodeUiFrame(text.slice(FRAME_START.length));
+      if (block) return [{ kind: 'widget', block }];
+    }
+    const stream = createUiStream();
+    const pieces = [...stream.push(text), ...stream.finish()];
+    return pieces.filter((piece) => piece.kind === 'widget').length > MAX_UI_WIDGETS
+      ? [unavailable]
+      : pieces;
   } catch {
-    return unavailable;
+    return [unavailable];
   }
 }
 
@@ -116,10 +125,13 @@ export function createStructuredUiStream() {
   let depth = 0;
   let oversized = false;
   let count = 0;
+  let primary: string | undefined;
   let fallback: ReturnType<typeof createUiStream> | undefined;
 
   function finishPresentation() {
     const pieces = oversized ? [unavailable] : decodePresentation(raw);
+    const first = pieces[0];
+    if (first?.kind === 'widget' && first.block) primary = canonicalJson(first.block);
     raw = '';
     return pieces;
   }
@@ -213,7 +225,16 @@ export function createStructuredUiStream() {
         } else if (state === 'string' && raw.length < MAX_RECORD_CHARS) {
           raw += char;
           if (!escaped && char === '"') {
-            pieces.push(decodeRecord(raw));
+            for (const piece of decodeRecord(raw)) {
+              if (
+                primary &&
+                piece.kind === 'widget' &&
+                piece.block &&
+                canonicalJson(piece.block) === primary
+              )
+                continue;
+              pieces.push(piece);
+            }
             raw = '';
             count++;
             state = 'separator';

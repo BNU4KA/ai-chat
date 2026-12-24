@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import {
+  uploadStoredObject,
   buildDocx,
   buildPdf,
   readDocxStructureBytes,
@@ -12,6 +13,8 @@ import {
   closePool,
   createConversation,
   createMessageRun,
+  createDocumentDraft,
+  getDocumentDraft,
   credentialAad,
   ensureProfile,
   getSnapshot,
@@ -373,4 +376,35 @@ it('fails closed when object storage is not configured and stores no file', asyn
   });
   expect(outcome).toMatchObject({ ok: false, error: { code: 'TOOL_NOT_CONFIGURED' } });
   expect(objects.size).toBe(before);
+});
+
+it('rolls back a failed draft upload and attaches just one file for two concurrent creators', async () => {
+  const { owner, chat, assistant } = await fixture();
+  const input = {
+    ownerId: owner,
+    conversationId: chat,
+    assistantMessageId: assistant,
+    format: 'docx' as const,
+    title: contract.title,
+    content: { blocks: contract.blocks },
+  };
+  const draft = await createDocumentDraft(owner, input);
+  const generate = () =>
+    createDocumentFile({ ...input, draft: { id: draft.id, version: draft.version } });
+  vi.mocked(uploadStoredObject).mockRejectedValueOnce(new Error('Synthetic upload failure'));
+  expect((await generate()).ok).toBe(false);
+  expect(await getDocumentDraft(owner, draft.id)).toMatchObject({
+    status: 'draft',
+    version: draft.version,
+  });
+  const calls = vi.mocked(uploadStoredObject).mock.calls.length;
+  const results = await Promise.all([generate(), generate()]);
+  expect(results.filter((result) => result.ok)).toHaveLength(1);
+  expect(results.find((result) => !result.ok)?.error?.code).toBe('VERSION_CONFLICT');
+  expect(vi.mocked(uploadStoredObject).mock.calls.length - calls).toBe(1);
+  const saved = await getDocumentDraft(owner, draft.id);
+  const attached = await withWorker((tx) =>
+    tx.query('select file_id from message_files where message_id=$1', [assistant]),
+  );
+  expect(attached.rows).toEqual([{ file_id: saved.file_id }]);
 });

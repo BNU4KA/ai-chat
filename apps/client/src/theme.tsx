@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import {
   createContext,
   useCallback,
@@ -27,12 +28,12 @@ const light = {
   greeting: '#0d0d0d',
   text: '#0d0d0d',
   muted: '#5d5d5d',
-  subtle: '#8f8f8f',
+  subtle: '#757575',
   border: '#e5e5e5',
   borderSubtle: '#efefef',
   accent: '#0d0d0d',
   accentText: '#ffffff',
-  info: '#0285ff',
+  info: ui.blue,
   infoSoft: 'rgba(2, 133, 255, 0.1)',
   codeBg: '#f9f9f9',
   codeHeader: '#f3f3f3',
@@ -42,12 +43,12 @@ const light = {
 };
 
 const dark: typeof light = {
-  background: '#212121',
+  background: '#000000',
   surface: '#212121',
   raised: '#2f2f2f',
-  sidebar: '#181818',
-  composer: '#303030',
-  userBubble: '#303030',
+  sidebar: '#000000',
+  composer: '#212121',
+  userBubble: '#252525',
   control: '#2f2f2f',
   hover: '#2a2a2a',
   selected: '#2f2f2f',

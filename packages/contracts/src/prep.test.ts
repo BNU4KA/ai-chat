@@ -72,7 +72,7 @@ it('starts a fresh plan from the proposal and clamps the summary', () => {
   const merged = mergePrep(
     emptyPrep(),
     { ...proposal, topics: [topic('a', 'Arrays'), topic('s', 'Strings')] },
-    'Prepare for an interview',
+    'Give me practice tasks for an interview',
   );
   expect(merged?.topics.map((item) => item.status)).toEqual(['in_progress', 'not_started']);
   expect(merged?.summary.split('\n')).toHaveLength(5);
@@ -118,4 +118,31 @@ it('strips prep and suggestions in either order', () => {
   expect(second.content).toBe('Answer');
   expect(second.suggestions).toEqual(['Next']);
   expect(hideModelSuffix('Answer\n<prep>{"goal"')).toBe('Answer');
+});
+
+it('allows practice cards only for a direct request on the current turn', () => {
+  const suffix = '<prep>' + JSON.stringify({ ...proposal, topics: [] }) + '</prep>';
+  for (const prompt of [
+    'Дай мне 3 задачи',
+    'Дай задачку',
+    'Составь упражнения',
+    'Quiz me',
+    'Give me some practice tasks',
+  ]) {
+    expect(resolveAnswerPrep(suffix, null, prompt).prep?.steps).toHaveLength(2);
+  }
+  const base = plan([], { steps: proposal.steps });
+  for (const prompt of [
+    'От чего формируется название семьи?',
+    'Что такое задача?',
+    'Дай ответ на задачу',
+    'Show my existing tasks',
+    'Give me solutions to these problems',
+    'Не давай задания',
+    'Explain “give me tasks”',
+    'No exercises please',
+  ]) {
+    expect(resolveAnswerPrep(suffix, base, prompt).prep?.steps).toEqual([]);
+    expect(resolveAnswerPrep('Answer', base, prompt).prep?.steps).toEqual([]);
+  }
 });

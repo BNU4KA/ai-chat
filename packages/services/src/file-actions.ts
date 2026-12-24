@@ -44,6 +44,7 @@ const EDIT_SYSTEM = [
 type Counts = { headings: number; lists: number; tables: number };
 
 export type DocumentFileInput = {
+  draft?: { id: string; version: number };
   ownerId: string;
   conversationId: string;
   assistantMessageId: string;
@@ -153,6 +154,7 @@ export async function createDocumentFile(input: DocumentFileInput): Promise<Tool
       conversationId: input.conversationId,
       assistantMessageId: input.assistantMessageId,
       bytes,
+      draft: input.draft,
       mime: DOCUMENT_MIME[input.format],
       filename: assistantFileName(input.filename ?? title, input.format),
       fallbackName: `document.${input.format}`,

@@ -1,4 +1,13 @@
 export const russian: Record<string, string> = {
+  'Send a message': 'Напишите сообщение',
+  'Reasoning effort': 'Глубина рассуждения',
+  Effort: 'Глубина',
+  Default: 'Авто',
+  Low: 'Низкая',
+  Medium: 'Средняя',
+  High: 'Высокая',
+  'Drag up for a new chat': 'Потяните вверх для нового чата',
+  'Release for new chat': 'Отпустите для нового чата',
   Progress: 'Прогресс',
   'Close progress': 'Закрыть прогресс',
   'Next steps': 'Следующие шаги',
@@ -33,6 +42,9 @@ export const russian: Record<string, string> = {
   'Allow rich components in new chat responses. This may use more tokens.':
     'Разрешить дополнительные компоненты в новых ответах. Это может увеличить расход токенов.',
   'Interactive block unavailable.': 'Интерактивный блок недоступен.',
+  'Full size': 'Полный размер',
+  'Fit to width': 'По ширине',
+  Diagram: 'Схема',
   'Show diagram details': 'Показать детали схемы',
   'Hide diagram details': 'Скрыть детали схемы',
   'Review Gmail draft': 'Проверить черновик Gmail',

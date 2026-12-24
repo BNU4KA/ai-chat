@@ -29,7 +29,8 @@ remain isolated under the toolchain path. The published frontend was built local
 
 Web secret scan, API typecheck, workspace lint, shell syntax and local/remote Caddy validation
 passed. Server secrets reside at `/etc/ai-chat/server.env` (root-owned, 0600), separately from
-public assets. The release archive excludes `.env` and macOS node_modules; production
+public assets. Include `patches/` with the workspace manifest and lockfile so pnpm can
+verify patched dependencies. The release archive excludes `.env` and macOS node_modules; production
 dependencies and Linux Sharp prebuilds were installed on the VPS.
 
 ## Layout

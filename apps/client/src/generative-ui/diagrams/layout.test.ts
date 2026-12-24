@@ -1,7 +1,7 @@
 import { parseModelUiBlock, widgetMarkdown } from '@ai-chat/contracts';
 import { expect, it } from 'vitest';
 import { architecture, sequence } from '../examples';
-import { diagramEdge, diagramEdgeMidpoint, diagramLanes, diagramLayout } from './layout';
+import { diagramEdge, diagramEdgeMidpoint, diagramLanes, diagramLayout, diagramOutline } from './layout';
 
 it('lays out architecture by layers and sequence by participant in deterministic order', () => {
   const graph = diagramLayout(architecture);
@@ -42,8 +42,24 @@ it('validates diagram endpoints and bounds cycles without accepting SVG markup',
     ...architecture,
     edges: [...architecture.edges, { from: 'store', to: 'client', label: 'Again' }],
   };
+  expect(diagramOutline(cyclic)).toBeNull();
+  expect(diagramOutline(sequence)).toBeNull();
   expect(diagramLayout(cyclic).points.size).toBe(3);
   expect(widgetMarkdown({ type: 'diagram', id: 'diagram-0', props: cyclic })).toContain(
     'Store → Client: Again',
   );
+});
+
+it('keeps the root and every relationship readable in a wide mobile hierarchy', () => {
+  const edges = Array.from({ length: 6 }, (_, i) => ({
+    from: 'root',
+    to: 'n' + i,
+    label: 'Role ' + i,
+  }));
+  const nodes = [...edges.map(({ to }) => ({ id: to, label: to })), { id: 'root', label: 'Head' }];
+  const spec = { kind: 'tree' as const, title: 'Team', nodes, edges };
+  const rows = diagramOutline(spec);
+  expect(rows?.[0]?.id).toBe('root');
+  expect(rows?.slice(1).map((row) => row.relation)).toEqual(edges.map((edge) => edge.label));
+  expect(diagramOutline({ ...spec, edges: [...edges, edges[0]!] })).toBeNull();
 });

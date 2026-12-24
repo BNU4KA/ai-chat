@@ -1,3 +1,4 @@
+import { ui } from '../ui-tokens';
 import { useCallback, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme';
@@ -64,7 +65,13 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
                 accessibilityLabel={panel.label}
                 aria-controls={panelId}
                 aria-expanded={open}
-                style={[styles.trigger, { borderColor: colors.border }]}
+                style={[
+                  styles.trigger,
+                  {
+                    borderColor: colors.borderSubtle,
+                    backgroundColor: open ? colors.infoSoft : colors.raised,
+                  },
+                ]}
                 onPress={panel.press}
               >
                 <Text style={{ color: colors.text }}>
@@ -97,7 +104,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: ui.radius.row,
     paddingHorizontal: 10,
   },
   details: { marginTop: 6 },

@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { StyleSheet, View } from 'react-native';
 import { ChatGptIcon } from './chatgpt-icons';
@@ -23,8 +24,8 @@ function ModelRow({
       style={({ hovered, pressed }) => ({
         paddingHorizontal: 12,
         paddingVertical: 10,
-        borderRadius: 10,
-        backgroundColor: selected ? c.selected : hovered || pressed ? c.hover : 'transparent',
+        borderRadius: ui.radius.row,
+        backgroundColor: selected ? c.infoSoft : hovered || pressed ? c.hover : 'transparent',
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -32,7 +33,7 @@ function ModelRow({
       })}
     >
       <View style={{ flex: 1, gap: 2 }}>
-        <Text translate={false} style={{ color: c.text, fontSize: 14, fontWeight: '500' }}>
+        <Text translate={false} style={{ color: c.text, fontSize: ui.type.label, fontWeight: '500' }}>
           {model.name}
         </Text>
         <Copy small muted>

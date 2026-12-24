@@ -220,3 +220,13 @@ Project/document/schedule changes use quoted If-Match versions. Range edits veri
 UTF-16 text and document version. Proposal revisions use the pending argument hash. Search
 returns message IDs for loading old-message context. Exports require bearer authorization.
 See shared Zod schemas and EXPANSION_SPEC.md. New routes follow the existing error envelope.
+
+## Draft creation and model consistency — 2026-12-24
+
+- POST /document-drafts/:id/create takes a quoted If-Match version for a new file.
+  A stale review returns 409. A request after completion returns the existing created
+  draft. Concurrent requests can attach one file. Reload after a conflict.
+- A deleted conversation and its draft list, individual drafts and edits return 404.
+- Message, edit and retry validation pins the conversation version, model and active
+  branch. A change during validation returns 409 VERSION_CONFLICT. Reload settings
+  before resubmission. Only supported reasoning effort values reach a model call.

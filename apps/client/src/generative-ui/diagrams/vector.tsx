@@ -1,4 +1,5 @@
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { WidgetCard } from '../card';
+import { StyleSheet, Text, View } from 'react-native';
 import { Circle, Path, Rect, Svg } from 'react-native-svg';
 import type { UiDiagram } from '@ai-chat/contracts';
 import { useTheme } from '../../theme';
@@ -6,8 +7,6 @@ import { useTheme } from '../../theme';
 interface VectorProps {
   spec: Extract<UiDiagram, { kind: 'vector' }>;
 }
-
-const headingProps = Platform.select({ web: { 'aria-level': 2 } });
 
 export function WidgetVector({ spec }: VectorProps) {
   const { colors } = useTheme();
@@ -19,14 +18,11 @@ export function WidgetVector({ spec }: VectorProps) {
   };
   const aspectRatio = spec.width / spec.height;
   const frame = { aspectRatio, maxWidth: Math.min(384, 384 * aspectRatio) };
-  const titleColor = { color: colors.text };
+
   const descriptionColor = { color: colors.muted };
 
   return (
-    <View style={styles.vector} testID="generative-ui-diagram-vector">
-      <Text accessibilityRole="header" {...headingProps} style={[styles.title, titleColor]}>
-        {spec.title}
-      </Text>
+    <WidgetCard title={spec.title} testID="generative-ui-diagram-vector">
       <View
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
@@ -76,12 +72,10 @@ export function WidgetVector({ spec }: VectorProps) {
       <Text selectable style={descriptionColor}>
         {spec.description}
       </Text>
-    </View>
+    </WidgetCard>
   );
 }
 
 const styles = StyleSheet.create({
-  vector: { gap: 8 },
-  title: { fontWeight: '700' },
   frame: { width: '100%' },
 });

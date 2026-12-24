@@ -1,9 +1,11 @@
 import { useCallback, useMemo, type ChangeEvent } from 'react';
+import { useTheme } from '../../theme';
 import { sliderScale, type SliderProps } from './slider-value';
 
-const style = { width: '100%', minHeight: 36 };
+const style = { width: '100%', minHeight: 44, margin: 0 };
 
 export function WidgetSlider({ label, min, max, step, value, onChange }: SliderProps) {
+  const { colors, isDark } = useTheme();
   const scale = useMemo(() => sliderScale(min, max, step), [min, max, step]);
   const change = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -21,7 +23,13 @@ export function WidgetSlider({ label, min, max, step, value, onChange }: SliderP
       step={1}
       value={scale.indexOf(value)}
       onChange={change}
-      style={style}
+      style={{
+        ...style,
+        cursor: 'pointer',
+        accentColor: colors.accent,
+        colorScheme: isDark ? 'dark' : 'light',
+        borderRadius: 12,
+      }}
     />
   );
 }

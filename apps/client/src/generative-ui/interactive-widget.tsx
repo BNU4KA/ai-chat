@@ -1,7 +1,6 @@
+import { WidgetCard } from './card';
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
 import { validateWidget, type WidgetNode, type WidgetSpec } from '@ai-chat/contracts';
-import { useTheme } from '../theme';
 import { Copy } from '../ui';
 import { WidgetBlock } from './block';
 import { restoreWidget, saveWidget } from './persistence';
@@ -21,10 +20,12 @@ interface InteractiveWidgetProps {
   actionScope?: WidgetActionScope;
 }
 
-const headingProps = Platform.select({ web: { 'aria-level': 2 } });
-
-export function InteractiveWidget({ spec, ownerId, storageSlot, actionScope }: InteractiveWidgetProps) {
-  const { colors } = useTheme();
+export function InteractiveWidget({
+  spec,
+  ownerId,
+  storageSlot,
+  actionScope,
+}: InteractiveWidgetProps) {
   const valid = useMemo(() => validateWidget(spec), [spec]);
   const reducer = useCallback(
     (state: WidgetState, event: WidgetEvent) => updateWidget(spec, state, event),
@@ -69,15 +70,7 @@ export function InteractiveWidget({ spec, ownerId, storageSlot, actionScope }: I
       </Copy>
     );
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <Text
-        accessibilityRole="header"
-        {...headingProps}
-        style={[styles.title, { color: colors.text }]}
-      >
-        {spec.title}
-      </Text>
-      <Text style={{ color: colors.muted }}>{spec.summary}</Text>
+    <WidgetCard title={spec.title} summary={spec.summary} testID="generative-ui-interactive">
       {groups.get('')?.map((node) => (
         <WidgetBlock
           key={node.id}
@@ -91,11 +84,6 @@ export function InteractiveWidget({ spec, ownerId, storageSlot, actionScope }: I
           dispatch={dispatch}
         />
       ))}
-    </View>
+    </WidgetCard>
   );
 }
-
-const styles = StyleSheet.create({
-  card: { padding: 14, gap: 12, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12 },
-  title: { fontSize: 17, fontWeight: '700' },
-});

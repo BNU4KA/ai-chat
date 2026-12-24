@@ -2,7 +2,13 @@ import { useCallback, type ChangeEvent, type CSSProperties } from 'react';
 import { useTheme } from '../../theme';
 import type { CheckboxProps } from './checkbox';
 
-const labelStyle: CSSProperties = { minHeight: 44, display: 'flex', alignItems: 'center', gap: 8 };
+const labelStyle: CSSProperties = {
+  minHeight: 44,
+  overflowWrap: 'anywhere',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+};
 const inputStyle: CSSProperties = { width: 20, height: 20, margin: 0, flexShrink: 0 };
 
 export function WidgetCheckbox({ label, checked, onChange }: CheckboxProps) {

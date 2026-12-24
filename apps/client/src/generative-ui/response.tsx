@@ -20,7 +20,14 @@ interface ResponseProps {
   onCitation?: (id: string) => void;
 }
 
-export function GenerativeResponse({ text, ui, pending, scope, actionsEnabled, onCitation }: ResponseProps) {
+export function GenerativeResponse({
+  text,
+  ui,
+  pending,
+  scope,
+  actionsEnabled,
+  onCitation,
+}: ResponseProps) {
   const ownerId = useAuth().session?.user.id;
   const [conversationId, messageId] = scope?.split(':') ?? [];
   const document = useMemo(() => uiDocumentSchema.safeParse(ui).data, [ui]);
@@ -95,7 +102,10 @@ export function GenerativeResponse({ text, ui, pending, scope, actionsEnabled, o
                 entries={block.props.entries}
               />
             ) : (
-              <Markdown text={widgetMarkdown(block)} />
+              <Markdown
+                text={widgetMarkdown(block)}
+                generatedTable={block.type === 'comparison_table'}
+              />
             )}
           </View>
         );

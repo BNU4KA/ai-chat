@@ -19,6 +19,9 @@ import { useAuth } from './auth';
 import { useTheme, type ThemeChoice } from './theme';
 import { saveProfilePreferences, useCredential, useProfile } from './queries';
 import { api, json } from './api';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReducedMotion } from 'react-native-reanimated';
+import { ui } from './ui-tokens';
 import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
 import { Button, Copy, ErrorNotice, Field } from './ui';
 import { showToast } from './toast';
@@ -53,14 +56,14 @@ function SettingRow({
   return (
     <View
       style={{
-        paddingVertical: 14,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: c.borderSubtle,
+        padding: ui.gap.large,
+        backgroundColor: c.raised,
+        borderRadius: ui.radius.card,
         gap: 10,
       }}
     >
       <View style={{ gap: 2 }}>
-        <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>{label}</Text>
+        <Text style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{label}</Text>
         {description && (
           <Text nativeID={descriptionId} style={{ fontSize: 12, color: c.muted, lineHeight: 18 }}>
             {description}
@@ -289,7 +292,7 @@ export function SettingsContent({
                     gap: 10,
                     height: 38,
                     paddingHorizontal: 10,
-                    borderRadius: 8,
+                    borderRadius: ui.radius.row,
                     backgroundColor: active ? c.selected : hovered ? c.hover : 'transparent',
                   })}
                 >
@@ -349,7 +352,7 @@ export function SettingsContent({
         )}
 
         {/* Right Content Column */}
-        <ScrollView style={{ flexGrow: 1, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 22, paddingBottom: 24 }}>
+        <ScrollView style={{ flexGrow: 1, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 12 }}>
           <ErrorNotice error={error ?? profile.error ?? saved.error} />
           {!!notice && (
             <View
@@ -357,7 +360,7 @@ export function SettingsContent({
                 marginTop: 12,
                 paddingHorizontal: 12,
                 paddingVertical: 8,
-                borderRadius: 8,
+                borderRadius: ui.radius.row,
                 backgroundColor: isDark ? 'rgba(16, 163, 127, 0.16)' : 'rgba(16, 163, 127, 0.1)',
               }}
             >
@@ -663,6 +666,9 @@ export function SettingsModal({
   initialTab?: SettingsTab;
 }) {
   const { colors: c, isDark } = useTheme();
+  const reduced = useReducedMotion();
+  const narrow = useWindowDimensions().width < 720;
+  const inset = useSafeAreaInsets();
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(14)).current;
   const [bodyReady, setBodyReady] = useState(false);
@@ -692,29 +698,29 @@ export function SettingsModal({
     Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 200,
+        duration: reduced ? 0 : 160,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(translateY, {
         toValue: 0,
-        duration: 220,
+        duration: reduced ? 0 : 210,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
     ]).start();
-    const t = setTimeout(() => setBodyReady(true), 120);
+    const t = setTimeout(() => setBodyReady(true), reduced ? 0 : 100);
     return () => clearTimeout(t);
-  }, [visible, opacity, translateY]);
+  }, [visible, opacity, translateY, reduced]);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={close}>
       <View
         style={{
           flex: 1,
           justifyContent: 'center',
           alignItems: 'center',
-          padding: 16,
+          padding: narrow ? 0 : 16,
           backgroundColor: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(0, 0, 0, 0.45)',
         }}
       >
@@ -728,10 +734,13 @@ export function SettingsModal({
           style={{
             width: '100%',
             maxWidth: 740,
-            maxHeight: '88%',
-            backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-            borderRadius: 16,
-            borderWidth: 1,
+            height: narrow ? '100%' : undefined,
+            maxHeight: narrow ? '100%' : '88%',
+            paddingTop: narrow ? inset.top : 0,
+            paddingBottom: narrow ? inset.bottom : 0,
+            backgroundColor: c.surface,
+            borderRadius: narrow ? 0 : ui.radius.sheet,
+            borderWidth: narrow ? 0 : 1,
             borderColor: c.border,
             overflow: 'hidden',
             opacity,

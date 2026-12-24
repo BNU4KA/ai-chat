@@ -58,20 +58,23 @@ export const supabase = {
       listeners.add(wrapped);
       return { data: { subscription: { unsubscribe: () => listeners.delete(wrapped) } } };
     },
-    async refreshSession() {
+    async refreshSession(expectedToken?: string) {
       const current = await readSession();
-      if (!current) return { data: { session: null }, error: new Error('Sign in again') };
+      if (!current || (expectedToken && current.access_token !== expectedToken)) return { data: { session: null }, error: new Error('Sign in again') };
       try {
         const session = await postAuth('/v1/auth/refresh', { refresh_token: current.refresh_token });
+        if (session.user.id !== current.user.id || (await readSession())?.access_token !== current.access_token)
+          return { data: { session: null }, error: new Error('Session changed') };
         await writeSession(session);
         return { data: { session }, error: null };
       } catch (error) {
-        await writeSession(null);
+        if ((await readSession())?.access_token === current.access_token) await writeSession(null);
         return { data: { session: null }, error: error instanceof Error ? error : new Error('Sign in again') };
       }
     },
-    async signOut() {
+    async signOut(expectedToken?: string) {
       const current = await readSession();
+      if (expectedToken && current?.access_token !== expectedToken) return;
       if (current) {
         await fetch(`${apiUrl}/v1/auth/logout`, {
           method: 'POST',
@@ -79,7 +82,7 @@ export const supabase = {
           body: JSON.stringify({ refresh_token: current.refresh_token }),
         }).catch(() => undefined);
       }
-      await writeSession(null);
+      if ((await readSession())?.access_token === current?.access_token) await writeSession(null);
     },
     async exchangeLoginCode(loginCode: string) {
       const session = await postAuth('/v1/auth/session', { login_code: loginCode });

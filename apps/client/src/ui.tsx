@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { Pressable, Text, TextInput } from './locale-ui';
 import { FoolSpinner } from './fool-spinner';
 import { Children, useEffect, useRef, type ReactNode, type Ref, type ComponentRef } from 'react';
@@ -37,7 +38,7 @@ export function Button({
       disabled={disabled}
       onPress={onPress}
       style={({ pressed, hovered }) => ({
-        minHeight: quiet ? 34 : 40,
+        minHeight: quiet ? 36 : 44,
         paddingHorizontal: quiet ? 10 : 16,
         paddingVertical: quiet ? 6 : 10,
         borderRadius: 9999,
@@ -99,7 +100,7 @@ export function Field(props: TextInputProps & { ref?: Ref<ComponentRef<typeof Te
           minHeight: 42,
           borderWidth: 1,
           borderColor: c.border,
-          borderRadius: 12,
+          borderRadius: ui.radius.row,
           paddingHorizontal: 14,
           paddingVertical: 10,
           color: c.text,
@@ -129,7 +130,7 @@ export function Copy({
       translate={translate}
       style={{
         color: muted ? c.muted : c.text,
-        fontSize: small ? 13 : 15,
+        fontSize: small ? ui.type.caption : ui.type.label,
         lineHeight: small ? 19 : 23,
       }}
     >
@@ -231,7 +232,7 @@ export function Panel({
           gap: 12,
           borderWidth: 1,
           borderColor: c.border,
-          borderRadius: 16,
+          borderRadius: ui.radius.card,
           backgroundColor: c.raised,
         },
         style,

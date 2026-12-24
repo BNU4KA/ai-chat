@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
   closePool,
   createConversation,
-  createMessageRun,
+  createMessageRun, retryMessage, editMessage,
   credentialAad,
   ensureProfile,
   getPool,
@@ -106,4 +106,39 @@ it('stores a per-conversation effort, rejects unknown values, and snapshots only
     });
   expect(await snapshotEffort(supported.body.run.id)).toBe('high');
   expect(await snapshotEffort(unsupported.body.run.id)).toBeNull();
+
+  const userId = supported.body.run.user_message_id;
+  const meta = { contextLength: 16000, reasoningEfforts: ['high'] };
+  const finish = (run: string) =>
+    getPool().query("update runs set status='completed' where id=$1", [run]);
+  await finish(supported.body.run.id);
+  const retry = await retryMessage(owner, userId, randomUUID(), 'retry', meta);
+  const retryId = (retry.body as { run: { id: string } }).run.id;
+  expect(await snapshotEffort(retryId)).toBe('high');
+  await finish(retryId);
+  const edited = await editMessage(owner, userId, 'edit', randomUUID(), 'edit', meta);
+  expect(await snapshotEffort((edited.body as { run: { id: string } }).run.id)).toBe('high');
+  const target = await withHighEffort();
+  const checked = (
+    await getPool().query(
+      'select model_id,version,active_leaf_branch_id from conversations where id=$1',
+      [target],
+    )
+  ).rows[0];
+  await getPool().query(
+    "update conversations set model_id='model-B',version=version+1 where id=$1",
+    [target],
+  );
+  await expect(
+    createMessageRun(owner, target, randomUUID(), {
+      text: 'stale',
+      clientMessageId: randomUUID(),
+      fileIds: [],
+      validatedChat: {
+        modelId: checked.model_id,
+        version: checked.version,
+        branch: checked.active_leaf_branch_id,
+      },
+    }),
+  ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
 });

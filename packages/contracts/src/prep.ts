@@ -94,16 +94,16 @@ export const PREP_BEHAVIOR = [
   'Do not restore a removed topic unless the user names it in this message.',
   'Keep the snapshot topic order.',
   'Insert a newly named topic at its study position without reordering the others.',
-  'After a complete answer, end with one <prep>{"goal":"","topics":[{"id":"t1","title":"Topic","status":"in_progress","mastery":0}],"summary":"","steps":[{"title":"Step","why":"Reason","kind":"mini_task"}],"criteria":[]}</prep> block.',
+  'Only for an explicit study request or an ongoing study plan, end with one <prep>{"goal":"","topics":[{"id":"t1","title":"Topic","status":"in_progress","mastery":0}],"summary":"","steps":[{"title":"Step","why":"Reason","kind":"mini_task"}],"criteria":[]}</prep> block.',
   'status is not_started, in_progress, or mastered.',
   'kind is mini_task, daily_task, quiz, or progress_review.',
-  'When steps are enabled, include 2 or 3 steps for the current topic, each with one why.',
+  'Only if this user message explicitly requests exercises or tasks and steps are enabled, include 2 or 3 steps. Otherwise use an empty steps array.',
   'When steps are disabled, use an empty steps array.',
   'summary is at most 5 lines.',
   'A step is work for the learner. Do not perform the step for them.',
   'When practice is an object, the user message is their attempt at practice.title. Grade that attempt in at most four sentences. If they missed it, add one multiple-choice question on the missed part.',
   'In check mode, or when practice.kind is quiz, do not write a review. Ask one question as a single <ui>{"type":"quiz","title":"...","question":"...","choices":["A","B","C"],"answer":0,"correct":"...","wrong":"...","score":"...","again":"..."}</ui> frame. answer is the index of the correct choice. Use 3 or 4 choices. Write those strings in the user\'s language. At most two sentences of prose. Do not repeat the choices or the correct answer in Markdown, and do not build widget state or buttons yourself.',
-  'When teaching a current topic, explain it briefly, then add that same quiz frame or a short checklist the learner can use in the chat.',
+  'Do not add practice, quizzes or checklists to ordinary answers.',
 ].join(' ');
 
 export function emptyPrep(): PrepSnapshot {
@@ -188,6 +188,35 @@ export function peelAnswerSuffix(content: string): {
   return { content: suggestions.content, suggestions: suggestions.suggestions, proposal };
 }
 
+// Permission to offer practice is per turn. Old plans and quoted examples do not opt in.
+export function requestsPractice(text: string): boolean {
+  const request = text
+    .toLowerCase()
+    .replace(/«[^»]*»|"[^"]*"|“[^”]*”|\x60[^\x60]*\x60/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const boundary = /(?:[.!?,]\s*|\sи\s|\sand\s)/u;
+  return request.split(boundary).some((part) => {
+    const phrase = part.replace(/^(?:пожалуйста |можешь |please |(?:can|could|would) you )/u, '');
+    if (/(?:^|\s)(?:не|без|no|without|don't|not|stop)\s/u.test(phrase)) return false;
+    if (
+      /(?:^|\s)(?:ответ[\p{L}]*|решени[\p{L}]*|список моих|answers?|solutions?|my existing)(?=\s)/u.test(
+        phrase,
+      )
+    )
+      return false;
+    return (
+      /^(?:дай|дайте|давай|составь|предложи|подбери|придумай|сделай|создай|хочу|нужны|задай|покажи|пришли)\s+(?:[\p{L}\d-]+ ){0,4}(?:мини[- ]?)?(?:задач(?:у|и|ку|ки)?|задани[еяй]|упражнени[еяй]|практик[ауи]|тест|квиз)(?=$|\s)/u.test(
+        phrase,
+      ) ||
+      /^(?:проверь (?:меня|мои знания)|quiz me|test me)(?=$|\s)/u.test(phrase) ||
+      /^(?:give|make|suggest|create|generate|show|i want|i need|let's do)\s+(?:[\p{L}\d-]+ ){0,4}(?:mini[- ]?)?(?:tasks?|exercises?|practice|quiz|problems?)\b/u.test(
+        phrase,
+      )
+    );
+  });
+}
+
 export function resolveAnswerPrep(
   content: string,
   base: PrepSnapshot | null,
@@ -206,7 +235,7 @@ export function mergePrep(
   proposal: PrepProposal | null,
   userText: string,
 ): PrepSnapshot | null {
-  if (!proposal) return base;
+  if (!proposal) return base ? { ...base, practice: null, steps: [] } : null;
   const start = base ?? emptyPrep();
   const removed = new Set(start.removed.map(normalizePrepTitle));
   const fresh = start.topics.length === 0;
@@ -263,7 +292,7 @@ export function mergePrep(
     removed: [...removed].slice(-24),
     summary,
     stepsEnabled: start.stepsEnabled,
-    steps: start.stepsEnabled ? proposal.steps.slice(0, 3) : [],
+    steps: start.stepsEnabled && requestsPractice(userText) ? proposal.steps.slice(0, 3) : [],
     mode: start.mode,
     criteria:
       start.mode === 'check' && start.criteria.length === 0 ? proposal.criteria.slice(0, 6) : start.criteria,

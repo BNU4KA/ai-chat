@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   Platform,
@@ -46,7 +47,7 @@ export interface MessageRowProps {
   onError: (error: unknown) => void;
 }
 
-const ENTERING = FadeInDown.duration(220);
+const ENTERING = FadeInDown.withInitialValues({ transform: [{ translateY: 10 }] }).duration(180);
 const LAYOUT = LinearTransition.duration(200);
 const EDIT_ENTERING = FadeIn.duration(160);
 
@@ -131,8 +132,8 @@ function MessageRowView({
   return (
     <Animated.View
       testID="chat-message"
-      entering={ENTERING}
-      layout={LAYOUT}
+      entering={Platform.OS === 'web' ? undefined : ENTERING}
+      layout={Platform.OS !== 'web' && isUser ? LAYOUT : undefined}
       onLayout={layout}
       style={[
         isUser ? (editing ? styles.userEditing : styles.user) : styles.assistant,
@@ -383,8 +384,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   editButtonLabel: { fontSize: 14, fontWeight: '600' },
-  bubble: { gap: 10, paddingHorizontal: 18, paddingVertical: 11, borderRadius: 22 },
-  body: { gap: 10 },
+  bubble: { gap: 10, paddingHorizontal: ui.gap.large, paddingVertical: 10, borderRadius: ui.radius.bubble },
+  body: { gap: ui.gap.medium },
   selectable: { userSelect: 'text' } as object,
   content: { gap: 6 },
 });

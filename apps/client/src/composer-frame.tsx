@@ -1,6 +1,10 @@
+import { ui } from './ui-tokens';
 import type { ReactNode } from 'react';
-import { View } from 'react-native';
+import Animated, { LinearTransition } from 'react-native-reanimated';
+
 import { useTheme } from './theme';
+
+const resize = LinearTransition.duration(170);
 
 export function ComposerFrame({
   focused,
@@ -15,7 +19,8 @@ export function ComposerFrame({
 }) {
   const { colors: c, isDark } = useTheme();
   return (
-    <View
+    <Animated.View
+      layout={resize}
       testID="composer-frame"
       style={{
         borderWidth: 1,
@@ -24,12 +29,12 @@ export function ComposerFrame({
             ? 'rgba(255, 255, 255, 0.2)'
             : 'rgba(255, 255, 255, 0.08)'
           : focused
-            ? 'rgba(13, 13, 13, 0.22)'
+            ? 'rgba(13, 13, 13, 0.32)'
             : 'rgba(13, 13, 13, 0.1)',
-        borderRadius: 26,
+        borderRadius: compact ? ui.radius.sheet : ui.radius.bubble,
         minHeight: compact ? 52 : undefined,
         backgroundColor: c.composer,
-        paddingHorizontal: compact ? 10 : 14,
+        paddingHorizontal: compact ? 7 : 12,
         paddingTop: compact ? 7 : 10,
         paddingBottom: compact ? 7 : 10,
         gap: compact ? 0 : 6,
@@ -42,6 +47,6 @@ export function ComposerFrame({
       }}
     >
       {children}
-    </View>
+    </Animated.View>
   );
 }

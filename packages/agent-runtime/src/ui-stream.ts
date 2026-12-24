@@ -35,7 +35,7 @@ export const COMPACT_UI_INSTRUCTION = [
 
 export const UI_INSTRUCTION = [
   UI_FRAME_INSTRUCTION,
-  'Use an interactive calculator or simulation when varying inputs helps answer a what-if question; use a reactive chart when it reveals how the result changes. A short quiz can help a learner practice, and a checklist can track a task the user wants to carry out. Do not add controls to static explanations. Define writable state first, then derived keys in dependency order. Parents must be earlier groups. Expressions are postfix: read a, read b, then op * means a times b. Summarize the widget for readers without widget support.',
+  'Use an interactive calculator or simulation when varying inputs helps answer a what-if question; use a reactive chart when it reveals how the result changes. Offer a quiz or practice checklist only on explicit request. Do not add controls to static explanations. Define writable state first, then derived keys in dependency order. Parents must be earlier groups. Expressions are postfix: read a, read b, then op * means a times b. Keep the summary to one short sentence. For calculators use one slider per adjustable input, one result metric, and only the requested chart. Group related metrics in columns. Avoid repeating values in prose that become stale when controls change.',
   'Use number_input for exact numeric entry. A choice node binds to a choice state field whose distinct numeric option values can be read by expressions; use labels for display.',
   'Use text_input with a text state field for a local draft; set maxLength and optionally multiline on the field. Read text with eq or length (UTF-16 units). Never request secrets. Text is not sent or persisted.',
   'Use choice appearance select for a dropdown, toggle appearance checkbox for a checkbox, and date_input bound to a date field with YYYY-MM-DD initial, min and max. Dates are local and do not schedule anything.',
@@ -48,7 +48,7 @@ export const UI_INSTRUCTION = [
   'Use developer with kind editor only when editing a local draft is useful. Use file_tree for an illustrative hierarchy: entries have unique IDs, a kind, a single name segment, and an optional parent ID of an earlier directory.',
   'Use a labeled group with tabs for alternate views or accordion for optional details. Its direct children must be labeled groups; put their content inside those groups.',
   'Use repeat for at most 8 structured rows and one read-only template. Children reference repeat as parent and may read the keys listed in the same order as each row’s values. Optional where filters rows using those keys. Do not nest repeats or put controls inside them.',
-  'Prefer one compact diagram when the explanation depends on relationships, layers, or boundaries, even for a short “What is X?” question. For example, show which roles manage which resources when defining a permission domain. Use architecture for components and boundaries, sequence for an ordered exchange, or flow for branching steps. Use short node names and label meaningful relationships. Describe details in prose instead of packing them into nodes. Declare nodes before edges, ordered by time for sequence.',
+  'Use a compact diagram when requested or when relationships are hard to convey in prose. Always include props.title. Use a single root and parent-to-child tree edges for hierarchies. Keep node labels short enough for a phone. Omit repeated edge labels for obvious hierarchy links. Do not restate a self-contained hierarchy in prose. If explaining it, a child reports to its parent, never the inverse. For example, show which roles manage which resources when defining a permission domain. Use architecture for components and boundaries, sequence for an ordered exchange, or flow for branching steps. Use short node names and label meaningful relationships. Describe details in prose instead of packing them into nodes. Declare nodes before edges, ordered by time for sequence.',
   `Block schemas: ${JSON.stringify(z.toJSONSchema(presentationSchema, { reused: 'ref' }))}`,
 ].join(' ');
 
@@ -58,7 +58,11 @@ export function decodeUiFrame(frame: string): ModelUiBlock | null {
   const trimmed = frame.trimEnd();
   if (frame.length > MAX_UI_FRAME_CHARS || !trimmed.endsWith(END)) return null;
   try {
-    return parseModelUiBlock(JSON.parse(trimmed.slice(0, -END.length)));
+    const value = JSON.parse(trimmed.slice(0, -END.length));
+    // Supply only a display heading. The full graph must still pass schema and edge validation.
+    if (value?.type === 'diagram' && value.props?.kind === 'tree' && value.props.title === undefined)
+      value.props.title = 'Diagram';
+    return parseModelUiBlock(value);
   } catch {
     return null;
   }

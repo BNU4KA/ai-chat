@@ -428,6 +428,7 @@ export function buildServer(): FastifyInstance {
       : await validateChatModel(request.ownerId, params.id, body.file_ids);
     const created = await createMessageRun(request.ownerId, params.id, key, {
       ...input,
+      validatedChat: model?.validatedChat,
       contextLength: model?.contextLength,
       maxOutputTokens: model?.maxOutputTokens,
       supportsTools: model?.supportsTools,
@@ -488,6 +489,8 @@ export function buildServer(): FastifyInstance {
     const meta = await validateChatModel(
       request.ownerId,
       await conversationOfMessage(request.ownerId, params.id),
+      [],
+      params.id,
     );
     const created = await editMessage(request.ownerId, params.id, text, key, hash, meta);
     if (created.replayed) reply.header('idempotent-replayed', 'true');

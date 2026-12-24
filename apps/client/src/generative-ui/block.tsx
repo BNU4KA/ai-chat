@@ -10,6 +10,7 @@ import {
 } from '@ai-chat/contracts';
 import { Markdown } from '../markdown';
 import { useTheme } from '../theme';
+import { ui } from '../ui-tokens';
 import { Button } from '../ui';
 import { WidgetChart } from './charts/chart';
 import { WidgetContent } from './content';
@@ -43,7 +44,7 @@ interface BlockProps {
 function display(value: WidgetValue | undefined, suffix?: string) {
   return value === undefined
     ? '—'
-    : `${typeof value === 'number' ? Number(value.toPrecision(8)) : value}${suffix ? ` ${suffix}` : ''}`;
+    : `${typeof value === 'number' ? Number(value.toPrecision(8)) : value}${suffix?.trim() ? ` ${suffix.trim()}` : ''}`;
 }
 
 export function WidgetBlock({
@@ -146,7 +147,11 @@ export function WidgetBlock({
           <Text accessibilityRole="header" style={[styles.label, textColor]}>
             {node.label}
           </Text>
-          <Markdown text={markdownTable(node.headers, rows)} tableLabel={node.label} />
+          <Markdown
+            text={markdownTable(node.headers, rows)}
+            tableLabel={node.label}
+            generatedTable
+          />
         </View>
       );
     }
@@ -169,7 +174,12 @@ export function WidgetBlock({
       if (field?.type !== 'number' || typeof value !== 'number') return null;
       return (
         <View style={styles.control}>
-          <Text style={[styles.label, textColor]}>{`${node.label}: ${display(value)}`}</Text>
+          <View style={styles.toggle}>
+            <Text style={[styles.label, textColor]}>{node.label}</Text>
+            <Text style={[styles.readout, { color: colors.text, backgroundColor: colors.control }]}>
+              {display(value)}
+            </Text>
+          </View>
           <WidgetSlider
             label={node.label}
             min={field.min}
@@ -247,14 +257,14 @@ export function WidgetBlock({
         return <WidgetCheckbox label={node.label} checked={checked} onChange={changeBoolean} />;
       return (
         <View style={styles.toggle}>
-          <Text style={textColor}>{node.label}</Text>
+          <Text style={[styles.label, textColor]}>{node.label}</Text>
           <Switch accessibilityLabel={node.label} value={checked} onValueChange={changeBoolean} />
         </View>
       );
     }
     case 'metric':
       return (
-        <View style={styles.control}>
+        <View style={[styles.result, { backgroundColor: colors.raised }]}>
           <Text style={{ color: colors.muted }}>{node.label}</Text>
           <Text style={[styles.metric, textColor]} testID={`widget-value-${node.id}`}>
             {display(evaluateWidget(node.value, values), node.suffix)}
@@ -346,7 +356,15 @@ export function WidgetBlock({
 const styles = StyleSheet.create({
   control: { gap: 3 },
   toggle: { gap: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { fontWeight: '600' },
-  metric: { fontSize: 24, fontWeight: '600' },
+  label: { fontWeight: '500', flexShrink: 1, fontSize: ui.type.label },
+  readout: {
+    borderRadius: ui.radius.pill,
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  result: { gap: 4, borderRadius: ui.radius.row, padding: ui.gap.medium, minWidth: 0 },
+  metric: { fontSize: 26, letterSpacing: -0.6, fontVariant: ['tabular-nums'], fontWeight: '600' },
   progress: { height: 6, borderRadius: 3 },
 });

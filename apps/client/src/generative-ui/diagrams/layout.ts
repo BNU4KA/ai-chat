@@ -119,3 +119,18 @@ export function diagramLanes(edges: GraphDiagram['edges']) {
   }
   return lanes;
 }
+
+// A narrow outline is lossless only for directed forests. Keep cross-links,
+// self-loops and repeated edges on the graph canvas.
+export function diagramOutline(spec: GraphDiagram) {
+  if (spec.kind === 'sequence' || spec.kind === 'network') return null;
+  const incoming = new Map(spec.edges.map((edge) => [edge.to, edge]));
+  if (incoming.size !== spec.edges.length) return null;
+  const rows: { id: string; depth: number; relation?: string }[] = [];
+  function visit(id: string, depth: number) {
+    rows.push({ id, depth, relation: incoming.get(id)?.label });
+    for (const edge of spec.edges) if (edge.from === id) visit(edge.to, depth + 1);
+  }
+  for (const node of spec.nodes) if (!incoming.has(node.id)) visit(node.id, 0);
+  return rows.length === spec.nodes.length ? rows : null;
+}

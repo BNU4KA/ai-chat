@@ -19,6 +19,7 @@ import {
 } from '@ai-chat/database';
 import { executeRun } from '@ai-chat/agent-runtime';
 import { attachmentMessages } from './attachments.ts';
+import { validateChatModel } from './models.ts';
 import { processFile } from './files.ts';
 import { downloadStoredObject, StoredObjectError } from '@ai-chat/integrations';
 import type * as Integrations from '@ai-chat/integrations';
@@ -26,6 +27,12 @@ import type * as Integrations from '@ai-chat/integrations';
 vi.mock('@ai-chat/integrations', async (original) => ({
   ...(await original<typeof Integrations>()),
   downloadStoredObject: vi.fn(),
+  fetchModelCatalog: vi.fn(async () => [{
+    id:'synthetic/vision', name:'Text only', supports_tools:true, supports_images:false,
+    context_length:32000,max_output_tokens:4096,supported_parameters:[],
+    input_price_per_million_usd:'1',output_price_per_million_usd:'1',
+    catalog_fetched_at:new Date().toISOString(),catalog_stale:false,
+  }]),
 }));
 beforeAll(async () => {
   process.env.ENCRYPTION_KEYS = `v1:${randomBytes(32).toString('base64url')}`;
@@ -286,4 +293,53 @@ it('keeps a run going when history has both an available and a missing photo', a
       new AbortController().signal,
     ),
   ).rejects.toMatchObject({ code: 'STORAGE_IO_ERROR' });
+});
+
+it('ignores a photo from a hidden branch but checks a newly selected photo', async () => {
+  const { owner, chat } = await fixture();
+  const photo = randomUUID();
+  const earlier = randomUUID();
+  await withWorker(async (tx) => {
+    await tx.query(
+      "insert into messages(id,owner_id,conversation_id,seq,role,content,status) values($1,$2,$3,1,'user','before the photo','complete')",
+      [earlier, owner, chat.id],
+    );
+    await tx.query(
+      "insert into files(id,owner_id,conversation_id,object_key,original_name,detected_mime,byte_size,status) values($1,$2,$3,$1::uuid::text,'photo.png','image/png',42,'ready')",
+      [photo, owner, chat.id],
+    );
+    const message = (
+      await tx.query(
+        "insert into messages(owner_id,conversation_id,seq,role,content,status) values($1,$2,2,'user','old','complete') returning id",
+        [owner, chat.id],
+      )
+    ).rows[0];
+    await tx.query('insert into message_files(owner_id,message_id,file_id) values($1,$2,$3)', [
+      owner,
+      message.id,
+      photo,
+    ]);
+  });
+  await expect(validateChatModel(owner, chat.id, [], earlier)).resolves.toMatchObject({
+    contextLength: 32000,
+  });
+  await expect(validateChatModel(owner, chat.id)).rejects.toMatchObject({
+    code: 'MODEL_IMAGES_UNSUPPORTED',
+  });
+  await withWorker(async (tx) => {
+    const child = (
+      await tx.query(
+        'insert into conversation_branches(owner_id,conversation_id,parent_branch_id,fork_seq,turn_key) select owner_id,id,active_leaf_branch_id,1,gen_random_uuid() from conversations where id=$1 returning id',
+        [chat.id],
+      )
+    ).rows[0];
+    await tx.query('update conversations set active_leaf_branch_id=$2 where id=$1', [
+      chat.id,
+      child.id,
+    ]);
+  });
+  await expect(validateChatModel(owner, chat.id)).resolves.toMatchObject({ contextLength: 32000 });
+  await expect(validateChatModel(owner, chat.id, [photo])).rejects.toMatchObject({
+    code: 'MODEL_IMAGES_UNSUPPORTED',
+  });
 });

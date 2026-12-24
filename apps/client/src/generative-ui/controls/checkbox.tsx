@@ -31,7 +31,7 @@ export function WidgetCheckbox({ label, checked, onChange }: CheckboxProps) {
       >
         {checked && <Text style={{ color: colors.accentText }}>✓</Text>}
       </View>
-      <Text style={{ color: colors.text }}>{label}</Text>
+      <Text style={{ flexShrink: 1, color: colors.text }}>{label}</Text>
     </Pressable>
   );
 }

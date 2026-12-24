@@ -34,7 +34,7 @@ All repository documentation remains English.
 Owner-approved extension (2026-11-10): support attached photos (JPEG/PNG/WebP/GIF) and
 legacy Word DOC alongside DOCX. Send private photos as real multimodal input to compatible
 models and supply extracted Word text to the model. Retain private ownership and deletion rules.
-Use the familiar Gemini chat layout and visual language with AI Chat branding.
+Use the owner-selected Open UI ChatGPT interaction reference with the app’s own branding (see UX_SPEC).
 
 Required: streaming chat, model catalog, conversation search by title, manual rename/delete,
 retry last response, private uploads, sources, action cards, confirmation cards, connection

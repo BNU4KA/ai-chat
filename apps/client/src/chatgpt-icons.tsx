@@ -1,6 +1,8 @@
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 export type ChatGptIconName =
+  | 'progress'
+  | 'summary'
   | 'sidebar'
   | 'sidebarHidden'
   | 'newChat'
@@ -38,6 +40,14 @@ export function ChatGptIcon({
   size?: number;
   color: string;
 }) {
+  if (name === 'progress' || name === 'summary') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden={true}>
+        <Path d={name === 'progress' ? 'M5 19v-5m7 5V9m7 10V4' : 'M4 5h16M4 12h16M4 19h9'}
+          stroke={color} strokeWidth={2} strokeLinecap="round" />
+      </Svg>
+    );
+  }
   if (name === 'sidebar') {
     return (
       <Svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden={true}>

@@ -5,6 +5,7 @@ import {
   appendUiText,
   appendUiWidget,
   PREP_BEHAVIOR,
+  requestsPractice,
   prepContextMessage,
   prepSnapshotSchema,
   resolveAnswerPrep,
@@ -356,7 +357,12 @@ async function executeClaimedRun(
         content:
           'Research mode: establish criteria, compare options in a table, cite each factual claim with returned source IDs. Include retrieval dates, conflicting evidence and uncertainty. Never invent source verification.',
       });
-    const prepMessage = { role: 'system', content: prepContextMessage(checkpoint.prep) };
+    const prompt = bundle.messages.find(message => message.id === bundle.run.user_message_id)?.content;
+    const wantsPractice = requestsPractice(String(prompt ?? ''));
+    const prepMessage = { role: 'system', content: [
+      prepContextMessage(checkpoint.prep && { ...checkpoint.prep, steps: [] }),
+      wantsPractice ? 'Practice requested for this turn.' : 'Use steps: []. No task suggestions for this turn.',
+    ].join(' ') };
     messages.splice(1, 0, prepMessage);
     const toolTokens = estimateTokens(tools);
     const availableTokens = contextLength - estimateTokens(messages) - toolTokens - maxOutput;

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AppError, LIMITS } from '@ai-chat/contracts';
-import { fileDto, withWorker } from '@ai-chat/database';
+import { fileDto, reserveDraftFile, withWorker } from '@ai-chat/database';
 import {
   downloadStoredObject,
   extractIsolated,
@@ -216,6 +216,7 @@ export function storageObjectName(safeName: string, fallbackName: string): strin
 }
 
 export async function saveAssistantFile(input: {
+  draft?: { id: string; version: number };
   ownerId: string;
   conversationId: string;
   assistantMessageId: string;
@@ -254,9 +255,17 @@ export async function saveAssistantFile(input: {
     ).rows[0];
     if (!chat) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
   });
-  await uploadStoredObject(objectKey, input.bytes, input.mime);
+  if (!input.draft) await uploadStoredObject(objectKey, input.bytes, input.mime);
   const sha = createHash('sha256').update(input.bytes).digest('hex');
   await withWorker(async (tx) => {
+    if (input.draft) {
+      const chat = await tx.query(
+        'select id from conversations where id=$1 and owner_id=$2 and deleted_at is null for share',
+        [input.conversationId, input.ownerId],
+      );
+      if (!chat.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
+      await reserveDraftFile(tx, input.ownerId, input.draft.id, input.draft.version, fileId);
+    }
     await tx.query(
       `insert into files (id, owner_id, conversation_id, object_key, original_name, detected_mime, byte_size, status, sha256, derived_from_file_id)
        values ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9)`,
@@ -284,6 +293,7 @@ export async function saveAssistantFile(input: {
        on conflict do nothing`,
       [input.assistantMessageId, fileId, input.ownerId],
     );
+    if (input.draft) await uploadStoredObject(objectKey, input.bytes, input.mime, AbortSignal.timeout(20_000));
   });
   return { file_id: fileId, filename: safeName, mime: input.mime };
 }

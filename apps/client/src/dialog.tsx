@@ -1,6 +1,16 @@
 import { Pressable, Text } from './locale-ui';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Animated, Easing, Modal, Platform, ScrollView, View } from 'react-native';
+import {
+  Animated,
+  Easing,
+  Modal,
+  Platform,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
+import { ui } from './ui-tokens';
 import { ChatGptIcon } from './chatgpt-icons';
 import { useTheme } from './theme';
 
@@ -20,6 +30,8 @@ export function Dialog({
   loading?: boolean;
 }) {
   const { colors: c, isDark } = useTheme();
+  const sheet = useWindowDimensions().width < 720;
+  const reduced = useReducedMotion();
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(10)).current;
 
@@ -30,31 +42,31 @@ export function Dialog({
       return;
     }
     opacity.setValue(0);
-    translateY.setValue(12);
+    translateY.setValue(sheet ? 36 : 10);
     Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 200,
+        duration: reduced ? 0 : 160,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(translateY, {
         toValue: 0,
-        duration: 220,
+        duration: reduced ? 0 : 210,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
     ]).start();
-  }, [visible, opacity, translateY]);
+  }, [visible, opacity, translateY, reduced, sheet]);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={close}>
       <View
         style={{
           flex: 1,
-          justifyContent: 'center',
+          justifyContent: sheet ? 'flex-end' : 'center',
           alignItems: 'center',
-          padding: 20,
+          padding: sheet ? 10 : 20,
           backgroundColor: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(0, 0, 0, 0.45)',
         }}
       >
@@ -67,13 +79,13 @@ export function Dialog({
           testID="dialog-panel"
           style={{
             width: '100%',
-            maxWidth: 520,
+            maxWidth: 480,
             maxHeight: '85%',
-            backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-            borderRadius: 16,
+            backgroundColor: c.surface,
+            borderRadius: ui.radius.sheet,
             borderWidth: 1,
             borderColor: c.border,
-            padding: 20,
+            padding: sheet ? 16 : 20,
             gap: 14,
             opacity,
             transform: [{ translateY }],

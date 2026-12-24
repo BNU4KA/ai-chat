@@ -2,9 +2,15 @@ import { useCallback, type ChangeEvent, type CSSProperties } from 'react';
 import { useTheme } from '../../theme';
 import type { ChoiceProps } from './choice';
 
-const group: CSSProperties = { display: 'grid', gap: 4 };
+const group: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  overflowWrap: 'anywhere',
+  gap: 4,
+};
 const control: CSSProperties = {
-  minHeight: 42,
+  minHeight: 44,
+  minWidth: 0,
   width: '100%',
   border: '1px solid',
   borderRadius: 12,

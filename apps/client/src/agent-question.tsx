@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -58,8 +59,8 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
       accessibilityLabel="Question from the assistant"
       style={{
         gap: 10,
-        padding: 14,
-        borderRadius: 18,
+        padding: ui.gap.large,
+        borderRadius: ui.radius.card,
         borderWidth: 1,
         borderColor: c.border,
         backgroundColor: c.raised,
@@ -81,6 +82,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
             key={option.label}
             testID="agent-question-option"
             accessibilityRole="radio"
+            aria-checked={selected}
             accessibilityState={{ checked: selected, disabled: busy }}
             accessibilityLabel={option.label}
             disabled={busy}
@@ -88,7 +90,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
             style={({ hovered, pressed }) => ({
               minHeight: 44,
               paddingHorizontal: 12,
-              borderRadius: 12,
+              borderRadius: ui.radius.row,
               borderWidth: 1,
               borderColor: selected ? c.info : c.border,
               backgroundColor: selected ? c.infoSoft : hovered || pressed ? c.hover : 'transparent',

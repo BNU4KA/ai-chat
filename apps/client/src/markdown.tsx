@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import MarkdownIt from 'markdown-it';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Linking, Platform, ScrollView, Text, View } from 'react-native';
@@ -262,11 +263,13 @@ export function Markdown({
   streaming = false,
   onCitation,
   tableLabel = 'Response table',
+  generatedTable = false,
 }: {
   text: string;
   streaming?: boolean;
   onCitation?: (id: string) => void;
   tableLabel?: string;
+  generatedTable?: boolean;
 }) {
   const { colors: c } = useTheme();
   const tokens = useMemo(() => parser.parse(text, {}), [text]);
@@ -416,6 +419,8 @@ export function Markdown({
             })),
           ),
         );
+        // Keep long values readable and keyboard-scrollable inside the table.
+        const compact = generatedTable && columns <= 3 && widths.every((width) => width <= 180);
         result.push(
           <ScrollView
             key={key}
@@ -423,6 +428,7 @@ export function Markdown({
             showsHorizontalScrollIndicator
             nestedScrollEnabled
             style={{ maxWidth: '100%' }}
+            contentContainerStyle={generatedTable ? { flexGrow: 1 } : undefined}
             accessibilityLabel="Scrollable table"
             tabIndex={tableTabIndex}
           >
@@ -432,7 +438,8 @@ export function Markdown({
               style={{
                 borderWidth: 1,
                 borderColor: c.border,
-                borderRadius: 10,
+                borderRadius: ui.radius.row,
+                flexGrow: generatedTable ? 1 : 0,
                 overflow: 'hidden',
               }}
             >
@@ -450,11 +457,12 @@ export function Markdown({
                       key={column}
                       role={cell.header ? 'columnheader' : 'cell'}
                       style={{
-                        width: widths[column],
-                        paddingHorizontal: 12,
+                        width: compact ? 90 : widths[column],
+                        flexGrow: generatedTable ? 1 : 0,
+                        paddingHorizontal: compact ? 9 : 12,
                         paddingVertical: 10,
                         borderTopWidth: rowIndex ? 1 : 0,
-                        borderLeftWidth: column ? 1 : 0,
+                        borderLeftWidth: column && !generatedTable ? 1 : 0,
                         borderColor: c.border,
                       }}
                     >

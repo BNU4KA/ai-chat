@@ -145,3 +145,51 @@ it('selects the structured format only when advertised and fits the catalog to t
   );
   expect(planUiOutput(100, true)).toBeUndefined();
 });
+
+it('extracts standalone frames merged with prose while protecting fenced examples', () => {
+  const stream = createStructuredUiStream();
+  const example = '~~~json\n' + frame(table) + '\n~~~\n';
+  const raw = JSON.stringify({ segments: [example + 'Before\n\n' + frame(table) + '\n\nAfter'] });
+  expect([...raw].flatMap((character) => stream.push(character))).toEqual([
+    { kind: 'text', text: example + 'Before\n\n' },
+    { kind: 'widget', block: table },
+    { kind: 'text', text: '\nAfter' },
+  ]);
+  expect(stream.finish()).toEqual([]);
+});
+
+it('does not expose malformed frame contents embedded in a paragraph', () => {
+  const stream = createStructuredUiStream();
+  expect(stream.push(JSON.stringify({ segments: ['Before\n<ui>{invalid}</ui>\nAfter'] }))).toEqual([
+    { kind: 'text', text: 'Before\n' },
+    { kind: 'widget', block: null },
+    { kind: 'text', text: 'After' },
+  ]);
+});
+
+it('suppresses an exact primary frame replay while preserving distinct comparisons', () => {
+  const other = { ...table, props: { ...table.props, rows: [['B', '2']] } };
+  const raw = JSON.stringify({
+    presentation: { kind: 'comparison', frame: frame(table) },
+    segments: [frame(table), 'Details', frame(other)],
+  });
+  const stream = createStructuredUiStream();
+  expect([...raw].flatMap((character) => stream.push(character))).toEqual([
+    { kind: 'widget', block: table },
+    { kind: 'text', text: 'Details' },
+    { kind: 'widget', block: other },
+  ]);
+});
+
+it('recovers a missing tree title without accepting a dangling edge', () => {
+  const tree = { ...diagram, props: { ...diagram.props, kind: 'tree', title: undefined } };
+  const broken = { ...tree, props: { ...tree.props, edges: [{ from: 'issuer', to: 'missing' }] } };
+  const raw = JSON.stringify({
+    presentation: { kind: 'diagram', frame: frame(tree) },
+    segments: [frame(broken)],
+  });
+  expect(createStructuredUiStream().push(raw)).toEqual([
+    { kind: 'widget', block: { ...tree, props: { ...tree.props, title: 'Diagram' } } },
+    { kind: 'widget', block: null },
+  ]);
+});

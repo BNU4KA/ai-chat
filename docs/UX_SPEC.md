@@ -11,8 +11,16 @@ color, spacing, radius, typography, and elevation tokens shared by chat, dialogs
 workspace, and authentication. Do not copy ChatGPT logos, names, or proprietary assets.
 Use system typography and consistent
 8-point spacing, 16 px base text on web, accessible native text scaling. Use tokens for color,
-spacing, radii, and typography. Do not add marketing screens, dashboards, mascots, animations,
+spacing, radii, and typography. Do not add marketing screens, dashboards, mascots,
 or an agent marketplace. No fake screenshots or completed-feature claims.
+
+Owner update — UI-01 through UI-08. Adapt Open UI reference 2174627008, particularly
+shots 2200, 2053 and 1977. Keep the existing app identity. Use blue for active input
+controls. On narrow screens drag up above the composer to start a new chat. Show progress,
+commit on release beyond the threshold, and cancel on reversal or interruption.
+Keep New chat available by button. For supported models, offer an effort slider on tap
+and vertical selection on hold. Keep discrete choices for keyboards and assistive
+technology. Respect reduced motion and preserve existing draft and approval behavior.
 
 Desktop >= 1024 px: 260 px history sidebar that collapses to a 60 px icon rail, flexible main
 area, chat column max-width 800 px. On web it starts collapsed and expands over the chat on
@@ -219,12 +227,26 @@ uses content-shaped skeletons without implying percentage progress. Inline model
 and streaming work uses a compact activity mark. Respect reduced motion with static skeletons
 and pause non-essential motion while the app is hidden.
 
+### Review corrections — 2026-12-24
+
+The desktop composer uses up to 760 px inside the message column. Expanded editing
+grows to 480 px before scrolling. While settings save, wait before submitting the next turn.
+Show the default effort when the selected model does not advertise the saved level.
+Preserve slow upward scrolling during streaming. A late upload stays in its original chat.
+Save pending document edits on navigation, including during the autosave delay.
+
+Show practice cards only for a direct exercise request in the current user turn.
+A previous study plan or an unsolicited model proposal cannot opt in the next question.
+The Progress switch can still disable practice suggestions. Ordinary reply chips are separate.
+
 ## Owner-approved workspace expansion — 2026-11-11
 
 EXPANSION_SPEC.md supersedes the original no-branching/no-proposal-editing and isolated-file
-rules for the explicitly listed features. Workspace opens as a wide dialog over the current chat
-(`panel=workspace`): projects, documents, full-text message search, daily/weekly tasks and
-persisted notices. `/workspace` redirects there and keeps a `document` query when present. Work tools and Projects & tasks open from the chat header, beside the profile control. The work-tools sidebar closes with its own close control, Escape, or Back. Chat Work tools exposes project
+rules for the explicitly listed features. The sidebar opens `/workspace` with the selected
+tab. Projects, Library, Scheduled and Notifications open projects, documents, daily/weekly
+tasks and persisted notices respectively. Document citations keep the `document` query.
+The conversation menu opens Work tools. The work-tools sidebar closes with its own close
+control, Escape, or Back. Chat Work tools exposes project
 membership, reviewed context boundaries, documents, workflow starters, research, run budgets
 and primary-calendar meeting suggestions. Selection actions prepare drafts without submitting.
 Original chats and document versions remain available. Source citations open saved evidence;

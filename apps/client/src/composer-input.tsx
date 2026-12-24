@@ -15,7 +15,6 @@ import {
   type TextInputContentSizeChangeEvent,
   type TextInputKeyPressEvent,
 } from 'react-native';
-import { BRAND_NAME } from './sidebar';
 import { composerShape, type ComposerShape } from './composer-shape';
 import { Field } from './ui';
 
@@ -59,6 +58,7 @@ function ComposerInputView({
   onPasteFile,
   onText,
 }: ComposerInputProps) {
+  const maxHeight = expanded ? MAX_EXPANDED_HEIGHT : MAX_HEIGHT;
   const [text, setTextState] = useState(textRef.current);
   const [height, setHeight] = useState(MIN_HEIGHT);
   const field = useRef<ComponentRef<typeof Field>>(null);
@@ -96,10 +96,10 @@ function ComposerInputView({
     const element = field.current as unknown as HTMLTextAreaElement | null;
     if (!element || typeof element.scrollHeight !== 'number') return;
     element.style.height = `${MIN_HEIGHT}px`;
-    const next = text ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, element.scrollHeight)) : MIN_HEIGHT;
+    const next = text ? Math.min(maxHeight, Math.max(MIN_HEIGHT, element.scrollHeight)) : MIN_HEIGHT;
     element.style.height = `${next}px`;
     setHeight(next);
-  }, [text, layoutKey]);
+  }, [text, layoutKey, maxHeight]);
 
   const shape = composerShape(text, height);
   useEffect(() => {
@@ -109,7 +109,7 @@ function ComposerInputView({
   const onContentSizeChange = (event: TextInputContentSizeChangeEvent) => {
     if (Platform.OS === 'web') return;
     const next = Math.min(
-      MAX_HEIGHT,
+      maxHeight,
       Math.max(MIN_HEIGHT, Math.ceil(event.nativeEvent.contentSize.height)),
     );
     setHeight((prev) => (Math.abs(prev - next) < 1 ? prev : next));
@@ -124,12 +124,11 @@ function ComposerInputView({
     }
   };
 
-  const maxHeight = expanded ? MAX_EXPANDED_HEIGHT : MAX_HEIGHT;
   return (
     <Field
       ref={field}
       accessibilityLabel="Message"
-      placeholder={`Ask ${BRAND_NAME}`}
+      placeholder="Send a message"
       value={text}
       editable={!readOnly}
       onChangeText={update}
@@ -144,7 +143,7 @@ function ComposerInputView({
         { minHeight: height, maxHeight },
         Platform.OS === 'web' && [
           { height },
-          { overflowY: height >= MAX_HEIGHT ? 'auto' : 'hidden', resize: 'none' } as object,
+          { overflowY: height >= maxHeight ? 'auto' : 'hidden', resize: 'none' } as object,
         ],
       ]}
     />

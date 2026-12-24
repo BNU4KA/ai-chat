@@ -750,6 +750,11 @@ export async function deleteConversation(ownerId: string, id: string): Promise<v
       'select id from files where conversation_id=$1 and owner_id=$2',
       [id, ownerId],
     );
+    await tx.query(
+      `delete from idempotency_records where owner_id=$2 and
+       (response_body #>> '{run,conversation_id}'=$1::text or response_body #>> '{message,conversation_id}'=$1::text)`,
+      [id, ownerId],
+    );
     for (const file of sharedFiles.rows) await cancelFileConsumers(tx, ownerId, String(file.id));
     await tx.query(
       'update run_sources set excerpt=null where owner_id=$2 and file_id in (select id from files where conversation_id=$1 and owner_id=$2)',
@@ -928,6 +933,7 @@ export async function createMessageRun(
     googleIntegrationId?: string;
     inputPrice?: string | null;
     outputPrice?: string | null;
+    validatedChat?: ValidatedChat;
     scheduleOccurrenceId?: string;
     reasoningEfforts?: string[];
     widgetAction?: WidgetActionRef;
@@ -979,6 +985,7 @@ export async function createMessageRun(
     if (!conversation.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     const chat = conversation.rows[0] as Row;
     if (!chat.model_id) throw new AppError(422, 'VALIDATION_ERROR', 'Choose a model first');
+    verifyChat(chat, input.validatedChat);
     let widgetDraft: {
       args: unknown;
       googleSubject: string;
@@ -1087,10 +1094,7 @@ export async function createMessageRun(
           inputPrice: input.inputPrice,
           outputPrice: input.outputPrice,
           budgetUsd: chat.budget_usd,
-          reasoningEffort:
-            chat.reasoning_effort && (input.reasoningEfforts ?? []).includes(String(chat.reasoning_effort))
-              ? String(chat.reasoning_effort)
-              : null,
+          reasoningEffort: selectedEffort(chat, input.reasoningEfforts),
           researchMode: chat.research_mode,
           generativeUi,
           keySource: runKey.source,
@@ -1481,7 +1485,21 @@ export async function decideApproval(
   });
 }
 
+type ValidatedChat = { modelId: string; version: number; branch: string | null };
+function verifyChat(chat: Row, checked?: ValidatedChat) {
+  if (checked && (checked.modelId !== chat.model_id || checked.version !== Number(chat.version)
+      || checked.branch !== chat.active_leaf_branch_id))
+    throw new AppError(409, 'VERSION_CONFLICT', 'Conversation changed. Review the settings and try again.');
+}
+
+function selectedEffort(chat: Row, supported: string[] = []) {
+  const value = String(chat.reasoning_effort ?? '');
+  return supported.includes(value) ? value : null;
+}
+
 type AttemptModelMeta = {
+  validatedChat?: ValidatedChat;
+  reasoningEfforts?: string[];
   contextLength: number | null;
   maxOutputTokens?: number | null;
   supportsResponseSchema?: boolean;
@@ -1507,6 +1525,8 @@ async function startAttempt(
     throw new AppError(409, 'USER_RUN_LIMIT', 'Three runs are already active');
   }
   const runKey = await runKeyForOwner(tx, ownerId);
+  const { validatedChat, reasoningEfforts, ...metadata } = modelMeta ?? {};
+  verifyChat(chat, validatedChat);
   const attempt = await tx.query(
     `select coalesce(max(attempt), 0) + 1 as attempt from runs where user_message_id = $1`,
     [user.id],
@@ -1538,7 +1558,8 @@ async function startAttempt(
       JSON.stringify({
         groups: chat.enabled_tools,
         model_id: chat.model_id,
-        ...modelMeta,
+        ...metadata,
+        reasoningEffort: selectedEffort(chat, reasoningEfforts),
         budgetUsd: chat.budget_usd,
         researchMode: chat.research_mode,
         generativeUi,

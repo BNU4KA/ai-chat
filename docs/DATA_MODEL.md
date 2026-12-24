@@ -143,3 +143,10 @@ asset IDs, dimensions, optional captions, publisher or image host). Preview
 objects use deterministic private Storage keys; conversation and account
 cleanup remove those keys before cascading message deletion to the gallery
 metadata. API RLS permits owner reads only; the worker writes gallery state.
+
+Migration 0020 extends document_drafts owner access with conversation visibility.
+The file creation transaction locks the conversation, conditionally reserves the
+reviewed draft version, attaches the file and uploads it with a bounded timeout.
+An upload failure rolls the transaction back. A competing writer cannot publish
+another file from the same version. Conversation deletion clears cached message
+replays in the same transaction as the soft delete.

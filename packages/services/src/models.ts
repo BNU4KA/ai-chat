@@ -47,12 +47,13 @@ export async function validateChatModel(
   ownerId: string,
   conversationId: string,
   fileIds: string[] = [],
+  editMessageId?: string,
 ) {
   const chat = await withOwner(
     ownerId,
     async (tx) =>
       (
-        await tx.query('select model_id,enabled_tools from conversations where id=$1', [
+        await tx.query('select model_id,enabled_tools,version,active_leaf_branch_id from conversations where id=$1', [
           conversationId,
         ])
       ).rows[0],
@@ -68,8 +69,12 @@ export async function validateChatModel(
     );
   const photos = await withOwner(ownerId, async (tx) =>
     tx.query(
-      `select f.id from files f where f.conversation_id=$1 and f.status='ready' and f.detected_mime like 'image/%' and (f.id=any($2::uuid[]) or exists(select 1 from message_files mf where mf.file_id=f.id)) limit 1`,
-      [conversationId, fileIds],
+      `select f.id from files f where f.conversation_id=$1 and f.status='ready' and f.detected_mime like 'image/%' and (f.id=any($2::uuid[]) or exists(select 1 from message_files mf where mf.file_id=f.id and mf.message_id in (select active_message_ids($1))
+        and ($3::uuid is null or mf.message_id in (
+          select id from messages where conversation_id=$1
+            and seq <= (select seq from messages where id=$3 and conversation_id=$1)
+        )))) limit 1`,
+      [conversationId, fileIds, editMessageId ?? null],
     ),
   );
   if (photos.rowCount && !model.supports_images)
@@ -103,6 +108,7 @@ export async function validateChatModel(
       );
   }
   return {
+    validatedChat: { modelId: model.id, version: Number(chat.version), branch: chat.active_leaf_branch_id },
     inputPrice:model.input_price_per_million_usd,outputPrice:model.output_price_per_million_usd,
     contextLength: model.context_length,
     maxOutputTokens: model.max_output_tokens ?? null,
