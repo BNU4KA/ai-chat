@@ -3103,3 +3103,9 @@ model calls, schema migration or deployment.
 - Active generate_image calls show a photo-sized animated sky and localized status, preserving any streamed content. Motion pauses when hidden or reduced. Other tools retain the thinking skeleton.
 - Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (239) and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|first send keeps' --workers=2 --fully-parallel --output=/tmp/imageGenPW` (4 Chrome desktop/mobile web fixture tests). Inspected mobile screenshot. Passed `git diff --check -- apps/client/src/live-message.tsx apps/client/src/translations.ts apps/client/src/attachment.tsx e2e/chat.spec.ts`.
 - No new configuration or live provider call. Next T13 — verify native motion and handoff to a real generated attachment.
+
+### T13 — Sidebar contrast and hierarchy
+
+- Updated the shared sidebar palette, inset navigation and account dividers, date heading contrast, full-row selection and 150 ms web hover with reduced-motion support. Kept the chat backgrounds unchanged.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (241), `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'conversation sidebar collapses|sidebar row menu|switching chats keeps' --workers=2 --fully-parallel --output=/tmp/navPW` (6 desktop/mobile Chrome tests) and `git diff --check -- apps/client/src/{sidebar,theme,web-effects.web}.tsx docs/UX_SPEC.md docs/PROGRESS.md e2e/chat.spec.ts`. Reviewed both desktop theme screenshots.
+- No external configuration. Next T13 — native drawer checks remain pending.

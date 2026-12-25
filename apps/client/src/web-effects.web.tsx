@@ -198,9 +198,18 @@ button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active
   animation: kawasaki-particle 850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+:is([data-testid="conversation-sidebar"], [data-testid="conversation-drawer"]) [role="button"],
+[data-testid="sidebar-chat-row"] {
+  transition: background-color 150ms ease;
+}
+@media (hover: hover) {
+  [data-testid="sidebar-chat-row"][data-active="false"]:hover {
+    background-color: var(--sidebar-hover);
+  }
+}
 [data-testid="sidebar-chat-row"] [data-testid="sidebar-row-more"] {
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity 120ms ease, background-color 150ms ease;
 }
 [data-testid="sidebar-chat-row"]:hover [data-testid="sidebar-row-more"],
 [data-testid="sidebar-chat-row"]:focus-within [data-testid="sidebar-row-more"],

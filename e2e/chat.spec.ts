@@ -1996,9 +1996,16 @@ test('conversation sidebar collapses on desktop and opens as an edge drawer on m
   if (test.info().project.name === 'desktop') {
     const sidebar = page.getByTestId('conversation-sidebar');
     await expect(sidebar).toBeVisible();
+    await expect(sidebar).toHaveCSS('background-color', 'rgb(17, 17, 17)');
+    await expect(sidebar).toHaveCSS('border-right-color', 'rgb(34, 34, 34)');
+    const nav = sidebar.getByRole('button', { name: 'New conversation', exact: true });
+    await expect(nav).toHaveCSS('transition-duration', '0.15s');
+    await nav.hover();
+    await expect(nav).toHaveCSS('background-color', 'rgb(32, 32, 32)');
     await expect(sidebar).toHaveCSS('transition-duration', '0.22s');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(sidebar).toHaveCSS('transition-duration', '0s');
+    await expect(nav).toHaveCSS('transition-duration', '0s');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await expect(sidebar).toHaveCSS('transition-duration', '0.22s');
     await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(260);
@@ -2017,6 +2024,7 @@ test('conversation sidebar collapses on desktop and opens as an edge drawer on m
       animations: 'disabled',
     });
     await page.emulateMedia({ colorScheme: 'light' });
+    await expect(sidebar).toHaveCSS('background-color', 'rgb(247, 247, 248)');
     await page.screenshot({
       path: test.info().outputPath('sidebar-light.png'),
       animations: 'disabled',
@@ -2026,6 +2034,7 @@ test('conversation sidebar collapses on desktop and opens as an edge drawer on m
     await page.getByRole('button', { name: 'Open conversation history' }).click();
     const drawer = page.getByTestId('conversation-drawer');
     await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveCSS('background-color', 'rgb(17, 17, 17)');
     await expect.poll(async () => Math.round((await drawer.boundingBox())!.x)).toBe(0);
     const box = (await drawer.boundingBox())!;
     expect(box.x).toBe(0);
@@ -2039,6 +2048,7 @@ test('conversation sidebar collapses on desktop and opens as an edge drawer on m
       animations: 'disabled',
     });
     await page.emulateMedia({ colorScheme: 'light' });
+    await expect(drawer).toHaveCSS('background-color', 'rgb(247, 247, 248)');
     await page.screenshot({
       path: test.info().outputPath('sidebar-mobile-light.png'),
       animations: 'disabled',
@@ -3088,10 +3098,14 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
       await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
 
     const secondRow = page.getByRole('button', { name: 'Second synthetic chat', exact: true });
+    const rows = page.getByTestId('sidebar-chat-row');
+    await secondRow.hover();
+    await expect(rows.filter({ has: secondRow })).toHaveCSS('background-color', 'rgb(32, 32, 32)');
     const yBefore = (await secondRow.boundingBox())!.y;
     await page.getByRole('button', { name: 'Actions for First synthetic chat', exact: true }).click();
     const pop = page.getByTestId('popover-menu');
     await expect(pop).toBeVisible();
+    await expect(rows.filter({ hasText: 'First synthetic chat' })).toHaveCSS('background-color', 'rgb(44, 44, 44)');
     const yAfter = (await secondRow.boundingBox())!.y;
     expect(yAfter).toBe(yBefore);
     await page.screenshot({

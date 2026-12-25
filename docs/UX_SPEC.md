@@ -5,8 +5,11 @@
 Use the owner-approved ChatGPT UI Kit visual language while retaining AI Chat branding and
 original assets: neutral monochrome surfaces, compact controls, a rounded floating composer,
 borderless assistant responses, restrained user bubbles, and dense conversation navigation.
-Light palette: white canvas, #f9f9f9 sidebar, #0d0d0d primary action. Dark palette:
-#000000 canvas/sidebar, #212121 composer/surfaces, #2f2f2f controls, white primary action. Keep semantic
+Light palette: white canvas, #f7f7f8 sidebar, #0d0d0d primary action. Dark palette:
+#000000 canvas, #111111 sidebar, #212121 composer/surfaces, #2f2f2f controls, white primary action.
+Separate navigation, history and profile with inset lines. In dark mode use #222222 dividers,
+#202020 hover and #2c2c2c selection. Sidebar hover fades over 150 ms unless motion is reduced.
+Keep semantic
 color, spacing, radius, typography, and elevation tokens shared by chat, dialogs, settings,
 workspace, and authentication. Do not copy ChatGPT logos, names, or proprietary assets.
 Use system typography on iOS and web. Android uses bundled Inter for UI and message text

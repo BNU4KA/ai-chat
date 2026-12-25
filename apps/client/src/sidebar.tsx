@@ -124,7 +124,7 @@ function SidebarNavRow({
           justifyContent: expanded ? 'flex-start' : 'center',
           borderRadius: ui.radius.row,
           backgroundColor:
-            active || (!comingSoon && (pressed || hovered)) ? c.selected : 'transparent',
+            active ? c.sidebarSelected : !comingSoon && (pressed || hovered) ? c.sidebarHover : 'transparent',
           opacity: comingSoon ? 0.38 : disabled ? 0.45 : 1,
           ...(Platform.OS === 'web' && comingSoon
             ? ({ cursor: 'not-allowed' } as Record<string, unknown>)
@@ -263,7 +263,8 @@ function ConversationSidebarView(props: SidebarProps) {
           width: props.mobile ? '100%' : props.expanded ? 260 : 52,
           backgroundColor: c.sidebar,
           borderRightWidth: props.mobile ? 0 : StyleSheet.hairlineWidth,
-          borderRightColor: c.borderSubtle,
+          borderRightColor: c.sidebarDivider,
+          ...(Platform.OS === 'web' ? { '--sidebar-hover': c.sidebarHover } : {}),
           overflow: 'hidden',
           paddingTop: Math.max(8, inset.top),
           paddingBottom: Math.max(8, inset.bottom),
@@ -291,7 +292,7 @@ function ConversationSidebarView(props: SidebarProps) {
                 paddingHorizontal: 8,
                 borderRadius: ui.radius.row,
                 justifyContent: 'center',
-                backgroundColor: hovered ? c.hover : 'transparent',
+                backgroundColor: hovered ? c.sidebarHover : 'transparent',
               })}
             >
               <Text
@@ -314,7 +315,7 @@ function ConversationSidebarView(props: SidebarProps) {
               onPress={props.onOpenSearch}
               style={({ pressed, hovered }) => [
                 styles.iconButton,
-                { backgroundColor: pressed || hovered ? c.hover : 'transparent' },
+                { backgroundColor: pressed || hovered ? c.sidebarHover : 'transparent' },
               ]}
             >
               <ChatGptIcon name="search" size={16} color={c.muted} />
@@ -333,7 +334,7 @@ function ConversationSidebarView(props: SidebarProps) {
             onPress={props.onToggle}
             style={({ pressed, hovered }) => [
               styles.iconButton,
-              { backgroundColor: pressed || hovered ? c.hover : 'transparent' },
+              { backgroundColor: pressed || hovered ? c.sidebarHover : 'transparent' },
             ]}
           >
             <ChatGptIcon
@@ -405,12 +406,13 @@ function ConversationSidebarView(props: SidebarProps) {
 
         {props.expanded ? (
           <View style={{ gap: 14 }}>
+            <View style={[styles.divider, { backgroundColor: c.sidebarDivider }]} />
             {grouped.map((group) => (
               <View key={group.label} style={{ gap: 2 }}>
                 <Text
                   accessibilityRole="header"
                   style={{
-                    color: c.subtle,
+                    color: c.muted,
                     fontSize: 12,
                     fontWeight: '500',
                     paddingHorizontal: 10,
@@ -433,7 +435,7 @@ function ConversationSidebarView(props: SidebarProps) {
                         flexDirection: 'row',
                         alignItems: 'center',
                         borderRadius: ui.radius.row,
-                        backgroundColor: selected || menuOpen ? c.selected : 'transparent',
+                        backgroundColor: selected || menuOpen ? c.sidebarSelected : undefined,
                       }}
                     >
                       <Pressable
@@ -444,7 +446,7 @@ function ConversationSidebarView(props: SidebarProps) {
                           setMenuTarget(null);
                           props.onSelect(item.id);
                         }}
-                        style={({ pressed, hovered }) => ({
+                        style={({ pressed }) => ({
                           flex: 1,
                           height: 40,
                           flexDirection: 'row',
@@ -453,8 +455,8 @@ function ConversationSidebarView(props: SidebarProps) {
                           paddingHorizontal: 10,
                           borderRadius: ui.radius.row,
                           backgroundColor:
-                            !selected && !menuOpen && (pressed || hovered)
-                              ? c.hover
+                            !selected && !menuOpen && pressed
+                              ? c.sidebarHover
                               : 'transparent',
                         })}
                       >
@@ -509,7 +511,7 @@ function ConversationSidebarView(props: SidebarProps) {
                             borderRadius: 6,
                             alignItems: 'center',
                             justifyContent: 'center',
-                            backgroundColor: hovered || menuOpen ? c.hover : 'transparent',
+                            backgroundColor: hovered || menuOpen ? c.sidebarHover : 'transparent',
                           })}
                         >
                           <ChatGptIcon name="dots" size={14} color={c.muted} />
@@ -546,7 +548,7 @@ function ConversationSidebarView(props: SidebarProps) {
                   justifyContent: 'center',
                   paddingHorizontal: 10,
                   borderRadius: ui.radius.row,
-                  backgroundColor: hovered ? c.hover : 'transparent',
+                  backgroundColor: hovered ? c.sidebarHover : 'transparent',
                 })}
               >
                 <Text style={{ color: c.muted, fontSize: 13 }}>
@@ -560,12 +562,12 @@ function ConversationSidebarView(props: SidebarProps) {
         )}
       </ScrollView>
 
-      <View style={{ position: 'relative' }}>
+      <View style={{ position: 'relative', gap: 6 }}>
+        <View style={[styles.divider, { backgroundColor: c.sidebarDivider }]} />
         {props.expanded && profileMenu && (
           <View
             testID="popover-menu"
             style={{
-              marginBottom: 6,
               padding: 6,
               borderRadius: 14,
               backgroundColor: c.raised,
@@ -645,7 +647,7 @@ function ConversationSidebarView(props: SidebarProps) {
             {
               paddingHorizontal: props.expanded ? 8 : 0,
               justifyContent: props.expanded ? 'flex-start' : 'center',
-              backgroundColor: hovered || profileMenu ? c.hover : 'transparent',
+              backgroundColor: hovered || profileMenu ? c.sidebarHover : 'transparent',
             },
           ]}
         >
@@ -760,6 +762,7 @@ function ConversationSidebarView(props: SidebarProps) {
 
 const styles = StyleSheet.create({
   sidebar: { height: '100%' },
+  divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 8 },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
