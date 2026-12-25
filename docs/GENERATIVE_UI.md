@@ -456,8 +456,9 @@ from the repository root. Regenerate the client atlas and contract code set toge
 
 ### Structured response completion
 
-The text presentation requires the complete Markdown answer in `answer`.
-Supplementary paragraphs belong in `segments`. Older text presentations with
-paragraphs only in segments remain readable. A provider length stop keeps
-complete records, marks the run failed, and never executes unfinished calls.
+For `{"kind":"text"}`, put the full Markdown answer in `segments`, one short
+paragraph per string. Each complete paragraph streams independently. Legacy
+`answer` strings following the text selector stream as decoded characters,
+holding incomplete escapes across chunks. A provider length stop keeps
+committed text, marks the run failed, and never executes unfinished calls.
 Empty terminal replies without a tool call are provider errors. A retry is manual.

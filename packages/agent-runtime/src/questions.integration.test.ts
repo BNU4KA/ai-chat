@@ -8,6 +8,7 @@ import {
   createMessageRun,
   credentialAad,
   ensureProfile,
+  eventsAfter,
   getSnapshot,
   lastFour,
   loadKeyring,
@@ -357,6 +358,13 @@ it('routes a short format reply to a persisted editable draft before export', as
   await executeRun(await start('история древнего мира'), deps(scriptedModel([{ text: 'Месопотамия и Египет.' }])));
   await executeRun(await start('создай файл'), deps(scriptedModel([{ text: 'Какой формат нужен: Word или PDF?' }])));
   const run = await start('Word, краткий обзор');
+  // Simulate an earlier streamed presentation already present during recovery.
+  const stale = { version: 1, blocks: [{ id: 'markdown-0', type: 'markdown', props: { text: 'Old' } }] };
+  await workerQuery(tx => tx.query(
+    "update messages set content = 'Old', ui = $2::jsonb where id = (select assistant_message_id from runs where id = $1)",
+    [run, JSON.stringify(stale)],
+  ));
+  expect((await getSnapshot(owner, run)).assistant_message.ui).toEqual(stale);
   const model = scriptedModel([{
     text: 'Создаю файл',
     calls: [{ name: 'draft_document', arguments: {
@@ -389,6 +397,11 @@ it('routes a short format reply to a persisted editable draft before export', as
   expect(calls).toBe(1);
   expect(done.assistant_message.content).toContain('Черновик готов');
   expect(done.assistant_message.content).not.toContain('Создаю файл');
+  expect(done.assistant_message.ui).toBeUndefined();
+  const events = await eventsAfter(owner, run, 0n);
+  expect(events.find(e => e.type === 'run.completed')?.payload).toMatchObject({
+    final_content: done.assistant_message.content, ui: null,
+  });
   expect(await listDocumentDrafts(owner, chat.id)).toMatchObject([{
     status: 'draft', file_id: null, assistant_message_id: done.assistant_message.id,
     title: 'История древнего мира', format: 'docx',

@@ -3109,3 +3109,17 @@ model calls, schema migration or deployment.
 - Updated the shared sidebar palette, inset navigation and account dividers, date heading contrast, full-row selection and 150 ms web hover with reduced-motion support. Kept the chat backgrounds unchanged.
 - Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (241), `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'conversation sidebar collapses|sidebar row menu|switching chats keeps' --workers=2 --fully-parallel --output=/tmp/navPW` (6 desktop/mobile Chrome tests) and `git diff --check -- apps/client/src/{sidebar,theme,web-effects.web}.tsx docs/UX_SPEC.md docs/PROGRESS.md e2e/chat.spec.ts`. Reviewed both desktop theme screenshots.
 - No external configuration. Next T13 — native drawer checks remain pending.
+
+### CHAT-207 / T13 and GUI-04 — document routing and streaming review
+
+- Restricted forced drafts to single-purpose prompts and format choices. Kept normal tool access and continuation for research and multiple deliverables. Extracted tool selection and model output. Clear superseded UI in storage and terminal events.
+- Text presentations use paragraph segments. Legacy answer strings stream complete characters across split JSON escapes. Verified the OpenRouter structured outputs and tool calling guides.
+- Node 26.13.0 passed `pnpm test structured-ui-stream.test.ts` (39), `pnpm test document-request.test.ts` (7), `pnpm --filter @ai-chat/agent-runtime typecheck`, and `pnpm test:integration questions.integration.test.ts execute.integration.test.ts` (37, isolated local PostgreSQL, synthetic models).
+- No new credentials. Next T13 — draft conflict recovery and chat hooks.
+
+### CHAT-207 / T13 and GUI-04 — conflict recovery and chat hooks
+
+- Added local text copy, explicit discard and reload after draft version conflicts. Reload resets undo/redo and adopts the server version. Discard suppresses the unmount save. Added a version-aware fixture and a two-conflict test.
+- Extracted navigation, attachment handling, composer and document drafts, and message submission from ChatWorkspace. Covered stale structured UI in the saved message and completion event. Added tool access tests for web, Gmail, Calendar and files.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (252) and `git diff --check` on Node 26.13.0. Full `pnpm test:integration` passed (92, isolated PostgreSQL, synthetic data). First run failed a budget fixture that assumed a 4096-token default. Verified both the 8192 fallback blocking before submission and the explicit 4096 cap blocking the second call. Production budget behavior unchanged.
+- Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 --fully-parallel -g 'first send|late send|first-send|new chat focuses|pasted into|dropped onto|late upload|attaches a photo|drafted document|draft conflict|draft canvas|draft debounce|new document draft|switching chats keeps|conversation sidebar collapses|summarize sends|reply suggestions|incompatible model submissions' --output=/tmp/chat25hooks` (38 desktop/mobile Chrome tests). No new external configuration, live provider requests or native runs. Next T13 — physical-device keyboard, draft recovery and export checks.
