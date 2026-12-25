@@ -25,6 +25,7 @@ const EDIT_MIN_HEIGHT = 40;
 const EDIT_MAX_HEIGHT = 220;
 
 export interface MessageRowProps {
+  entering?: boolean;
   message: Message;
   files?: FileRecord[];
   highlighted: boolean;
@@ -52,6 +53,7 @@ const LAYOUT = LinearTransition.duration(200);
 const EDIT_ENTERING = FadeIn.duration(160);
 
 function MessageRowView({
+  entering,
   message,
   files,
   highlighted,
@@ -74,6 +76,7 @@ function MessageRowView({
   onError,
 }: MessageRowProps) {
   const { colors: c } = useTheme();
+  const [arriving] = useState(entering);
   const [draft, setDraft] = useState(message.content);
   const [saving, setSaving] = useState(false);
   const editField = useRef<ComponentRef<typeof Field>>(null);
@@ -132,7 +135,8 @@ function MessageRowView({
   return (
     <Animated.View
       testID="chat-message"
-      entering={Platform.OS === 'web' ? undefined : ENTERING}
+      {...(Platform.OS === 'web' && arriving ? { dataSet: { arrival: isUser ? 'sent' : 'reply' } } : {})}
+      entering={Platform.OS === 'web' || !arriving ? undefined : ENTERING}
       layout={Platform.OS !== 'web' && isUser ? LAYOUT : undefined}
       onLayout={layout}
       style={[

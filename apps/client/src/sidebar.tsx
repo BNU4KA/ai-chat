@@ -3,7 +3,7 @@ import { BRAND_NAME } from './brand';
 import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { AnsweringSpark, FoolSpinner } from './fool-spinner';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -17,7 +17,38 @@ import { useTheme } from './theme';
 import { ErrorNotice } from './ui';
 import type { Conversation } from './types';
 
-export function useSidebarTransition() {
+// Commit the final chat width once. Only the clipped sidebar changes width
+// during the transition, so long conversations do not reflow on every frame.
+export function useSidebarMotion(wide: boolean, expanded: boolean) {
+  const columnRef = useRef<ComponentRef<typeof View>>(null);
+  const headerRef = useRef<ComponentRef<typeof View>>(null);
+  const previous = useRef(expanded);
+  const residual = useRef(0);
+  useLayoutEffect(() => {
+    const changed = previous.current !== expanded;
+    previous.current = expanded;
+    if (!wide || !changed || Platform.OS !== 'web' ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const shift = (expanded ? -208 : 208) + residual.current;
+    residual.current = 0;
+    const animations = [columnRef, headerRef].map(({ current }, index) => {
+      const node = current as unknown as HTMLElement | null;
+      if (!node?.animate) return;
+      const x = shift / (index === 0 ? 2 : 1);
+      return node.animate([{ transform: `translateX(${x}px)` }, { transform: 'translateX(0)' }],
+        { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    });
+    return () => {
+      // If the user reverses mid-flight, continue from the visible position.
+      const progress = animations[0]?.effect?.getComputedTiming().progress ?? 1;
+      residual.current = shift * (1 - progress);
+      animations.forEach(animation => animation?.cancel());
+    };
+  }, [wide, expanded]);
+  return { columnRef, headerRef };
+}
+
+function useSidebarTransition() {
   const [reduced, setReduced] = useState(true);
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -331,12 +362,16 @@ function ConversationSidebarView(props: SidebarProps) {
           borderRightColor: c.sidebarDivider,
           ...(Platform.OS === 'web' ? { '--sidebar-hover': c.sidebarHover } : {}),
           overflow: 'hidden',
-          paddingTop: Math.max(8, inset.top),
-          paddingBottom: Math.max(8, inset.bottom),
-          paddingHorizontal: props.expanded ? 8 : 6,
         },
       ]}
     >
+      <View style={{
+          flex: 1,
+          width: props.mobile ? '100%' : (props.expanded ? 260 : 52) - StyleSheet.hairlineWidth,
+          paddingTop: Math.max(8, inset.top),
+          paddingBottom: Math.max(8, inset.bottom),
+          paddingHorizontal: props.expanded ? 8 : 6,
+      }}>
       <View
         style={[
           styles.topRow,
@@ -768,6 +803,7 @@ function ConversationSidebarView(props: SidebarProps) {
           </View>
         )}
       </ModalPanel>
+      </View>
     </View>
   );
 }

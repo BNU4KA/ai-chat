@@ -22,7 +22,7 @@ import { Pressable, Text } from './locale-ui';
 import { Markdown } from './markdown';
 import { useModels, useCredential, useProfile, useCapabilities } from './queries';
 import { useLocale } from './locale';
-import { ConversationSidebar, useSidebarTransition } from './sidebar';
+import { ConversationSidebar, useSidebarMotion } from './sidebar';
 import { ConversationDrawer } from './conversation-drawer';
 import { ChatGptIcon } from './chatgpt-icons';
 import { usePinnedChats } from './pinned-chats';
@@ -222,8 +222,8 @@ export default function WorkspacePage() {
     { colors: c } = useTheme(),
     { language } = useLocale();
   const wide = useWindowDimensions().width >= ui.desktop;
-  const sidebarTransition = useSidebarTransition();
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const { columnRef, headerRef } = useSidebarMotion(wide, sidebarExpanded);
   const [drawer, setDrawer] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState<'general' | 'connections' | null>(null);
@@ -436,10 +436,7 @@ export default function WorkspacePage() {
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.background }}>
       {wide && (
         <View
-          style={[
-            { width: sidebarExpanded ? 260 : 52, flexShrink: 0, zIndex: 20 },
-            sidebarTransition,
-          ]}
+          style={{ width: sidebarExpanded ? 260 : 52, flexShrink: 0, zIndex: 20 }}
         >
           <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}>
             {sidebar()}
@@ -472,11 +469,11 @@ export default function WorkspacePage() {
               <ChatGptIcon name="sidebarHidden" size={ui.icon.secondary} color={c.text} />
             </Pressable>
           )}
+          <View ref={headerRef} style={{ flex: 1 }}>
           <Text
             accessibilityRole="header"
             numberOfLines={1}
             style={{
-              flex: 1,
               textAlign: wide ? 'left' : 'center',
               paddingHorizontal: wide ? 0 : 10,
               fontSize: 17,
@@ -492,6 +489,7 @@ export default function WorkspacePage() {
               notifications: 'Notifications',
             }[tab] ?? 'Projects'}
           </Text>
+          </View>
           {wide ? (
             <Button
               secondary
@@ -517,7 +515,9 @@ export default function WorkspacePage() {
           )}
         </View>
 
+        <View ref={columnRef} style={{ flex: 1 }}>
         <ScrollView
+          testID="workspace-content"
           key={tab}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
@@ -1145,6 +1145,7 @@ export default function WorkspacePage() {
             </>
           )}
         </ScrollView>
+        </View>
       </View>
 
       {!wide && (

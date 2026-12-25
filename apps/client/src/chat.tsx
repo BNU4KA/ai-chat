@@ -20,7 +20,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ComponentRef,
 } from 'react';
 import {
   Keyboard,
@@ -33,8 +32,9 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
+import Animated, { FadeInDown, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useThreadScroll } from './use-thread-scroll';
 import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
 import { useLocalSearchParams, type Href } from 'expo-router';
@@ -68,7 +68,7 @@ import { ConversationMissing } from './conversation-missing';
 import { Dialog } from './dialog';
 import {
   ConversationSidebar,
-  useSidebarTransition,
+  useSidebarMotion,
 } from './sidebar';
 import { ConversationDrawer } from './conversation-drawer';
 import { SearchModal } from './search-modal';
@@ -95,6 +95,8 @@ import type { Conversation, Message, Run, FileRecord, Snapshot } from './types';
 
 
 const HEADER_HEIGHT = 52;
+
+const THREAD_ENTER = FadeInDown.withInitialValues({ transform: [{ translateY: 6 }] }).duration(180);
 
 const styles = StyleSheet.create({
   column: { flex: 1, position: 'relative' },
@@ -194,7 +196,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const wide = width >= ui.desktop;
   const [actionWidth, setActionWidth] = useState(wide ? 134 : 74);
   const inset = useSafeAreaInsets();
-  const sidebarTransition = useSidebarTransition();
   const [dockHeight, setDockHeight] = useState(120);
   const [columnMinWidth, setColumnMinWidth] = useState(0);
   const desktopColumn = { width: '60%' as const, minWidth: columnMinWidth };
@@ -219,6 +220,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     [c.background],
   );
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const { columnRef, headerRef } = useSidebarMotion(wide, sidebarExpanded);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [passageOpenId, setPassageOpenId] = useState<string | null>(null);
@@ -247,9 +249,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const scrollY = useRef(0);
   const scrollHeight = useRef(0);
   const upwardTravel = useRef(0);
-  const following = useRef(false);
   const [focusedWidgetInputs] = useState(() => new Set<string>());
-  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const { pinnedIds, pinned, togglePin } = usePinnedChats();
   const credential = useCredential();
   const capabilities = useCapabilities();
@@ -263,7 +263,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const unreadNotices = (notices.data ?? []).filter((n) => !n.read_at).length;
   const isLocallyCreated = !!activeId && activeId === createdChat?.id;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!restore(activeId, isLocallyCreated)) return;
     setError(null);
     setEditingMessageId(null);
@@ -366,14 +366,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     seenChat.current = next;
     seenChatReady.current = true;
   }, [id]);
-  const followBottom = useCallback(() => {
-    if (following.current || !stickRef.current || params.message || focusedWidgetInputs.size) return;
-    if (composerFocused && !busy && !running) return;
-    following.current = true;
-    scroll.current?.scrollToEnd({ animated: false });
-    following.current = false;
-  }, [params.message, focusedWidgetInputs, composerFocused, busy, running]);
-
   const { workToolsOpen, setWorkToolsOpen, openDraftId, setOpenDraftId, openDraftWidth,
     setDraftWidth, openDraft, awaitingDraft, draftsByMessage } =
     useChatDrafts(id, activeId, width, latest, snapshot.data, running);
@@ -447,6 +439,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       ? (lastMessage.suggestions ?? [])
       : [];
   const isHome = !activeId && !visibleMessages.length && !currentSend;
+  const loadingThread =
+    !!id &&
+    createdChat?.id !== id &&
+    !visibleMessages.length &&
+    !currentSend &&
+    (chat.isPending || messages.isPending);
+
+  // Keep the optimistic thread mounted when its server ID arrives.
+  const threadKey = isLocallyCreated ? undefined : activeId;
+  const { scroll, followBottom, jump } = useThreadScroll(
+    threadKey, !isHome && !loadingThread,
+    () => stickRef.current && !params.message && !focusedWidgetInputs.size &&
+      (!composerFocused || busy || running),
+  );
   // The outgoing sheet retains its input until the final frame. Mount the
   // compact input afterwards so they never share a live imperative ref.
   const showComposerSheet = composerExpanded && !isHome;
@@ -1117,13 +1123,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     />
   );
 
-  const loadingThread =
-    !!id &&
-    createdChat?.id !== id &&
-    !visibleMessages.length &&
-    !currentSend &&
-    (chat.isPending || messages.isPending);
-
   const pull = useNewChatPull(
     !wide && !isHome && !loadingThread && !composerExpanded && !uploading &&
       !currentSend && !attachmentCount && !drawer && !composerFocused ? id : undefined,
@@ -1191,10 +1190,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.background }}>
       {wide && (
         <View
-          style={[
-            { width: sidebarExpanded ? 260 : 52, flexShrink: 0, zIndex: 20 },
-            sidebarTransition,
-          ]}
+          style={{ width: sidebarExpanded ? 260 : 52, flexShrink: 0, zIndex: 20 }}
         >
           <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}>
             {sidebar()}
@@ -1231,6 +1227,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           ]}
         >
           <View
+            ref={headerRef}
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -1502,9 +1499,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           {prepPanel}
         </ModalPanel>
 
-        <View style={styles.column}>
+        <View ref={columnRef} style={styles.column}>
           {isHome ? (
               <ScrollView
+                testID="chat-home"
                 style={styles.column}
                 contentContainerStyle={{
                   flexGrow: 1,
@@ -1523,7 +1521,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           ) : (
             <>
               <GestureDetector gesture={pull.pan}>
-                <View style={styles.column} collapsable={false}>
+                <Animated.View
+                  key={threadKey ?? 'new'}
+                  entering={Platform.OS !== 'web' && threadKey ? THREAD_ENTER : undefined}
+                  style={styles.column}
+                  collapsable={false}
+                >
               <ChatScrollView
                 {...pull.handlers}
                 ref={scroll}
@@ -1550,7 +1553,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   const n = event.nativeEvent;
                   const y = n.contentOffset.y;
                   pull.onScroll(y);
-                  const near = y + n.layoutMeasurement.height >= n.contentSize.height - 100;
+                  const distance = n.contentSize.height - y - n.layoutMeasurement.height;
                   // Web can clamp scrollTop while a streaming widget changes height.
                   // A layout correction is not a request to stop following the answer.
                   const shrink = Platform.OS === 'web'
@@ -1560,7 +1563,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   const movedUp = upwardTravel.current > 8;
                   scrollHeight.current = n.contentSize.height;
                   scrollY.current = y;
-                  if (near) {
+                  // Let even short upward gestures pause a streaming reply.
+                  if (distance <= 2 || (distance <= 100 && delta < 0)) {
                     upwardTravel.current = 0;
                     stickRef.current = true;
                     if (!atBottom) setAtBottom(true);
@@ -1584,7 +1588,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               >
               <Pressable
                 accessible={false}
-                onLayout={followBottom}
                 onPress={dismissKeyboardOnNative}
                 style={[styles.thread, Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null]}
               >
@@ -1604,12 +1607,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 )}
               <WidgetActions.Provider value={widgetActions}>
               <FocusedWidgetInputs.Provider value={focusedWidgetInputs}>
-              <LayoutAnimationConfig skipEntering={loadingThread}>
               {rows.map((message) => {
                 const draft = draftsByMessage.get(message.id);
                 return (
                   <Fragment key={sentKeys.current.get(message.id) ?? message.id}>
                     <MessageRow
+                      entering={message.id === currentSend?.user.id || message.id === currentSend?.assistant.id}
                       message={message}
                       files={files.data}
                       highlighted={params.message === message.id}
@@ -1653,7 +1656,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   onAttempt={attempt}
                 />
               )}
-              </LayoutAnimationConfig>
               </FocusedWidgetInputs.Provider>
               </WidgetActions.Provider>
 
@@ -1732,7 +1734,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               <ErrorNotice error={messages.error ?? runs.error} />
               </Pressable>
             </ChatScrollView>
-                </View>
+                </Animated.View>
               </GestureDetector>
               {pull.preview && (
                 <PullPreview {...pull.preview} top={headerOffset} bottom={dockHeight + 16}>
@@ -1744,11 +1746,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               <View style={[styles.jump, { bottom: dockHeight + 12 }]}>
                 <Pressable
                   accessibilityRole="button"
+                  testID="jump-latest"
                   accessibilityLabel="Jump to latest ↓"
                   onPress={() => {
                     stickRef.current = true;
                     setAtBottom(true);
-                    scroll.current?.scrollToEnd({ animated: true });
+                    jump();
                   }}
                   style={({ hovered }) => ({
                     width: 34,

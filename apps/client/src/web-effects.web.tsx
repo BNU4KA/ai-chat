@@ -107,8 +107,16 @@ body {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-[data-testid="chat-message"] {
-  animation: chat-message-in 180ms cubic-bezier(0.2, 0, 0, 1);
+@media (prefers-reduced-motion: no-preference) {
+  [data-arrival="sent"] {
+    animation: chat-message-in 210ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  [data-arrival="reply"] {
+    animation: chat-message-in 180ms 40ms cubic-bezier(0.2, 0, 0, 1) backwards;
+  }
+  [data-testid="jump-latest"], [data-testid="chat-home"], [data-testid="workspace-content"] {
+    animation: chat-message-in 160ms ease-out;
+  }
 }
 [data-testid="chat-thread-scroll"] {
   /* Chat controls following the stream and pausing for focused widgets. */

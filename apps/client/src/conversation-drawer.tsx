@@ -49,7 +49,7 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
   const panConfig = useMemo(() => ({
     activeOffsetX: [-12, 12] as [number, number],
     failOffsetY: [-16, 16] as [number, number],
-    onBegin: () => {
+    onActivate: () => {
       'worklet';
       start.value = progress.value;
       scheduleOnRN(setMounted, true);
@@ -63,12 +63,17 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
       const next =
         event.velocityX > FLING_VELOCITY ||
         (event.velocityX > -FLING_VELOCITY && progress.value > 0.5);
+      // A changed target is animated by the open effect. Only settle a
+      // cancelled swipe here, otherwise two timing curves start in succession.
+      if (next !== open) {
+        scheduleOnRN(onOpenChange, next);
+        return;
+      }
       progress.value = withTiming(next ? 1 : 0, { duration, easing: EASING }, (finished) => {
         if (finished && !next) scheduleOnRN(setMounted, false);
       });
-      scheduleOnRN(onOpenChange, next);
     },
-  }), [duration, onOpenChange, panelWidth, progress, start]);
+  }), [duration, onOpenChange, open, panelWidth, progress, start]);
   const edgePan = usePanGesture(panConfig);
   const panelPan = usePanGesture(panConfig);
 

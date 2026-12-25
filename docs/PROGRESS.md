@@ -3276,3 +3276,15 @@ model calls, schema migration or deployment.
 
 - Owner authorized the master push and web deployment of the tested T13 changes above. Remote master and public revision both matched 632d499 before publication. Database and queue readiness returned ok. No new configuration, runtime or schema changes.
 - Verify CI, Deploy web, the public revision and the served shader in the release report. Next T13 — physical device motion checks.
+
+### T13 — Conversation motion and scrolling
+
+- Opening a saved chat animates the thread once. Only optimistic rows enter individually, and the first send keeps its mounted thread through acknowledgement. Added web transitions to home, workspace sections and the jump control. The desktop rail keeps its existing 52/260 px endpoints and 220 ms timing. Chat and workspace move using transforms while sidebar content is clipped at a fixed layout width. The mobile drawer starts mounting on gesture activation and settles once per swipe.
+- Replaced duplicate instant scroll requests with native animated following and a single time-based web animation that tracks the changing bottom. Web observes the content border box because the initial padding-only growth test missed the composer resize with the default content-box observer. Manual upward scrolling, focus, highlighted messages and reduced motion are respected.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Local Chrome with synthetic data ran `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'conversation sidebar|slow upward scroll|first send|resumes following|pulling down in long|loading indicator and composer|a running chat shows|switching chats keeps|sidebar row menu|chat follows growing|workspace matches shared' --workers=2 --fully-parallel --output=/tmp/motion-pw`.
+- 25 passed, one mobile-only pull test skipped on desktop. Sidebar expansion sampled only two chat layout widths. For 360 px of growth, scroll-frames.json recorded 18 callbacks over 283 ms on desktop and 19 over 300 ms on mobile web, maximum intervals 16.7 and 16.8 ms respectively. Reduced motion had no intermediate offsets. This measures browser callback cadence only. No configuration changes or deployment. Next T13 — profile native release builds on physical iOS and Android devices with 120 Hz displays.
+
+### T14 — Conversation motion web release
+
+- Owner authorized the master push and web deployment. Local HEAD, remote master and the public revision matched 6774fc7 before publication. Database and queue readiness were healthy. No backend, schema or environment changes.
+- In addition to the T13 checks above, passed `pnpm install --frozen-lockfile` and `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 tests on temporary isolated PostgreSQL, stopped). Record CI, Deploy web and public checks in the release report. Next T13 — physical device profiling.

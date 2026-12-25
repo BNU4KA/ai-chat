@@ -1,5 +1,6 @@
 import { ui as uiTokens } from '../apps/client/src/ui-tokens';
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { parseModelUiBlock } from '../packages/contracts/src/generative-ui';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { bookingForm, calculator } from '../apps/client/src/generative-ui/examples';
@@ -589,6 +590,8 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   const bubble = page.getByTestId('user-message-bubble');
   const indicator = page.getByTestId('reply-activity');
   await expect(bubble).toHaveText('A message visible before chat creation');
+  await expect(page.locator('[data-arrival="sent"]')).toHaveCSS('animation-name', 'chat-message-in');
+  await expect(page.locator('[data-arrival="reply"]')).toHaveCSS('animation-name', 'chat-message-in');
   await expect(indicator).toHaveText('Thinking');
   await expect(indicator).toHaveCSS('animation-name', 'reply-sweep');
   const brain = page.getByTestId('thinking-brain');
@@ -2045,7 +2048,19 @@ test('conversation sidebar collapses on desktop and opens as an edge drawer on m
     await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(260);
     await page.getByRole('button', { name: 'Collapse conversation sidebar' }).click();
     await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(52);
-    await page.getByRole('button', { name: 'Expand conversation sidebar' }).click();
+    const expand = page.getByRole('button', { name: 'Expand conversation sidebar' });
+    const widths = await expand.evaluate(async (button) => {
+      const column = document.querySelector('[data-testid="chat-home"]')!;
+      const widths = new Set([column.clientWidth]);
+      button.click();
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        widths.add(column.clientWidth);
+      } while (performance.now() - start < 300);
+      return [...widths];
+    });
+    expect(widths).toHaveLength(2);
     await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(260);
     await page.getByRole('button', { name: 'Search conversation history' }).click();
     const searchModal = page.getByTestId('search-modal');
@@ -3465,6 +3480,43 @@ test('pulling down in long history scrolls without opening a new chat', async ({
   await expect.poll(offset).toBeLessThan(before);
   await expect(thread).toBeVisible();
   await expect(page).toHaveURL(new RegExp(chatId));
+});
+
+test('chat follows growing content across frames and snaps with reduced motion', async ({
+  context, page,
+}) => {
+  await seed(context);
+  await fixture(page, 'Synthetic answer with paragraph.\n\n'.repeat(45));
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Show a long answer');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const thread = page.getByTestId('chat-thread-scroll');
+  await expect(page.getByText(/Synthetic answer with/).first()).toBeVisible();
+  const atEnd = () => thread.evaluate(v => v.scrollTop > 250 &&
+    v.scrollHeight - v.clientHeight - v.scrollTop < 1);
+  await expect.poll(atEnd).toBe(true);
+  // Simulate extra space reserved for an expanding composer.
+  const grow = () => thread.evaluate(async (v) => {
+    const content = v.firstElementChild as HTMLElement;
+    const start = v.scrollTop;
+    content.style.paddingBottom = (parseFloat(getComputedStyle(content).paddingBottom) + 360) + 'px';
+    const frames: { time: number; offset: number }[] = [];
+    const until = performance.now() + 1000;
+    while (performance.now() < until) {
+      const time = await new Promise<number>(resolve => requestAnimationFrame(resolve));
+      frames.push({ time, offset: v.scrollTop - start });
+      if (v.scrollTop >= start + 359) break;
+    }
+    return frames;
+  });
+  const frames = await grow();
+  await writeFile(test.info().outputPath('scroll-frames.json'), JSON.stringify(frames));
+  const intermediate = frames.filter(f => f.offset > 0 && f.offset < 359);
+  expect(new Set(intermediate.map(f => f.offset)).size).toBeGreaterThan(1);
+  await expect.poll(atEnd).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect((await grow()).filter(f => f.offset > 0 && f.offset < 359)).toHaveLength(0);
+  await expect.poll(atEnd).toBe(true);
 });
 
 test('slow upward scroll pauses following and expanded input exceeds the compact height', async ({
