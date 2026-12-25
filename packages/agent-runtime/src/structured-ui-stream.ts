@@ -75,9 +75,8 @@ export const STRUCTURED_UI_SCHEMA = {
           type: 'object',
           properties: {
             kind: { type: 'string', enum: ['text'] },
-            answer: { type: 'string' },
           },
-          required: ['kind', 'answer'],
+          required: ['kind'],
           additionalProperties: false,
         },
       ],
@@ -121,7 +120,7 @@ export const STRUCTURED_UI_INSTRUCTION = [
   'Use calculator for a numeric estimate or a relationship with adjustable quantities. No frame or chart. Give 1–4 inputs with simple lowercase keys, min < max, positive step and initial set to the supplied value. Use a short result label and unit. postfix is a list of strings with input keys, decimal constants and operators + - * / round in reverse Polish order. Example for area of a square: ["side","side","*"]. Use each input. First calculate expected at the initial values independently in the result unit. Verify the formula includes all unit conversions. State assumptions in summary. Include the numerical answer for the original inputs in segments. Never invent measurements. Use text for trivial arithmetic.',
   'Use hierarchy for reporting lines and simple trees. No frame. List 2–7 key roles in order, one short label per item. First item has parent 0. Every other parent is the one-based position of an earlier item. Distinguish formal from actual authority in prose. For uncertain or complex links prefer a short explanation over guessing.',
   'Diagram: labels (up to 7) and one-based edges. Use interactive for other controls, map for locations, comparison for tradeoffs. These three require a complete <ui>JSON</ui> string in frame. Never repeat it in segments.',
-  'For text, answer must contain the entire requested work (e.g. the letter itself), never just acknowledgement or intent. Put extras in segments. For maps use short labels and compact routes, no duplicated coordinates in prose. Honor text-only requests. Always finish with segments, using [] if the presentation answers everything.',
+  'For text, put the entire requested work in segments, one short Markdown paragraph per string. Never send just an acknowledgement. Split long answers across multiple segments. For maps use short labels and compact routes, no duplicated coordinates in prose. Honor text-only requests. Always finish with segments, using [] if the presentation answers everything.',
 ].join(' ');
 
 const SEGMENTS_HEADER = '"segments":[';
@@ -268,6 +267,8 @@ export function createStructuredUiStream() {
     | 'start'
     | 'header'
     | 'presentation'
+    | 'answer'
+    | 'answerEnd'
     | 'afterPresentation'
     | 'first'
     | 'record'
@@ -286,6 +287,19 @@ export function createStructuredUiStream() {
   let oversized = false;
   let count = 0;
   let previousText = '';
+  // Older providers put all prose in one JSON string. Decode only complete
+  // escapes and keep a dangling high surrogate across transport boundaries.
+  let escapeSequence = '';
+  let prose = '';
+  function emitProse(pieces: UiPiece[], final = false) {
+    const hold = !final && /[\uD800-\uDBFF]$/.test(prose);
+    const text = hold ? prose.slice(0, -1) : prose;
+    if (text) {
+      pieces.push({ kind: 'text', text });
+      previousText = text;
+    }
+    prose = hold ? prose.slice(-1) : '';
+  }
   let primary: string | undefined;
   let placeholder: string | undefined;
   let panels: PanelIdentity | undefined;
@@ -314,6 +328,29 @@ export function createStructuredUiStream() {
       const pieces: UiPiece[] = [];
       for (let i = 0; i < chunk.length && state !== 'failed'; i++) {
         const char = chunk[i]!;
+        if (state === 'answer') {
+          if (escapeSequence) {
+            escapeSequence += char;
+            if (escapeSequence[1] === 'u' && escapeSequence.length < 6) continue;
+            try {
+              prose += JSON.parse('"' + escapeSequence + '"');
+            } catch {
+              emitProse(pieces);
+              pieces.push(unavailable);
+              state = 'failed';
+            }
+            escapeSequence = '';
+          } else if (char === '\\') escapeSequence = char;
+          else if (char === '"') {
+            emitProse(pieces, true);
+            state = 'answerEnd';
+          } else if (char < ' ') {
+            emitProse(pieces);
+            pieces.push(unavailable);
+            state = 'failed';
+          } else prose += char;
+          continue;
+        }
         if (state !== 'string' && state !== 'presentation' && whitespace.test(char)) {
           if (state === 'start') {
             if (leading.length === 128) {
@@ -362,6 +399,13 @@ export function createStructuredUiStream() {
               raw = '';
             }
           }
+          if (!quoted && char === '"' && raw.length < 256 &&
+              /^\s*\{\s*"kind"\s*:\s*"text"\s*,\s*"answer"\s*:\s*"$/.test(raw)) {
+            raw = '';
+            depth = 0;
+            state = 'answer';
+            continue;
+          }
           if (quoted) {
             if (!escaped && char === '"') quoted = false;
             escaped = !escaped && char === '\\';
@@ -383,6 +427,8 @@ export function createStructuredUiStream() {
               state = 'afterPresentation';
             }
           }
+        } else if (state === 'answerEnd' && char === '}') {
+          state = 'afterPresentation';
         } else if (state === 'afterPresentation' && char === ',') {
           header = SEGMENTS_HEADER;
           headerIndex = 0;
@@ -442,6 +488,7 @@ export function createStructuredUiStream() {
           pieces.push(unavailable);
         }
       }
+      if (state === 'answer') emitProse(pieces);
       return pieces;
     },
     finish(): UiPiece[] {

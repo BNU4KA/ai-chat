@@ -150,7 +150,7 @@ it('selects the structured format only when advertised and fits the catalog to t
     ['kind', 'frame'],
     ['kind', 'frame'],
     ['kind', 'frame'],
-    ['kind', 'answer'],
+    ['kind'],
   ]);
   expect(
     planUiOutput(estimateTokens([UI_INSTRUCTION]) - 1, true)?.responseSchema?.required,
@@ -441,4 +441,26 @@ it('rejects a question with neither meaningful choices nor a custom answer field
       questions: [{ id: 'city', text: 'City?', options, allow_custom: false }],
     }).success).toBe(false);
   }
+});
+
+it('delivers long text by paragraph before the response closes', () => {
+  const stream = createStructuredUiStream();
+  const paragraph = 'paragraph '.repeat(100);
+  expect(stream.push('{"presentation":{"kind":"text"},"segments":[' + JSON.stringify(paragraph)))
+    .toEqual([{ kind: 'text', text: paragraph }]);
+  for (let i = 0; i < 80; i++)
+    expect(stream.push(',' + JSON.stringify(paragraph))).toEqual([{ kind: 'text', text: '\n\n' + paragraph }]);
+  expect(stream.push(']}')).toEqual([]);
+  expect(stream.finish()).toEqual([]);
+});
+
+it('streams legacy answers beyond the frame limit, including split escapes and surrogate pairs', () => {
+  const stream = createStructuredUiStream();
+  const first = 'a'.repeat(73000);
+  expect(stream.push('{"presentation":{ "kind": "text", "answer": "' + first + '\\uD8'))
+    .toEqual([{ kind: 'text', text: first }]);
+  expect(stream.push('3D\\uDE')).toEqual([]);
+  expect(stream.push('00\\n\\"end\\""},"segments":[]}'))
+    .toEqual([{ kind: 'text', text: '😀\n"end"' }]);
+  expect(stream.finish()).toEqual([]);
 });
