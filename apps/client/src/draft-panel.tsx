@@ -16,7 +16,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { documentPlainText, type DocumentBlock } from '@ai-chat/contracts';
 import { api, ApiError, json } from './api';
-import { DraftDocument } from './draft-editor';
+import DraftDocument from './draft-editor';
+import { useLocale } from './locale';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
 import type { DocumentDraft } from './types';
@@ -225,6 +226,8 @@ function DraftEditor({
 }) {
   const cache = useQueryClient();
   const { colors: c } = useTheme();
+  const { language } = useLocale();
+  const [revision, resetEditor] = useReducer((value: number) => value + 1, 0);
   const [history, dispatch] = useReducer(draftHistory, {
     past: [], page: { title: draft.title, blocks: draft.content.blocks }, future: [],
   });
@@ -243,8 +246,8 @@ function DraftEditor({
   const locked = state === 'created';
   const dirty =
     title.trim() !== saved.current.title || JSON.stringify(blocks) !== saved.current.blocks;
-  const editBlocks = useCallback((recipe: (current: DocumentBlock[]) => DocumentBlock[]) => {
-    dispatch({ type: 'blocks', update: recipe });
+  const editBlocks = useCallback(async (next: DocumentBlock[]) => {
+    dispatch({ type: 'blocks', update: () => next });
   }, []);
 
   function save(nextTitle: string, nextBlocks: DocumentBlock[]): Promise<boolean> {
@@ -336,6 +339,7 @@ function DraftEditor({
       cache.setQueryData(['document-draft', draft.id], latest);
       versionRef.current = latest.version;
       saved.current = { title: latest.title, blocks: JSON.stringify(latest.content.blocks) };
+      resetEditor();
       dispatch({ type: 'reload', page: { title: latest.title, blocks: latest.content.blocks } });
       conflict.current = false;
       setError(null);
@@ -434,9 +438,14 @@ function DraftEditor({
       )}
       <DraftDocument
         title={title}
-        onTitle={(value) => dispatch({ type: 'title', value })}
-        undo={history.past.length ? () => dispatch({ type: 'undo' }) : undefined}
-        redo={history.future.length ? () => dispatch({ type: 'redo' }) : undefined}
+        dom={{ style: { flex: 1, backgroundColor: c.surface } }}
+        revision={revision}
+        language={language}
+        palette={{text:c.text,muted:c.muted,border:c.border,surface:c.surface,raised:c.raised,info:c.info}}
+        onTitle={async (value) => dispatch({ type: 'title', value })}
+        canUndo={!!history.past.length}
+        canRedo={!!history.future.length}
+        onHistory={async (type) => { dispatch({ type }); resetEditor(); }}
         blocks={blocks}
         locked={locked || creating || reloading}
         onChange={editBlocks}
