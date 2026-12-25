@@ -18,7 +18,7 @@ const failures: Record<string, string> = {
   FILE_SIZE_MISMATCH: 'The upload was incomplete. Try attaching it again.',
 };
 
-const LARGE_PHOTO = 280;
+export const LARGE_PHOTO = 280;
 
 const styles = StyleSheet.create({
   largePhoto: { width: LARGE_PHOTO, height: LARGE_PHOTO },

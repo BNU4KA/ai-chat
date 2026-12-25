@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
+import { ImageGeneration } from './image-generation';
 import { ThinkingSkeleton } from './fool-spinner';
 import { GenerativeResponse } from './generative-ui/response';
 import { useTheme } from './theme';
@@ -17,9 +18,24 @@ export interface LiveMessageContentProps {
   onCitation?: (id: string) => void;
 }
 
-const selectMessage = (snapshot: Snapshot) => snapshot.assistant_message;
+const selectMessage = (snapshot: Snapshot) => ({
+  ...snapshot.assistant_message,
+  generating:
+    snapshot.run.status === 'running' &&
+    snapshot.tool_calls.some(
+      (tool) => tool.name === 'generate_image' && ['pending', 'executing'].includes(tool.status),
+    ),
+});
 
-export function LiveMessageContent({ runId, scope, text, ui, pending, actionsEnabled, onCitation }: LiveMessageContentProps) {
+export function LiveMessageContent({
+  runId,
+  scope,
+  text,
+  ui,
+  pending,
+  actionsEnabled,
+  onCitation,
+}: LiveMessageContentProps) {
   const { colors: c } = useTheme();
   const live = useQuery({
     ...runQuery(runId ?? undefined),
@@ -27,14 +43,27 @@ export function LiveMessageContent({ runId, scope, text, ui, pending, actionsEna
     select: selectMessage,
   }).data;
   const content = pending ? live?.content || text : text;
-  const document = pending ? live?.ui ?? ui : ui;
+  const document = pending ? (live?.ui ?? ui) : ui;
 
+  const generating = pending && live?.generating;
+  if (!content && !document && generating) return <ImageGeneration />;
   if (!content && !document) return pending ? <ThinkingSkeleton /> : null;
   return (
     <View style={styles.content}>
-      <GenerativeResponse text={content} ui={document} pending={pending} scope={scope} actionsEnabled={actionsEnabled} onCitation={onCitation} />
-      {pending && (
-        <View testID="streaming-cursor" style={[styles.cursor, { backgroundColor: c.text }]} />
+      <GenerativeResponse
+        text={content}
+        ui={document}
+        pending={pending}
+        scope={scope}
+        actionsEnabled={actionsEnabled}
+        onCitation={onCitation}
+      />
+      {generating ? (
+        <ImageGeneration />
+      ) : (
+        pending && (
+          <View testID="streaming-cursor" style={[styles.cursor, { backgroundColor: c.text }]} />
+        )
       )}
     </View>
   );
