@@ -427,7 +427,18 @@ it('blocks capped requests before any model submission and checks every tool-loo
   );
   const t = await chat(['web']);
   await updateConversation(owner, t.id, 1, { budgetUsd: '0.01' });
-  const loop = await run(t.id, 'Research', { inputPrice: '0', outputPrice: '2' });
+  // At $2 per million tokens, the 8192-token fallback exceeds $0.01.
+  const fallback = await run(t.id, 'Research', { inputPrice: '0', outputPrice: '2' });
+  await executeRun(fallback.body.run.id, {
+    now: () => new Date(), model: { complete }, ports: {}, loadKey,
+  });
+  expect(complete).not.toHaveBeenCalled();
+  expect((await getSnapshot(owner, fallback.body.run.id)).run.error_code).toBe('BUDGET_EXCEEDED');
+
+  // A 4096-token provider cap admits one round, then blocks the second.
+  const loop = await run(t.id, 'Research', {
+    inputPrice: '0', outputPrice: '2', maxOutputTokens: 4096,
+  });
   let calls = 0;
   const model = scriptedModel([
     {
