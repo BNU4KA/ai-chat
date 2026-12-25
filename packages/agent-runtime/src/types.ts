@@ -141,6 +141,7 @@ export type ToolPorts = {
 
 export type Checkpoint = {
   uncertainModel: boolean;
+  standaloneDraft?: boolean;
   uncertainWriteId: string | null;
   pageReads: number;
   thread: unknown[];

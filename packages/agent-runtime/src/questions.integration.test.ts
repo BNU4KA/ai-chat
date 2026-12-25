@@ -428,3 +428,70 @@ it('requires a draft after a format card and rejects a provider promise without 
   expect(done.assistant_message.content).not.toContain('Создаю');
   expect(await listDocumentDrafts(owner, chat.id)).toHaveLength(0);
 });
+
+it('keeps research tools, a streamed map and the chat summary across a draft call', async () => {
+  const chat = await createConversation(owner, { modelId: 'synthetic/model', enabledTools: ['web'] });
+  const created = await createMessageRun(owner, chat.id, randomUUID(), {
+    clientMessageId: randomUUID(), fileIds: [],
+    text: 'Create a PDF using the latest web results and show a map and summary in chat',
+  });
+  const id = created.body.run.id;
+  const model = scriptedModel([
+    { calls: [{ name: 'search_web', arguments: { query: 'Portugal' } }] },
+    {
+      text: '<ui>{"type":"map","props":{"title":"Portugal","regions":[{"label":"Portugal","code":"PT"}],"markers":[]}}</ui>',
+      calls: [{ name: 'draft_document', arguments: {
+        format: 'pdf', title: 'Portugal',
+        content: { blocks: [{ type: 'paragraph', text: 'Synthetic evidence' }] },
+      } }],
+    },
+    { text: 'Summary in chat.' },
+  ]);
+  const complete = model.complete;
+  const calls: string[] = [];
+  model.complete = async (request) => {
+    expect(request.requiredTool).toBeUndefined();
+    expect(request.tools.map(t => t.name)).toEqual(expect.arrayContaining(['search_web', 'draft_document']));
+    if (request.modelCalls === 2) expect(JSON.stringify(request.messages)).toContain('Synthetic evidence');
+    return complete(request);
+  };
+  await executeRun(id, {
+    ...deps(model),
+    ports: {
+      searchWeb: async () => {
+        calls.push('web');
+        return { ok: true, data: 'Synthetic evidence' };
+      },
+      draftDocument: async () => {
+        calls.push('draft');
+        return { ok: true, data: { draft_id: 'synthetic' } };
+      },
+    },
+  });
+  const snapshot = await getSnapshot(owner, id);
+  expect(calls).toEqual(['web', 'draft']);
+  expect(snapshot.run.status).toBe('completed');
+  expect(snapshot.assistant_message.content).toContain('Summary in chat.');
+  expect(snapshot.assistant_message.content).toContain('Portugal');
+  expect(snapshot.assistant_message.ui?.blocks).toMatchObject([
+    { type: 'map' }, { type: 'markdown', props: { text: 'Summary in chat.' } },
+  ]);
+});
+
+it('preserves long streamed prose when the provider stops inside a JSON escape', async () => {
+  const chat = await createConversation(owner, { modelId: 'synthetic/model', enabledTools: [] });
+  const created = await createMessageRun(owner, chat.id, randomUUID(), {
+    clientMessageId: randomUUID(), fileIds: [], text: 'Write a long story',
+    contextLength: 150000, supportsResponseSchema: true,
+  });
+  const prose = 'Story. '.repeat(11000);
+  const model = scriptedModel([{ text: '{"presentation":{"kind":"text","answer":"' + prose + '\\uD' }]);
+  const complete = model.complete;
+  model.supportsResponseSchema = true;
+  model.complete = async request => ({ ...await complete(request), truncated: true });
+  await executeRun(created.body.run.id, deps(model));
+  const snapshot = await getSnapshot(owner, created.body.run.id);
+  expect(snapshot.run.status).toBe('failed');
+  expect(snapshot.assistant_message.status).toBe('partial');
+  expect(snapshot.assistant_message.content).toBe(prose);
+});

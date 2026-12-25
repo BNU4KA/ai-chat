@@ -13,3 +13,16 @@ it('requires a draft only for creation or a contextual format choice', () => {
   expect(choseDocumentFormat('создай файл', [{ selected: 'Word (.docx)' }])).toBe(true);
   expect(choseDocumentFormat('создай файл', [])).toBe(false);
 });
+
+it.each([
+  'Write a PDF parser in Python',
+  'Создай PDF из данных календаря за неделю',
+  'Сделай PDF на основе последних писем',
+  'Create a PDF using the latest web results',
+  'Подготовь отчёт в Word и отдельно перечисли основные выводы в чате',
+  'Create a Word document and show the summary',
+])('leaves tool selection open for %s', (prompt) => {
+  expect(requestsDocumentDraft(prompt)).toBe(false);
+  expect(requestsDocumentDraft('PDF', prompt, 'Word or PDF?')).toBe(false);
+  expect(choseDocumentFormat(prompt, [{ selected: 'PDF' }])).toBe(false);
+});
