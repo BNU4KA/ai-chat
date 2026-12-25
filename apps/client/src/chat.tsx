@@ -3,16 +3,12 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import { PullPreview, useNewChatPull } from './new-chat-pull';
 import { ui } from './ui-tokens';
 import { ModelList } from './model-list';
-import { ComposerInput, type ComposerHandle } from './composer-input';
+import { ComposerInput } from './composer-input';
 import { EMPTY_SHAPE, sameShape, type ComposerShape } from './composer-shape';
-import {
-  readComposerDraft,
-  readRetryAttachments,
-  writeComposerDraft,
-  writeRetryAttachments,
-  type HeldFile,
-} from './composer-drafts';
-import { consumeDraft } from './draft-transfer';
+import { useChatNavigation, dismissKeyboardOnNative } from './use-chat-navigation';
+import { useChatAttachments } from './use-chat-attachments';
+import { useChatSend } from './use-chat-send';
+import { useComposerDraft, useChatDrafts } from './use-chat-drafts';
 import { Pressable, Text } from './locale-ui';
 import {
   Fragment,
@@ -39,14 +35,13 @@ import { LayoutAnimationConfig, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
-import { useRouter, useLocalSearchParams, type Href } from 'expo-router';
+import { useLocalSearchParams, type Href } from 'expo-router';
 import { ChatExtras, RunUsage } from './chat-extras';
 import { openSource } from './open-source';
 import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
-  type InfiniteData,
 } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 import {
@@ -81,7 +76,7 @@ import { clearWidgetState } from './generative-ui/persistence';
 import { WidgetActions } from './generative-ui/widget-action';
 import { ApprovalCard } from './approval';
 import { AgentQuestionDock } from './agent-question';
-import { clampDraftPanelWidth, DraftLink, DraftPanel } from './draft-panel';
+import { DraftLink, DraftPanel } from './draft-panel';
 import { PREP_PANEL_WIDTH, PrepPanel } from './prep-panel';
 import { PrepSteps } from './prep-steps';
 import { Attachment } from './attachment';
@@ -94,12 +89,8 @@ import { ReasoningEffortButton } from './reasoning-effort';
 import { MessageRow } from './message-row';
 import { collapseAttempts } from './visible-messages';
 import { usePinnedChats } from './pinned-chats';
-import { pickedFromBrowserFile } from './upload-allow';
-import { pickFile, pickFromCamera, pickFromLibrary, uploadPicked } from './upload';
-import type { Conversation, DocumentDraft, Message, Run, FileRecord, Snapshot } from './types';
+import type { Conversation, Message, Run, FileRecord, Snapshot } from './types';
 
-type MessagePage = { data: Message[]; next_cursor?: string | null };
-type OptimisticSend = { navigation: number; usesDraft: boolean; user: Message; assistant: Message };
 
 const HEADER_HEIGHT = 52;
 
@@ -135,20 +126,8 @@ const styles = StyleSheet.create({
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
 });
 
-// On web, Keyboard.dismiss blurs the focused input, so taps and scrolls in the thread
-// would take focus away from the composer while an answer streams.
-const dismissKeyboardOnNative = () => {
-  if (Platform.OS !== 'web') Keyboard.dismiss();
-};
 const dismissMode =
   Platform.OS === 'ios' ? 'interactive' : Platform.OS === 'web' ? 'none' : 'on-drag';
-
-function draftFromTool(tool: { name: string; safe_result?: unknown }) {
-  if (tool.name !== 'draft_document' && tool.name !== 'create_document') return null;
-  const data = (tool.safe_result as { data?: { draft_id?: unknown; title?: unknown; format?: unknown } } | null)?.data;
-  if (typeof data?.draft_id !== 'string' || typeof data.title !== 'string') return null;
-  return { id: data.draft_id, title: data.title, format: String(data.format ?? 'docx') };
-}
 
 const conversationSwitches = [
   { key: 'short_replies', label: 'Short replies', icon: 'summary' },
@@ -198,34 +177,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const auth = useAuth();
   const params = useLocalSearchParams<{ draft?: string; project?: string; message?: string }>();
   const [documentSeed, setDocumentSeed] = useState<{ text: string; key: string }>();
-  const [createdChat, setCreatedChat] = useState<Conversation | null>(null);
-  const [activeId, setActiveId] = useState<string | undefined>(routeId);
-  const [optimisticSend, setOptimisticSend] = useState<OptimisticSend | null>(null);
-  const navigation = useRef(0);
-  const creating = useRef<Promise<string> | null>(null);
-  const [homeModel, setHomeModel] = useState('anthropic/claude-haiku-5.5');
-  useLayoutEffect(() => {
-    navigation.current += 1;
-    creating.current = null;
-    setCreatedChat(null);
-    setOptimisticSend(null);
-    setActiveId(routeId);
-  }, [routeId]);
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const onPop = () => {
-      navigation.current += 1;
-      creating.current = null;
-      const match = window.location.pathname.match(/^\/chat\/([^/]+)$/);
-      setActiveId(match ? decodeURIComponent(match[1]!) : undefined);
-      setCreatedChat(null);
-      setOptimisticSend(null);
-    };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-  const id = activeId ?? createdChat?.id;
-  const router = useRouter();
+  const profile = useProfile();
+  const [error, setError] = useState<unknown>(null);
+  const composerDraft = useComposerDraft(routeId, profile.data?.id);
+  const { draftRef, composerInput, setDraft, getDraft, onComposerText, restore,
+    localFiles, selectedFiles, setSelectedFiles } = composerDraft;
+  const nav = useChatNavigation(routeId, params.project, composerDraft, setError);
+  const { router, id, activeId, createdChat, currentSend, createChat, openChat, drawer, setDrawer,
+    homeModel, setHomeModel, homeShortReplies, setHomeShortReplies, homeTools, setHomeTools } = nav;
   const cache = useQueryClient();
   const { colors: c, isDark } = useTheme();
   const { language, t } = useLocale();
@@ -234,7 +193,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [actionWidth, setActionWidth] = useState(wide ? 134 : 74);
   const inset = useSafeAreaInsets();
   const sidebarTransition = useSidebarTransition();
-  const [drawer, setDrawer] = useState(false);
   const [dockHeight, setDockHeight] = useState(120);
   const [columnMinWidth, setColumnMinWidth] = useState(0);
   const desktopColumn = { width: '60%' as const, minWidth: columnMinWidth };
@@ -258,41 +216,18 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     }),
     [c.background],
   );
-  const [workToolsOpen, setWorkToolsOpen] = useState(false);
-  const [openDraftId, setOpenDraftId] = useState<string | null>(null);
-  const [draftWidth, setDraftWidth] = useState<number | null>(null);
-  const openDraftWidth = draftWidth ?? clampDraftPanelWidth(width / 2, width);
-  const openDraft = useCallback((draftId: string) => {
-    setWorkToolsOpen(false);
-    setOpenDraftId(draftId);
-  }, []);
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [passageOpenId, setPassageOpenId] = useState<string | null>(null);
-  const draftRef = useRef('');
-  const draftSlot = useRef(activeId ?? 'home');
-  const [homeShortReplies, setHomeShortReplies] = useState(true);
-  const [homeTools, setHomeTools] = useState<Conversation['enabled_tools'] | null>(null);
-  const [localFiles, setLocalFiles] = useState<HeldFile[]>([]);
-  const composerInput = useRef<ComposerHandle>(null);
   const [shape, setShape] = useState<ComposerShape>(EMPTY_SHAPE);
   const onShapeChange = useCallback(
     (next: ComposerShape) => setShape((prev) => (sameShape(prev, next) ? prev : next)),
     [],
   );
-  const setDraft = useCallback((text: string) => {
-    draftRef.current = text;
-    composerInput.current?.setText(text);
-  }, []);
-  const currentSend = optimisticSend?.navigation === navigation.current ? optimisticSend : null;
-  const submittedSlot = useRef<string | null>(null);
-  const sentKeys = useRef(new Map<string, string>());
-  const [error, setError] = useState<unknown>(null);
   const pendingSettings = useRef(0);
   const [savingSettings, setSavingSettings] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const canSendRef = useRef(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [composerExpanded, setComposerExpanded] = useState(false);
@@ -303,7 +238,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [modelSearch, setModelSearch] = useState('');
   const [title, setTitle] = useState('');
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const { uploading, waitFilesReady, onPasteFile, onAttachPress, attachment, launchAttachment,
+    onDropFiles, removeAttachment } = useChatAttachments(nav, composerDraft, setError, setDialog);
   const [atBottom, setAtBottom] = useState(true);
   const stickRef = useRef(true);
   const scrollY = useRef(0);
@@ -312,9 +248,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const following = useRef(false);
   const [focusedWidgetInputs] = useState(() => new Set<string>());
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const pending = useRef<{ body: string; key: string; clientId: string } | null>(null);
-  const sending = useRef(false);
-  const profile = useProfile();
   const { pinnedIds, pinned, togglePin } = usePinnedChats();
   const credential = useCredential();
   const capabilities = useCapabilities();
@@ -329,37 +262,15 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const isLocallyCreated = !!activeId && activeId === createdChat?.id;
 
   useEffect(() => {
-    const owner = profile.data?.id;
-    const next = activeId ?? 'home';
-    const promoting = draftSlot.current === 'home' && isLocallyCreated;
-    if (owner && draftSlot.current !== next && submittedSlot.current !== draftSlot.current)
-      writeComposerDraft(owner, draftSlot.current, draftRef.current);
-    draftSlot.current = next;
-    if (promoting) {
-      if (owner) {
-        writeComposerDraft(owner, next, draftRef.current);
-        writeComposerDraft(owner, 'home', '');
-      }
-      return;
-    }
-    const transferred = owner ? consumeDraft(owner, next) : null;
-    if (owner && transferred) writeComposerDraft(owner, next, transferred);
-    setDraft(owner ? (transferred ?? readComposerDraft(owner, next)) : '');
-    const restored = owner ? readRetryAttachments(owner, next) : undefined;
-    setSelectedFiles(restored?.selected ?? []);
-    setLocalFiles(restored?.local ?? []);
+    if (!restore(activeId, isLocallyCreated)) return;
     setError(null);
     setEditingMessageId(null);
     setPassageOpenId(null);
     stickRef.current = true;
     scrollY.current = scrollHeight.current = upwardTravel.current = 0;
     setAtBottom(true);
-  }, [activeId, profile.data?.id, setDraft, isLocallyCreated]);
+  }, [activeId, restore, isLocallyCreated]);
 
-  useEffect(() => {
-    setOpenDraftId(null);
-    setWorkToolsOpen(false);
-  }, [activeId]);
 
   // Global Cmd/Ctrl+K search shortcut & Escape to dismiss model popover
   useEffect(() => {
@@ -408,11 +319,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     queryFn: () => api<Run[]>(`/v1/conversations/${id}/runs?limit=30`),
     enabled: !!id && !currentSend,
     refetchInterval: 10000,
-  });
-  const documentDrafts = useQuery({
-    queryKey: ['document-drafts', id],
-    queryFn: () => api<DocumentDraft[]>(`/v1/conversations/${id}/document-drafts`),
-    enabled: !!id,
   });
   const files = useQuery({
     queryKey: ['files', id],
@@ -466,40 +372,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     following.current = false;
   }, [params.message, focusedWidgetInputs, composerFocused, busy, running]);
 
-  // The terminal event can arrive before the tool snapshot. Keep watching
-  // this run until its draft arrives, without reopening closed or historic drafts.
-  const awaitingDraft = useRef<string | null>(null);
-  const draftRun = snapshot.data?.run;
-  const latestDraft = snapshot.data?.tool_calls.map(draftFromTool).find(Boolean);
-  useEffect(() => {
-    if (latestDraft?.id && id && draftRun?.conversation_id === id)
-      void cache.invalidateQueries({ queryKey: ['document-drafts', id] });
-  }, [cache, id, latestDraft?.id, draftRun?.conversation_id]);
-  useEffect(() => {
-    if (!id || !latest || latest.conversation_id !== id) return;
-    if (running) awaitingDraft.current = latest.id;
-    if (awaitingDraft.current !== latest.id || draftRun?.id !== latest.id ||
-        draftRun.status !== 'completed') return;
-    const saved = documentDrafts.data?.find((draft) =>
-      draft.assistant_message_id === latest.assistant_message_id);
-    const draftId = saved?.id ?? latestDraft?.id;
-    if (!draftId) return;
-    awaitingDraft.current = null;
-    if (saved?.status !== 'created') openDraft(draftId);
-  }, [id, latest, running, draftRun, latestDraft?.id, documentDrafts.data, openDraft]);
-
-  const draftsByMessage = new Map<string, Pick<DocumentDraft, 'id' | 'title' | 'format' | 'status' | 'file_id'>>();
-  for (const draft of documentDrafts.data ?? []) {
-    if (draft.assistant_message_id && !draftsByMessage.has(draft.assistant_message_id))
-      draftsByMessage.set(draft.assistant_message_id, draft);
-  }
-  if (latestDraft && draftRun && draftRun.conversation_id === id &&
-      !draftsByMessage.has(draftRun.assistant_message_id)) {
-    draftsByMessage.set(draftRun.assistant_message_id, {
-      ...latestDraft, format: latestDraft.format === 'pdf' ? 'pdf' : 'docx', status: 'draft', file_id: null,
-    });
-  }
-
+  const { workToolsOpen, setWorkToolsOpen, openDraftId, setOpenDraftId, openDraftWidth,
+    setDraftWidth, openDraft, awaitingDraft, draftsByMessage } =
+    useChatDrafts(id, activeId, width, latest, snapshot.data, running);
   useEffect(() => {
     if (!id || running) return;
     void api(`/v1/conversations/${id}/seen`, { method: 'POST' })
@@ -590,91 +465,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
 
 
-  async function ensureChat() {
-    if (id) return id;
-    if (creating.current) return creating.current;
-    const epoch = navigation.current;
-    const request = (async () => {
-      const value = await api<Conversation>(
-        '/v1/conversations',
-        json('POST', {
-          model_id: homeModel,
-          short_replies: homeShortReplies,
-          ...(homeTools ? { enabled_tools: homeTools } : {}),
-        }),
-      );
-      if (params.project) {
-        const attached = await api<Conversation>(
-          `/v1/conversations/${value.id}`,
-          json('PATCH', { project_id: params.project }, value.version),
-        );
-        Object.assign(value, attached);
-      }
-      cache.setQueryData(['conversation', value.id], value);
-      if (navigation.current === epoch) setCreatedChat(value);
-      void cache.invalidateQueries({ queryKey: ['conversations'] });
-      return value.id;
-    })();
-    creating.current = request;
-    try {
-      return await request;
-    } catch (e) {
-      if (creating.current === request) creating.current = null;
-      throw e;
-    }
-  }
-
-  async function createChat(fromPull = false) {
-    navigation.current += 1;
-    const owner = profile.data?.id;
-    const current = activeId ?? 'home';
-    if (owner && current !== 'home' && submittedSlot.current !== current)
-      writeComposerDraft(owner, current, draftRef.current);
-    if (owner) writeComposerDraft(owner, 'home', '');
-    if (owner) writeRetryAttachments(owner, 'home');
-    if (fromPull && routeId && Platform.OS !== 'web') {
-      router.replace({ pathname: '/', params: { transition: 'instant' } });
-      return;
-    }
-    draftSlot.current = 'home';
-    setHomeShortReplies(true);
-    creating.current = null;
-    setCreatedChat(null);
-    setActiveId(undefined);
-    setOptimisticSend(null);
-    setDraft('');
-    setSelectedFiles([]);
-    setLocalFiles([]);
-    setError(null);
-    setDrawer(false);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '/');
-    } else if (routeId) {
-      router.replace('/');
-    }
-    requestAnimationFrame(() => composerInput.current?.focus());
-  }
-
-  function openChat(conversationId: string) {
-    if (conversationId === activeId) {
-      setDrawer(false);
-      return;
-    }
-    navigation.current += 1;
-    creating.current = null;
-    setCreatedChat(null);
-    setOptimisticSend(null);
-    setError(null);
-    setDrawer(false);
-    dismissKeyboardOnNative();
-    setActiveId(conversationId);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `/chat/${conversationId}`);
-    } else if (routeId) {
-      router.setParams({ id: conversationId });
-    }
-  }
-
   async function patch(body: Partial<Conversation>, explicitTarget?: Conversation | null) {
     const target = explicitTarget ?? chat.data;
     if (!target) {
@@ -704,210 +494,16 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     }
   }
 
-  async function waitFilesReady(chatId: string, fileIds: string[]) {
-    if (!fileIds.length) return;
-    const deadline = Date.now() + 90_000;
-    while (Date.now() < deadline) {
-      const fresh = await api<FileRecord[]>(`/v1/conversations/${chatId}/files`);
-      cache.setQueryData(['files', chatId], fresh);
-      const failed = fileIds.find((fileId) => fresh.find((file) => file.id === fileId)?.status === 'failed');
-      if (failed) throw new Error('Could not read file');
-      if (fileIds.every((fileId) => fresh.some((file) => file.id === fileId && file.status === 'ready')))
-        return;
-      await new Promise((resolve) => setTimeout(resolve, 800));
-    }
-    throw new Error('Wait until every attachment is ready');
-  }
-
-  async function send(
-    override?: string,
-    widget?: { conversationId: string; action?: WidgetActionRef },
-    prepSnapshot?: PrepSnapshot | null,
-  ) {
-    const overridden = override !== undefined;
-    const toolAction = widget?.action;
-    const outgoingText = override ?? draftRef.current;
-    const outgoingFiles = overridden ? [] : selectedFiles;
-    const outgoingLocal = overridden ? [] : localFiles;
-    if (
-      pendingSettings.current ||
-      sending.current ||
-      running ||
-      uploading ||
-      (widget && (!auth.session || widget.conversationId !== activeId)) ||
-      !credential.data?.configured ||
-      !(chat.data?.model_id ?? homeModel) ||
-      (!widget && (incompatible || imageIncompatible || !fileReady)) ||
-      (widget && !toolAction && widgetModelError) ||
-      (!toolAction && !outgoingText.trim() && !outgoingFiles.length && !outgoingLocal.length)
-    )
-      return false;
-    sending.current = true;
-    setBusy(true);
-    setError(null);
-    dismissKeyboardOnNative();
-    const draftOwner = profile.data?.id;
-    const draftSlotId = activeId ?? 'home';
-    const attachmentSlot = id ?? draftSlotId;
-    const epoch = navigation.current;
-    haptic();
-    const optimisticId = Crypto.randomUUID();
-    const user: Message = {
-      id: optimisticId,
-      conversation_id: id ?? '',
-      run_id: null,
-      seq: '0',
-      role: 'user',
-      content: outgoingText,
-      status: 'pending',
-      file_ids: outgoingFiles,
-      created_at: new Date().toISOString(),
-    };
-    const assistant: Message = {
-      ...user,
-      id: `${optimisticId}:assistant`,
-      role: 'assistant',
-      content: '',
-      file_ids: [],
-    };
-    setPrep(current => current ? { ...current, steps: [] } : null);
-    setOptimisticSend({ navigation: epoch, usesDraft: !overridden, user, assistant });
-    stickRef.current = true;
-    setAtBottom(true);
-    if (!overridden) {
-      submittedSlot.current = draftSlotId;
-      if (draftOwner) {
-        writeComposerDraft(draftOwner, draftSlotId, outgoingText);
-        writeRetryAttachments(draftOwner, attachmentSlot, { selected: outgoingFiles, local: outgoingLocal });
-      }
-      setDraft('');
-      setSelectedFiles([]);
-      setLocalFiles([]);
-      setComposerExpanded(false);
-    }
-    const uploadedIds: string[] = [];
-    let targetId = widget?.conversationId ?? id;
-    try {
-      targetId ??= await ensureChat();
-      const messageKey = ['messages', targetId] as const;
-      const runsKey = ['runs', targetId] as const;
-      await Promise.all([
-        cache.cancelQueries({ queryKey: messageKey, exact: true }),
-        cache.cancelQueries({ queryKey: runsKey, exact: true }),
-      ]);
-      for (const local of outgoingLocal) {
-        const file = await uploadPicked(local, targetId);
-        uploadedIds.push(file.id);
-        cache.setQueryData(['files', targetId], (old: FileRecord[] | undefined) => [
-          file,
-          ...(old ?? []).filter((item) => item.id !== file.id),
-        ]);
-      }
-      const fileIds = [...outgoingFiles, ...uploadedIds];
-      await waitFilesReady(targetId, fileIds);
-      const prepBody = prepSnapshot === undefined ? prep : prepSnapshot;
-      const body = JSON.stringify({
-        targetId,
-        text: outgoingText,
-        file_ids: fileIds,
-        widget_action: toolAction,
-        prep: prepBody,
-      });
-      if (pending.current?.body !== body)
-        pending.current = { body, key: Crypto.randomUUID(), clientId: Crypto.randomUUID() };
-      const saved = pending.current;
-      const { message, run } = await api<{ message: Message; run: Run }>(
-        `/v1/conversations/${targetId}/messages`,
-        json(
-          'POST',
-          {
-            client_message_id: saved.clientId,
-            text: outgoingText,
-            file_ids: fileIds,
-            widget_action: toolAction,
-            ...(prepBody ? { prep: prepBody } : {}),
-          },
-          undefined,
-          saved.key,
-        ),
-      );
-      pending.current = null;
-      await Promise.all([
-        cache.cancelQueries({ queryKey: messageKey, exact: true }),
-        cache.cancelQueries({ queryKey: runsKey, exact: true }),
-      ]);
-      if (navigation.current === epoch) awaitingDraft.current = run.id;
-      sentKeys.current.set(message.id, user.id);
-      sentKeys.current.set(run.assistant_message_id, assistant.id);
-      const queued: Message = {
-        ...assistant,
-        id: run.assistant_message_id,
-        conversation_id: targetId,
-        run_id: run.id,
-        seq: String(BigInt(message.seq) + 1n),
-        created_at: run.created_at,
-      };
-      cache.setQueryData<InfiniteData<MessagePage, string | null>>(messageKey, (old) => {
-        const [tail, ...earlier] = old?.pages ?? [];
-        const data = [...(tail?.data ?? [])];
-        for (const row of [message, queued]) {
-          if (!data.some((item) => item.id === row.id)) data.push(row);
-        }
-        data.sort((a, b) => BigInt(a.seq) < BigInt(b.seq) ? -1 : 1);
-        return { pages: [{ ...tail, data }, ...earlier], pageParams: old?.pageParams ?? [null] };
-      });
-      cache.setQueryData(runsKey, (old: Run[] | undefined) => [
-        old?.find((item) => item.id === run.id) ?? run,
-        ...(old ?? []).filter((item) => item.id !== run.id),
-      ]);
-      setOptimisticSend(null);
-      const originalDraftHidden = navigation.current === epoch || draftSlot.current !== draftSlotId || !draftRef.current;
-      if (!overridden && draftOwner) {
-        if (originalDraftHidden && readComposerDraft(draftOwner, draftSlotId) === outgoingText)
-          writeComposerDraft(draftOwner, draftSlotId, '');
-        writeRetryAttachments(draftOwner, attachmentSlot);
-      }
-      if (!activeId && navigation.current === epoch) {
-        setActiveId(targetId);
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-          window.history.replaceState(null, '', `/chat/${targetId}`);
-        }
-      }
-      void cache.invalidateQueries({ queryKey: messageKey });
-      void cache.invalidateQueries({ queryKey: ['conversations'] });
-      return true;
-    } catch (e) {
-      setOptimisticSend(null);
-      if (!overridden) {
-        const selected = [...outgoingFiles, ...uploadedIds];
-        const local = outgoingLocal.slice(uploadedIds.length);
-        const restoreSlot = draftSlotId === 'home' && navigation.current !== epoch
-          ? (targetId ?? draftSlotId)
-          : draftSlotId;
-        if (draftOwner) {
-          if (attachmentSlot !== restoreSlot) writeRetryAttachments(draftOwner, attachmentSlot);
-          writeRetryAttachments(draftOwner, restoreSlot, { selected, local });
-          if (!readComposerDraft(draftOwner, restoreSlot)) writeComposerDraft(draftOwner, restoreSlot, outgoingText);
-          if (restoreSlot !== draftSlotId && (draftSlot.current !== draftSlotId || !draftRef.current)
-            && readComposerDraft(draftOwner, draftSlotId) === outgoingText)
-            writeComposerDraft(draftOwner, draftSlotId, '');
-        }
-        if (draftSlot.current === restoreSlot && (restoreSlot !== 'home' || navigation.current === epoch)) {
-          if (!draftRef.current) setDraft(outgoingText);
-          setSelectedFiles((old) => [...new Set([...selected, ...old])]);
-          setLocalFiles((old) => [...local, ...old]);
-        }
-      }
-      if (navigation.current === epoch) {
-        setError(e);
-      }
-      return false;
-    } finally {
-      submittedSlot.current = null;
-      setBusy(false);
-      sending.current = false;
-    }
-  }
+  const fileReady = selectedFiles.every((fileId) =>
+    files.data?.some((file) => file.id === fileId && file.status === 'ready'),
+  );
+  const { send, sentKeys } = useChatSend(nav, composerDraft, {
+    pendingSettings, running, uploading, signedIn: !!auth.session,
+    configured: !!credential.data?.configured && !!(chat.data?.model_id ?? homeModel),
+    modelReady: !incompatible && !imageIncompatible && fileReady, widgetModelError,
+    setBusy, setError, prep, setPrep, stickRef, setAtBottom, setComposerExpanded,
+    waitFilesReady, awaitingDraft,
+  });
 
   function summarize() {
     void send(
@@ -1062,40 +658,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     scroll.current?.scrollTo({ y: Math.max(0, y - 30), animated: false });
   }, []);
 
-  async function upload(picked?: File, source: 'file' | 'camera' | 'library' = 'file') {
-    const epoch = navigation.current;
-    setUploading(true);
-    setError(null);
-    try {
-      const chosen = picked
-        ? pickedFromBrowserFile(picked)
-        : source === 'camera'
-          ? await pickFromCamera()
-          : source === 'library'
-            ? await pickFromLibrary()
-            : await pickFile();
-      if (!chosen || epoch !== navigation.current) return;
-      if (selectedFiles.length + localFiles.length >= 5) return;
-      const chatId = await ensureChat();
-      if (epoch !== navigation.current) return;
-      const file = await uploadPicked(chosen, chatId);
-      if (epoch !== navigation.current) return;
-      setSelectedFiles((old) => [...old, file.id]);
-      cache.setQueryData(['files', chatId], (old: FileRecord[] | undefined) => [
-        file,
-        ...(old ?? []).filter((item) => item.id !== file.id),
-      ]);
-      await cache.invalidateQueries({ queryKey: ['files', chatId] });
-      if (epoch === navigation.current && !activeId && Platform.OS === 'web' && typeof window !== 'undefined') {
-        window.history.replaceState(null, '', `/chat/${chatId}`);
-      }
-    } catch (e) {
-      if (epoch === navigation.current) setError(e);
-    } finally {
-      setUploading(false);
-    }
-  }
-
   async function removeChat() {
     const target = targetChat ?? chat.data;
     if (!target) return;
@@ -1150,46 +712,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     }),
     [savingSettings, busy, running, uploading, credential.data?.configured, chat.data?.model_id, submitWidget, widgetModelError],
   );
-  const onComposerText = useCallback(
-    (text: string) => {
-      const owner = profile.data?.id;
-      if (owner) writeComposerDraft(owner, activeId ?? 'home', text);
-    },
-    [activeId, profile.data?.id],
-  );
-  const uploadRef = useRef(upload);
-  uploadRef.current = upload;
-  const onPasteFile = useCallback((file: File) => {
-    void uploadRef.current(file);
-  }, []);
-  const onAttachPress = useCallback(() => {
-    if (Platform.OS === 'web') {
-      void uploadRef.current();
-      return;
-    }
-    setDialog('attach');
-  }, []);
-  const attachment = useRef<'camera' | 'library' | 'file' | null>(null);
-  const launchAttachment = () => {
-    const source = attachment.current;
-    attachment.current = null;
-    if (source) void uploadRef.current(undefined, source);
-  };
-  const onDropFiles = useCallback(
-    (files: File[]) => {
-      void (async () => {
-        const epoch = navigation.current;
-        let left = 5 - selectedFiles.length - localFiles.length;
-        for (const file of files) {
-          if (left <= 0 || epoch !== navigation.current) break;
-          await uploadRef.current(file);
-          left -= 1;
-        }
-      })();
-    },
-    [localFiles.length, selectedFiles.length],
-  );
-  const getDraft = useCallback(() => draftRef.current, []);
   const sidebarActions = useMemo(
     () => ({
       closeDrawer: () => setDrawer(false),
@@ -1231,9 +753,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     [],
   );
 
-  const fileReady = selectedFiles.every((fileId) =>
-    files.data?.some((file) => file.id === fileId && file.status === 'ready'),
-  );
   const attachmentCount = selectedFiles.length + localFiles.length;
   const canSendReply =
     !savingSettings &&
@@ -1247,20 +766,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     !localFiles.length;
   const canSend = canSendReply && (shape.hasText || selectedFiles.length > 0);
   canSendRef.current = canSend;
-  const removeAttachment = useCallback((key: string) => {
-    setSelectedFiles((previous) => previous.filter((fileId) => fileId !== key));
-    setLocalFiles((previous) => previous.filter((file) => file.key !== key));
-    const owner = profile.data?.id;
-    if (!owner) return;
-    for (const slot of new Set([draftSlot.current, id ?? draftSlot.current])) {
-      const saved = readRetryAttachments(owner, slot);
-      if (saved) writeRetryAttachments(owner, slot, {
-        selected: saved.selected.filter((fileId) => fileId !== key),
-        local: saved.local.filter((file) => file.key !== key),
-      });
-    }
-  }, [id, profile.data?.id]);
-
   const webEnabled = activeTools.includes('web');
   const webAvailable = capabilities.data?.tools.web === 'available';
   const multilineComposer = shape.multiline || attachmentCount > 0;
