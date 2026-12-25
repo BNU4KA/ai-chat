@@ -65,9 +65,7 @@ export function InteractiveWidget({
   }, [spec]);
   if (!valid)
     return (
-      <Copy small muted>
-        Interactive block unavailable.
-      </Copy>
+      <Copy translate={false}>{[spec.title, spec.summary].filter(Boolean).join('\n\n')}</Copy>
     );
   return (
     <WidgetCard title={spec.title} summary={spec.summary} testID="generative-ui-interactive">

@@ -26,24 +26,19 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
   const visible = useContext(WidgetPanelVisibility);
   const prefix = useId();
   const [selected, setSelected] = useState<string | undefined>(() => panels[0]?.id);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(mode === 'explainer' && panels[0] ? [panels[0].id] : []),
+  );
   const active = panels.some(({ id }) => id === selected) ? selected : panels[0]?.id;
   const explainer = mode === 'explainer';
-  const toggle = useCallback(
-    (id: string) => {
-      if (explainer) {
-        setSelected((previous) => (previous === id ? undefined : id));
-        return;
-      }
-      setExpanded((previous) => {
-        const next = new Set(previous);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    },
-    [explainer],
-  );
+  const toggle = useCallback((id: string) => {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
   const items = useMemo(
     () => panels.map((panel) => ({ ...panel, press: () => toggle(panel.id) })),
     [panels, toggle],
@@ -63,11 +58,7 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
         />
       )}
       {items.map((panel) => {
-        const open = tabs
-          ? panel.id === active
-          : explainer
-            ? panel.id === selected
-            : expanded.has(panel.id);
+        const open = tabs ? panel.id === active : expanded.has(panel.id);
         const triggerId = `${prefix}-${tabs ? 'tab' : 'section'}-${panel.id}`;
         const panelId = `${prefix}-panel-${panel.id}`;
         return (

@@ -313,6 +313,28 @@ const explainer = z.strictObject({
   }),
 });
 
+// Only static display fields may survive a rejected explainer. Never project
+// actions, hidden nodes, state or expressions from an invalid widget.
+const readablePanels = z.strictObject({
+  title: panelText(300),
+  summary: panelText(2000),
+  panels: z.array(z.strictObject({ label: panelText(200), text: panelText(4000) })).min(1).max(24),
+});
+
+export function explainerMarkdown(props: unknown): string | null {
+  const parsed = readablePanels.safeParse(props);
+  if (!parsed.success) return null;
+  const { title, summary, panels } = parsed.data;
+  const lines = [literalCell(title), literalCell(summary)];
+  const seen = new Set<string>();
+  for (const panel of panels) {
+    const line = '**' + literalCell(panel.label) + '**\n\n' + literalCell(panel.text);
+    if (!seen.has(line)) lines.push(line);
+    seen.add(line);
+  }
+  return lines.join('\n\n');
+}
+
 function expandPanels(value: unknown) {
   const result = explainer.safeParse(value);
   if (!result.success) return value;

@@ -1,5 +1,6 @@
 import {
   MAX_UI_FRAME_CHARS,
+  explainerMarkdown,
   askUserArgsSchema,
   modelGallerySchema,
   modelUiBlockSchema,
@@ -84,11 +85,15 @@ export type UiPiece =
 
 // Some providers put ask_user in a display frame. Recognize only this non-writing
 // tool, with its exact argument schema, never an arbitrary tool name or prose.
-function framePiece(frame: string): UiPiece {
+export function framePiece(frame: string): UiPiece {
   const block = decodeUiFrame(frame);
   if (!block && frame.length <= MAX_UI_FRAME_CHARS && frame.trimEnd().endsWith(END)) {
     try {
       const { type, ...fields } = JSON.parse(frame.trimEnd().slice(0, -END.length));
+      if (type === 'interactive' && Object.keys(fields).length === 1) {
+        const text = explainerMarkdown(fields.props);
+        if (text) return { kind: 'text', text: '\n\n' + text + '\n\n' };
+      }
       if (type === 'ask_user') {
         const args = Object.keys(fields).length === 1 && 'props' in fields ? fields.props : fields;
         const question = askUserArgsSchema.safeParse(args);

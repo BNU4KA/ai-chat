@@ -32,10 +32,15 @@ export function GenerativeResponse({
   const ownerId = useAuth().session?.user.id;
   const [conversationId, messageId] = scope?.split(':') ?? [];
   const document = useMemo(() => uiDocumentSchema.safeParse(ui).data, [ui]);
-  const blocks = document?.blocks ?? [
+  const blocks = document?.blocks.filter(block => block.type !== 'unavailable') ?? [
     { type: 'markdown', id: 'markdown-0', props: { text } } as const,
   ];
 
+  if (!blocks.length) {
+    const saved = hideModelSuffix(text).replace(/^Interactive block unavailable\.$/gm, '').trim();
+    if (saved) return <Copy translate={false}>{saved}</Copy>;
+    return pending ? null : <Copy muted>This answer could not be displayed. Please retry your message.</Copy>;
+  }
   return (
     <View style={styles.blocks}>
       {blocks.map((block, index) => {
@@ -90,11 +95,7 @@ export function GenerativeResponse({
         }
         return (
           <View key={block.id} testID={`generative-ui-${block.type}`}>
-            {block.type === 'unavailable' ? (
-              <Copy small muted>
-                Interactive block unavailable.
-              </Copy>
-            ) : block.type === 'developer' ? (
+            {block.type === 'developer' ? (
               block.props.kind === 'editor' ? (
                 <WidgetCodeEditor
                   key={`${ownerId ?? ''}:${scope ?? ''}`}

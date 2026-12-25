@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  explainerMarkdown,
   askUserArgsSchema,
   z,
   MAX_UI_FRAME_CHARS,
@@ -14,7 +15,7 @@ import {
   decodeGraph,
   decodeHierarchy,
 } from './ui-presentations.ts';
-import { createUiStream, decodeUiFrame, type UiPiece } from './ui-stream.ts';
+import { createUiStream, decodeUiFrame, framePiece, type UiPiece } from './ui-stream.ts';
 
 const PRIMARY_BLOCK = {
   comparison: 'comparison_table',
@@ -116,7 +117,7 @@ export const STRUCTURED_SEGMENTS_INSTRUCTION =
 
 export const STRUCTURED_UI_INSTRUCTION = [
   STRUCTURED_SEGMENTS_INSTRUCTION,
-  'Decide presentation first, even for brief answers. Use explainer for why/how, causes, stages and contrasting situations. Put the direct answer in summary and 2–4 short, distinct cases in panels. Each tab should expose a different consequence. No frame for explainer.',
+  'Decide presentation first, even for brief answers. Use explainer for why/how, causes, stages and contrasting situations. Use a title up to 90 characters, a direct summary up to 240 and 2–4 panels with labels up to 40 and text up to 320 characters. Put extra details in segments. Each tab should expose a different consequence. No frame for explainer.',
   'Use calculator for a numeric estimate or a relationship with adjustable quantities. No frame or chart. Give 1–4 inputs with simple lowercase keys, min < max, positive step and initial set to the supplied value. Use a short result label and unit. postfix is a list of strings with input keys, decimal constants and operators + - * / round in reverse Polish order. Example for area of a square: ["side","side","*"]. Use each input. First calculate expected at the initial values independently in the result unit. Verify the formula includes all unit conversions. State assumptions in summary. Include the numerical answer for the original inputs in segments. Never invent measurements. Use text for trivial arithmetic.',
   'Use hierarchy for reporting lines and simple trees. No frame. List 2–7 key roles in order, one short label per item. First item has parent 0. Every other parent is the one-based position of an earlier item. Distinguish formal from actual authority in prose. For uncertain or complex links prefer a short explanation over guessing.',
   'Diagram: labels (up to 7) and one-based edges. Use interactive for other controls, map for locations, comparison for tradeoffs. These three require a complete <ui>JSON</ui> string in frame. Never repeat it in segments.',
@@ -225,7 +226,9 @@ function decodePresentation(raw: string): UiPiece[] | string {
         return [unavailable];
       const props = { title: value.title, summary: value.summary, panels: value.panels };
       const block = parseModelUiBlock({ type: 'interactive', props });
-      return [{ kind: 'widget', block }];
+      if (block) return [{ kind: 'widget', block }];
+      const text = explainerMarkdown(props);
+      return text ? [{ kind: 'text', text }] : [unavailable];
     }
     if (value.kind === 'text') {
       // Older responses store every paragraph in segments.
@@ -256,6 +259,10 @@ function decodePresentation(raw: string): UiPiece[] | string {
       : frame.startsWith('{')
         ? decodeUiFrame(frame + '</ui>')
         : null;
+    if (!block && value.kind === 'interactive') {
+      const fallback = framePiece(frame.startsWith(FRAME_START) ? frame.slice(4) : frame + '</ui>');
+      if (fallback.kind === 'text') return [fallback];
+    }
     return block?.type === PRIMARY_BLOCK[value.kind] ? [{ kind: 'widget', block }] : [unavailable];
   } catch {
     return [unavailable];

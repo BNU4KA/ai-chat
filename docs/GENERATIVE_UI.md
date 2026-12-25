@@ -296,6 +296,11 @@ with a `presentation` object and then carries a `segments` array of Markdown
 strings and individual V1 frames. The model selects a presentation before drafting the explanation.
 The `explainer` kind carries title, summary and panels directly, avoiding a
 second JSON encoding. It expands to the same validated tabs as the shorthand.
+When a static explanation exceeds display limits, the worker can retain its
+validated title, summary and panels as escaped Markdown. Rejected frames do
+not displace valid text or count as successful answers on their own. An empty
+response fails without an automatic second provider call. Legacy unavailable
+blocks use the saved text if present.
 A `calculator` specifies one to four controls and a bounded postfix expression.
 The runtime checks its initial result against the supplied expected value before
 emitting a V1 widget. This checks internal consistency only. A `hierarchy` uses
@@ -329,8 +334,8 @@ The model can use a shorthand for two to five distinct plain-text views.
 
 The parser expands this form to validated V1 tabs before persistence.
 The client renders static, title-matched text explainers as disclosure rows
-with the first section expanded. Selecting another row moves the explanation
-directly below its label. Selecting the open row collapses it. Stored widgets
+with the first section expanded. Each row expands and collapses independently.
+Multiple explanations can remain open together. Stored widgets
 use the same rendering path. Stateful tabs retain their keyboard navigation. The parser accepts
 no actions or expressions in panels. Plain text projection retains the static
 views for future messages and exports. Conditional content stays out of that

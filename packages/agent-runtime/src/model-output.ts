@@ -33,6 +33,7 @@ export function createModelOutput({
 }) {
   const uiStream = uiOutput?.createStream();
   let questionArgs: string | undefined;
+  let rejected = 0;
   let projection = '';
   let buffer = '';
   let lastFlush = Date.now();
@@ -90,6 +91,11 @@ export function createModelOutput({
         await flush(false);
         continue;
       }
+      const valid = piece.block;
+      if (!valid) {
+        rejected++;
+        continue;
+      }
       await flush(true);
       const fallback = await locked(runId, token, async (tx, run) => {
         if (run.cancel_requested_at) return '';
@@ -101,15 +107,15 @@ export function createModelOutput({
         if (count >= MAX_UI_WIDGETS) return '';
         const id = `widget-${count}`;
         let block: UiWidget;
-        if (piece.block?.type === 'image_gallery') {
+        if (valid.type === 'image_gallery') {
           if (document?.blocks.some((entry) => entry.type === 'image_gallery')) return '';
-          const { title, query } = piece.block.props;
+          const { title, query } = valid.props;
           const gallery_id = uiOutput?.imageSearch
             ? await queueImageGallery(tx, ownerId, String(run.assistant_message_id), query)
             : null;
           block = { id, type: 'image_gallery', props: { title, gallery_id } };
         } else {
-          block = { ...(piece.block ?? { type: 'unavailable', props: {} }), id };
+          block = { ...valid, id };
         }
         const next = appendUiWidget(document, String(current.rows[0]?.content ?? ''), block);
         const delta = `\n\n${widgetMarkdown(block)}\n\n`;
@@ -147,6 +153,14 @@ export function createModelOutput({
     // complete records already emitted, and never execute a partial call.
     if (uiStream && !aborted && !result.truncated) await accept(uiStream.finish());
     await flush(true);
+    if (rejected)
+      console.warn({
+        service: 'worker',
+        runId,
+        status: 'invalid_ui',
+        rejected,
+        hasContent: hasContent(result),
+      });
     if (requireDraft) {
       // Ignore provider chatter, including unconfirmed claims of file creation.
       result.text = '';

@@ -146,7 +146,7 @@ it.each([true, false])('commits the primary structured presentation once (valid:
         };
         await request.onDelta(`{"presentation":${JSON.stringify(presentation)}`);
         const live = (await getSnapshot(owner, runId)).assistant_message;
-        expect(live.ui?.blocks.map(({ type }) => type)).toEqual([valid ? 'diagram' : 'unavailable']);
+        expect(live.ui?.blocks.map(({ type }) => type) ?? []).toEqual(valid ? ['diagram'] : []);
         expect(live.content).not.toContain('"presentation"');
         expect(live.content).not.toContain('<ui>');
         await request.onDelta(',"segments":["Done."]}');
@@ -157,8 +157,9 @@ it.each([true, false])('commits the primary structured presentation once (valid:
   const finished = await getSnapshot(owner, runId);
   expect(finished.run.status).toBe('completed');
   const events = await eventsAfter(owner, runId, 0n);
-  expect(events.filter(({ type }) => type === 'message.ui.block')).toHaveLength(1);
+  expect(events.filter(({ type }) => type === 'message.ui.block')).toHaveLength(valid ? 1 : 0);
   expect(finished.assistant_message.content).toContain('Done.');
+  expect(finished.assistant_message.content).not.toContain('unavailable');
 });
 
 it('pins Generative UI per run and persists ordered blocks before the model completes', async () => {

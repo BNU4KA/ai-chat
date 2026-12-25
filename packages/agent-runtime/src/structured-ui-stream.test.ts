@@ -265,8 +265,11 @@ it('streams an explainer without nested JSON and validates all panels', () => {
     return [...raw].flatMap((char) => stream.push(char)).concat(stream.finish());
   };
   expect(read(presentation)).toMatchObject([{ kind: 'widget', block: { type: 'interactive' } }]);
+  expect(read({ ...presentation, panels: [panel, panel] })).toEqual([
+    { kind: 'text', text: ['Motion', 'Compare stages', '**' + panel.label + '**', panel.text].join('\n\n') },
+  ]);
   for (const invalid of [
-    { ...presentation, panels: [panel, panel] },
+    { ...presentation, panels: [{ ...panel, action: 'send' }] },
     { ...presentation, action: 'send' },
   ])
     expect(read(invalid)).toEqual([{ kind: 'widget', block: null }]);
@@ -463,4 +466,20 @@ it('streams legacy answers beyond the frame limit, including split escapes and s
   expect(stream.push('00\\n\\"end\\""},"segments":[]}'))
     .toEqual([{ kind: 'text', text: '😀\n"end"' }]);
   expect(stream.finish()).toEqual([]);
+});
+
+it('recovers complete static panels outside the interactive display limits as inert text', () => {
+  const props = {
+    title: 'Древний Египет', summary: 'Долина Нила',
+    panels: Array.from({length:6}, (_, i) => ({label: 'Период ' + i, text: 'Описание ' + i})),
+  };
+  for (const presentation of [
+    { kind:'explainer', ...props },
+    { kind:'interactive', frame: frame({type:'interactive',props}) },
+  ]) {
+    const stream=createStructuredUiStream();
+    const pieces=stream.push(JSON.stringify({presentation,segments:['More.']})).concat(stream.finish());
+    expect(pieces.every(piece => piece.kind === 'text')).toBe(true);
+    expect(pieces.map(piece => piece.kind === 'text' ? piece.text : '').join('')).toContain('Описание 5\n\nMore.');
+  }
 });

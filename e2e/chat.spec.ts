@@ -1090,12 +1090,16 @@ test('a drafted document opens in a side panel, saves edits, and creates the fil
   await page.getByTestId('draft-link').click();
   await expect(page.getByTestId('draft-panel')).toBeVisible();
   await expect(page.getByLabel('Draft markdown')).toHaveCount(0);
-  await expect(page.getByLabel('Heading text')).toHaveValue('Summary');
-  await expect(page.getByLabel('List item').first()).toHaveValue('One');
+  const body = page.getByRole('textbox', { name: 'Document body' });
+  await expect(body.locator('h1')).toHaveText('Summary');
+  await expect(body.locator('li').first()).toHaveText('One');
   await page.getByLabel('Draft title').fill('Quarterly report v2');
   await expect.poll(() => f.draftPatches.length, { timeout: 8000 }).toBeGreaterThan(0);
   expect(f.draftPatches.at(-1)).toMatchObject({ title: 'Quarterly report v2' });
-  await page.getByLabel('Paragraph text').fill('Updated paragraph.');
+  await body.locator(':scope > p').click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+End');
+  await page.keyboard.insertText('Updated paragraph.');
   await expect.poll(() => JSON.stringify(f.draftPatches.at(-1)), { timeout: 8000 }).toContain('Updated paragraph.');
   await page.getByRole('button', { name: 'Create file', exact: true }).click();
   await expect.poll(() => f.draftCreates.length).toBe(1);
@@ -3802,7 +3806,7 @@ test('Generative UI map restores Ukrainian subdivisions in light mode', async ({
   await expect(map.getByRole('button', { name: 'Тернопольская область' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('Generative UI explainer switches scenarios without adding practice tasks', async ({ context, page }, info) => {
+test('Generative UI explainer opens sections independently without adding practice tasks', async ({ context, page }, info) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await seed(context);
   const f = await fixture(page);
@@ -3831,13 +3835,17 @@ test('Generative UI explainer switches scenarios without adding practice tasks',
   await expect(second).toHaveAttribute('aria-expanded', 'false');
   await second.click();
   await expect(second).toHaveAttribute('aria-expanded', 'true');
-  await expect(card.getByText(/скачивает логотип/)).toBeHidden();
+  await expect(card.getByText(/скачивает логотип/)).toBeVisible();
   await expect(card.getByText(/Копия ещё свежая/)).toBeVisible();
   await card.evaluate((node) => node.scrollIntoView({ block: 'center' }));
   await card.screenshot({ path: info.outputPath('explainer.png'), scale: 'css' });
   await second.click();
   await expect(card.getByText(/Копия ещё свежая/)).toBeHidden();
   await card.getByRole('button', { name: 'Через час' }).click();
+  await expect(card.getByText(/Срок истёк/)).toBeVisible();
+  await expect(card.getByText(/скачивает логотип/)).toBeVisible();
+  await card.getByRole('button', { name: 'Первый визит' }).click();
+  await expect(card.getByText(/скачивает логотип/)).toBeHidden();
   await expect(card.getByText(/Срок истёк/)).toBeVisible();
   await expect(page.getByText('Mini-task', { exact: true })).toHaveCount(0);
   expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
@@ -3956,19 +3964,29 @@ test('draft canvas wraps long text, undoes edits and keeps wide tables inside th
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   const panel = page.getByTestId('draft-panel');
   await expect(panel).toBeVisible();
-  const input = page.getByLabel('Paragraph text', { exact: true });
-  await expect(input).toHaveValue(body);
+  const canvas = page.getByRole('textbox', { name: 'Document body' });
+  const input = canvas.locator(':scope > p').first();
+  await expect(panel.locator('[contenteditable=true]')).toHaveCount(1);
+  await expect(input).toHaveText(body);
   await expect.poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
   await expect(page.getByTestId('draft-toolbar')).toBeVisible();
   await expect.poll(() => panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   await panel.screenshot({path: info.outputPath('editor.png')});
-  await input.fill('New text');
+  await input.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    (node.parentElement as HTMLElement).focus();
+  });
+  await page.keyboard.insertText('New text');
   await page.getByLabel('Undo', { exact: true }).click();
-  await expect(input).toHaveValue(body);
+  await expect(input).toHaveText(body);
   await page.getByLabel('Redo', { exact: true }).click();
-  await expect(input).toHaveValue('New text');
+  await expect(input).toHaveText('New text');
   await page.getByLabel('Add paragraph', { exact: true }).click();
-  await expect(page.getByLabel('Paragraph text', { exact: true })).toHaveCount(2);
+  await expect(canvas.locator(':scope > p')).toHaveCount(2);
   expect(f.draftCreates).toHaveLength(0);
 });
 
@@ -4123,4 +4141,50 @@ test('draft conflict allows copy, reload, another save and discard without retry
   await expect(panel).toHaveCount(0);
   expect(f.draftPatches).toHaveLength(3);
   expect(f.draftCreates).toHaveLength(0);
+});
+
+test('canvas selection spans paragraphs and Enter exits a list without a blank bullet', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Create a Word document about ancient history');
+  f.addDraft({
+    id: 'draft-selection', title: 'History', format: 'docx',
+    blocks: [{ type: 'paragraph', text: 'Egypt' }, { type: 'paragraph', text: 'Rome' }],
+  });
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const canvas = page.getByRole('textbox', { name: 'Document body' });
+  await canvas.focus();
+  await canvas.evaluate(node => {
+    const ps = node.querySelectorAll('p');
+    window.getSelection()!.setBaseAndExtent(ps[0]!.firstChild!, 0, ps[1]!.firstChild!, 4);
+  });
+  await page.getByLabel('Bulleted list', { exact: true }).click();
+  await expect(canvas.locator('li')).toHaveText(['Egypt', 'Rome']);
+  await canvas.locator('li p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(canvas.locator('li')).toHaveCount(3);
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('Next section');
+  await expect(canvas.locator('li')).toHaveText(['Egypt', 'Rome']);
+  await expect(canvas.locator('ul + p')).toHaveText('Next section');
+  await expect.poll(() => JSON.stringify(f.draftPatches.at(-1))).toContain('Next section');
+});
+
+test('legacy unavailable widgets leave saved text readable', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  const missing = { id: 'widget-0', type: 'unavailable', props: {} };
+  f.setCompletedWidget({ version: 1, blocks: [missing] });
+  await page.goto(`/chat/${chatId}`);
+  await expect(page.getByTestId('chat-thread-scroll').getByText('Synthetic widget')).toBeVisible();
+  f.setCompletedWidget({ version: 1, blocks: [missing, {
+    id: 'markdown-1', type: 'markdown', props: { text: 'Surviving explanation' },
+  }] });
+  await page.reload();
+  await expect(page.getByText('Surviving explanation')).toBeVisible();
+  await expect(page.getByText('Interactive block unavailable.')).toHaveCount(0);
 });

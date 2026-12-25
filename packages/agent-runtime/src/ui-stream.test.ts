@@ -193,3 +193,15 @@ it('normalizes numeric chart points but rejects malformed or unsafe widget data'
   for (const value of ['2', 1e12, null, [{ type: 'read', key: 'missing' }]])
     expect(chart(value)).toEqual([{ kind: 'widget', block: null }]);
 });
+
+it('escapes oversized panel prose and never exposes extra action fields', () => {
+  const read = (extra: object) => {
+    const stream = createUiStream();
+    const props = {title:'History',summary:'Overview',panels:[
+      {label:'One',text:'[open](https://example.org) '+ 'x'.repeat(330), ...extra},
+    ]};
+    return stream.push('<ui>'+JSON.stringify({type:'interactive',props})+'</ui>').concat(stream.finish());
+  };
+  expect(read({})).toMatchObject([{ kind:'text', text:expect.stringContaining('\\[open\\]') }]);
+  expect(read({action:'secret'})).toEqual([{kind:'widget',block:null}]);
+});

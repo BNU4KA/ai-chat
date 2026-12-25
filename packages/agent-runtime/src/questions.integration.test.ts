@@ -508,3 +508,24 @@ it('preserves long streamed prose when the provider stops inside a JSON escape',
   expect(snapshot.assistant_message.status).toBe('partial');
   expect(snapshot.assistant_message.content).toBe(prose);
 });
+
+it.each([true,false])('rejects a placeholder-only reply without a second paid request (schema: %s)', async structured => {
+  const owner = randomUUID();
+  await setupProfile(owner);
+  const chat = await createConversation(owner,{modelId:'synthetic/model',enabledTools:[]});
+  const run = await createMessageRun(owner,chat.id,randomUUID(),{
+    clientMessageId:randomUUID(),text:'Древний Египет',fileIds:[],contextLength:100000,supportsResponseSchema:structured,
+  });
+  const text = structured ? '{"presentation":{"kind":"unknown"},"segments":[]}' : '<ui>{"type":"unknown"}</ui>';
+  const model = scriptedModel([{text},{text:'Unexpected retry'}]);
+  model.supportsResponseSchema=structured;
+  let calls=0;
+  const complete=model.complete;
+  model.complete=async req=>{calls++;return complete(req);};
+  await executeRun(run.body.run.id,deps(model));
+  const snapshot = await getSnapshot(owner,run.body.run.id);
+  expect(calls).toBe(1);
+  expect(snapshot.run).toMatchObject({status:'failed',error_code:'PROVIDER_ERROR'});
+  expect(snapshot.assistant_message.content).toBe('');
+  expect(snapshot.assistant_message.ui).toBeUndefined();
+});

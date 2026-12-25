@@ -116,6 +116,7 @@ export {
 } from './documents.ts';
 export type { DocumentBlock, DocumentContent, DocumentFormat } from './documents.ts';
 export {
+  explainerMarkdown,
   appendUiText,
   appendUiWidget,
   fileTreeRows,
