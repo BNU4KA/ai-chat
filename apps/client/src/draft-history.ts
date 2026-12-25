@@ -3,6 +3,7 @@ import type { DocumentBlock } from '@ai-chat/contracts';
 type Page = { title: string; blocks: DocumentBlock[] };
 export type DraftHistory = { past: Page[]; page: Page; future: Page[] };
 type Action =
+  | { type: 'reload'; page: Page }
   | { type: 'undo' | 'redo' }
   | { type: 'title'; value: string }
   | { type: 'blocks'; update: (blocks: DocumentBlock[]) => DocumentBlock[] };
@@ -10,6 +11,8 @@ type Action =
 export function draftHistory(state: DraftHistory, action: Action): DraftHistory {
   const { past, page, future } = state;
   switch (action.type) {
+    case 'reload':
+      return { past: [], page: action.page, future: [] };
     case 'undo': {
       const previous = past.at(-1);
       return previous ? { past: past.slice(0, -1), page: previous, future: [...future, page] } : state;

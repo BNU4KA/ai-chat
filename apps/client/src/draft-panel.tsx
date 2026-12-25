@@ -13,13 +13,14 @@ import {
 import { PanResponder, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { DocumentBlock } from '@ai-chat/contracts';
-import { api, json } from './api';
+import * as Clipboard from 'expo-clipboard';
+import { documentPlainText, type DocumentBlock } from '@ai-chat/contracts';
+import { api, ApiError, json } from './api';
 import { DraftDocument } from './draft-editor';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
 import type { DocumentDraft } from './types';
-import { Copy, ErrorNotice } from './ui';
+import { Button, Copy, ErrorNotice } from './ui';
 import { DraftControl, DraftIcon } from './draft-controls';
 import { draftHistory } from './draft-history';
 
@@ -230,6 +231,10 @@ function DraftEditor({
   const { title, blocks } = history.page;
   const [state, setState] = useState<SaveState>(draft.status === 'created' ? 'created' : 'saved');
   const [error, setError] = useState<unknown>(null);
+  const conflict = useRef(false);
+  const discarded = useRef(false);
+  const [reloading, setReloading] = useState(false);
+  const [copied, setCopied] = useState(false);
   const versionRef = useRef(draft.version);
   const saved = useRef({ title: draft.title, blocks: JSON.stringify(draft.content.blocks) });
   const pending = useRef(0);
@@ -246,6 +251,7 @@ function DraftEditor({
     const serialized = JSON.stringify(nextBlocks);
     pending.current++;
     chain.current = chain.current.then(async () => {
+      if (conflict.current || discarded.current) return false;
       const body = {
         title: nextTitle.trim(),
         content: { blocks: nextBlocks },
@@ -270,8 +276,7 @@ function DraftEditor({
         void cache.invalidateQueries({ queryKey: ['document-drafts', draft.conversation_id] });
         return true;
       } catch (e) {
-        setError(e);
-        setState('error');
+        recordError(e);
         return false;
       }
     }).finally(() => { pending.current--; });
@@ -279,7 +284,8 @@ function DraftEditor({
   }
 
   useEffect(() => {
-    if (locked || creating) return;
+    setCopied(false);
+    if (locked || creating || conflict.current) return;
     if (!dirty) {
       setState((current) => current === 'unsaved' ? 'saved' : current);
       return;
@@ -300,6 +306,47 @@ function DraftEditor({
         : null;
   });
   useLayoutEffect(() => () => flush.current?.(), []);
+
+  function recordError(e: unknown) {
+    if (e instanceof ApiError && e.code === 'VERSION_CONFLICT') conflict.current = true;
+    setError(e);
+    setState('error');
+  }
+
+  async function copyLocal() {
+    try {
+      await Clipboard.setStringAsync(title + '\n\n' + documentPlainText(blocks));
+      setCopied(true);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  function discard() {
+    discarded.current = true;
+    flush.current = null;
+    void cache.invalidateQueries({ queryKey: ['document-draft', draft.id] });
+    onClose();
+  }
+
+  async function reload() {
+    setReloading(true);
+    try {
+      const latest = await api<DocumentDraft>('/v1/document-drafts/' + draft.id);
+      cache.setQueryData(['document-draft', draft.id], latest);
+      versionRef.current = latest.version;
+      saved.current = { title: latest.title, blocks: JSON.stringify(latest.content.blocks) };
+      dispatch({ type: 'reload', page: { title: latest.title, blocks: latest.content.blocks } });
+      conflict.current = false;
+      setError(null);
+      setState(latest.status === 'created' ? 'created' : 'saved');
+      void cache.invalidateQueries({ queryKey: ['document-drafts', draft.conversation_id] });
+    } catch (e) {
+      setError(e);
+    } finally {
+      setReloading(false);
+    }
+  }
 
   async function close() {
     if ((dirty || pending.current > 0) && !(await save(title, blocks))) return;
@@ -334,8 +381,7 @@ function DraftEditor({
       void cache.invalidateQueries({ queryKey: ['messages', draft.conversation_id] });
       void cache.invalidateQueries({ queryKey: ['document-draft', draft.id] });
     } catch (e) {
-      setError(e);
-      setState('error');
+      recordError(e);
     } finally {
       setCreating(false);
     }
@@ -360,11 +406,11 @@ function DraftEditor({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Create file"
-            disabled={creating || state === 'saving'}
+            disabled={conflict.current || creating || state === 'saving'}
             onPress={() => void createFile()}
             style={({ pressed, hovered }) => [styles.create, {
               backgroundColor: c.accent,
-              opacity: creating || state === 'saving' ? 0.55 : pressed || hovered ? 0.85 : 1,
+              opacity: conflict.current || creating || state === 'saving' ? 0.55 : pressed || hovered ? 0.85 : 1,
             }]}
           >
             <Text style={{ color: c.accentText, fontSize: 14, fontWeight: '600' }}>
@@ -373,14 +419,26 @@ function DraftEditor({
           </Pressable>
         )}
       </View>
-      {error != null && <View style={{ paddingHorizontal: 18 }}><ErrorNotice error={error} /></View>}
+      {error != null && (
+        <View style={{ paddingHorizontal: 18 }}>
+          {conflict.current && <Copy>This draft changed elsewhere. Reload replaces your edits.</Copy>}
+          <ErrorNotice error={error} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            <Button quiet onPress={() => void copyLocal()}>{copied ? 'Copied' : 'Copy local text'}</Button>
+            {conflict.current && (
+              <Button quiet disabled={reloading} onPress={() => void reload()}>Reload draft</Button>
+            )}
+            <Button quiet danger disabled={reloading} onPress={discard}>Close without saving</Button>
+          </View>
+        </View>
+      )}
       <DraftDocument
         title={title}
         onTitle={(value) => dispatch({ type: 'title', value })}
         undo={history.past.length ? () => dispatch({ type: 'undo' }) : undefined}
         redo={history.future.length ? () => dispatch({ type: 'redo' }) : undefined}
         blocks={blocks}
-        locked={locked || creating}
+        locked={locked || creating || reloading}
         onChange={editBlocks}
       />
     </View>

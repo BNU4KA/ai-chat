@@ -279,6 +279,11 @@ async function fixture(
       if (draft && !action && method === 'PATCH') {
         const body = req.postDataJSON();
         draftPatches.push(body);
+        if (req.headers()['if-match'] !== JSON.stringify(String(draft.version)))
+          return route.fulfill({
+            status: 409, json: { error: { code: 'VERSION_CONFLICT', message: 'Draft was updated' } },
+            headers: { 'access-control-allow-origin': 'http://localhost:8092' },
+          });
         Object.assign(draft, {
           title: body.title ?? draft.title,
           content: body.content ?? draft.content,
@@ -432,6 +437,11 @@ async function fixture(
         },
       ];
       if (run) run = { ...run, status: 'completed' };
+    },
+    updateDraftElsewhere(id: string) {
+      const draft = draftStore.get(id)!;
+      draft.title = 'Remote title';
+      draft.version = Number(draft.version) + 1;
     },
     draftPatches,
     draftCreates,
@@ -4077,4 +4087,40 @@ test('image generation replaces thinking lines until the run completes', async (
   }
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
   await expect(preview).toHaveCount(0);
+});
+
+test('draft conflict allows copy, reload, another save and discard without retry', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Create a PDF');
+  f.addDraft({
+    id: 'conflict', title: 'Original', format: 'pdf',
+    blocks: [{ type: 'paragraph', text: 'Synthetic text' }],
+  });
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const panel = page.getByTestId('draft-panel');
+  const title = page.getByLabel('Draft title');
+  await expect(title).toHaveValue('Original');
+  f.updateDraftElsewhere('conflict');
+  await title.fill('Local title');
+  await panel.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(panel.getByText('Draft was updated')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Create file' })).toBeDisabled();
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await panel.getByText('Copy local text').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Local title');
+  await panel.getByText('Reload draft').click();
+  await expect(title).toHaveValue('Remote title');
+  await title.fill('Saved after reload');
+  await expect.poll(() => f.draftPatches.length).toBe(2);
+  await expect(panel.getByText('Saved', { exact: true })).toBeVisible();
+  f.updateDraftElsewhere('conflict');
+  await title.fill('Discard me');
+  await panel.getByText('Close without saving').click();
+  await expect(panel).toHaveCount(0);
+  expect(f.draftPatches).toHaveLength(3);
+  expect(f.draftCreates).toHaveLength(0);
 });

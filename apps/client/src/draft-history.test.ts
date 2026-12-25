@@ -21,3 +21,10 @@ it('bounds history and ignores unchanged titles', () => {
   for (let i = 0; i < 80; i++) state = draftHistory(state, { type: 'title', value: String(i) });
   expect(state.past).toHaveLength(50);
 });
+
+it('resets undo and redo to the remote version after conflict recovery', () => {
+  const local = draftHistory(start, { type: 'title', value: 'Local' });
+  const remote = { title: 'Remote', blocks: [] };
+  const reloaded = draftHistory({ ...local, future: [start.page] }, { type: 'reload', page: remote });
+  expect(reloaded).toEqual({ past: [], page: remote, future: [] });
+});
