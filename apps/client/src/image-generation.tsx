@@ -12,6 +12,17 @@ interface Props {
 }
 
 const size = 560;
+const loopMs = 120_000;
+
+// Share the clock across remounts. Discard long frame gaps instead of
+// fast-forwarding the curtain when a tab wakes or the main thread stalls.
+let lastFrame = 0;
+let elapsed = 0;
+function fogPhase(now: number) {
+  if (lastFrame && now > lastFrame) elapsed = (elapsed + Math.min(now - lastFrame, 50)) % loopMs;
+  lastFrame = Math.max(lastFrame, now);
+  return (elapsed / loopMs) * 2 * Math.PI;
+}
 
 // Only sample the dot colors. The full-resolution image underneath is already
 // decoded and uses the same centered cover crop as this grid.
@@ -57,31 +68,35 @@ function createPainter(gl: WebGLRenderingContext) {
     vec3 surface(vec2 p){
       vec2 q;
       float h,shine,a,z;
-      p=rot(-.69+.14*sin(.42*t))*p;
-      float sweep=.21*sin(.52*t+.65*sin(.37*t));
-      float u=p.x+.065*sin(4.2*p.y+.48*t);
-      float d=p.y-sweep+.13*cos(3.9*u+.58*t)+.036*sin(9.*u-.33*t);
+      // Integer harmonics match position and velocity at both ends of a turn.
+      float slow=sin(2.*t)+.48*sin(3.*t);
+      p=rot(-.69+.14*sin(6.*t)+.08*sin(t))*p;
+      float sweep=.15*sin(7.*t+.65*sin(5.*t))+.06*slow;
+      float u=p.x+.065*sin(4.2*p.y+8.*t);
+      float d=p.y-sweep+.13*cos(3.9*u+9.*t)+.036*sin(9.*u-5.*t);
       // Diffuse the light across one moving curtain.
-      float phase=.48*t+.63*sin(.34*t);
-      float fold=7.*u+phase+.64*sin(3.8*u-.63*t);
+      float phase=8.*t+.63*sin(5.*t);
+      float fold=7.*u+phase+.64*sin(3.8*u-10.*t);
       float depth=.5+.5*cos(fold);
-      float glint=bell(5.*(u-.54*sin(.62*t+.36*sin(.73*t))));
-      d+=.047*sin(fold)+.025*cos(4.9*u-.48*t)+.24*sweep;
+      float glint=bell(5.*(u-.54*sin(9.*t+.36*sin(11.*t))));
+      d+=.047*sin(fold)+.025*cos(4.9*u-8.*t)+.24*sweep;
       float curtain=u+.034*sin(fold)+.055*d*cos(fold);
-      float streaks=.5+.3*cos(36.*curtain+.42*t)+.2*sin(74.*curtain-.51*t);
+      float streaks=.5+.3*cos(36.*curtain+7.*t)+.2*sin(74.*curtain-8.*t);
       float edge=d-.038;
       float tail=bell(edge*mix(2.21-.72*depth,4.8,smoothstep(-.09,.12,edge)));
       float rim=bell(edge*7.);
       shine=rim*(.25+.48*glint+.18*depth);
       a=tail*(.555+.28*depth+.14*streaks)+shine*.22;
       z=.26+.5*depth+.24*rim;
-      q=vec2(curtain+.014*sin(6.*d+.48*t),p.y+.39*d-.023*t+.018*cos(fold));
-      h=4.8*u+4.*d+.52*t+.41*sin(fold)+.33*glint;
+      // The grid must travel an exact number of rows before the phase wraps.
+      float drift=(144./63.)*(t/6.28318530718);
+      q=vec2(curtain+.014*sin(6.*d+8.*t),p.y+.39*d-drift+.018*cos(fold));
+      h=4.8*u+4.*d+8.*t+.41*sin(fold)+.33*glint;
       float haze=bell(2.1*edge);
       a=.58*a+.4*haze;
       shine*=.65;
       float focus=-.87+.85*rim;
-      q.x+=.028*sin(4.*d-.4*t);
+      q.x+=.028*sin(4.*d-6.*t);
       vec2 cell=fract(q*vec2(57.,63.))-.5;
       float r=.185+.095*z+.032*focus;
       float blur=.16-.082*focus;
@@ -93,7 +108,7 @@ function createPainter(gl: WebGLRenderingContext) {
       tint=mix(tint,vec3(.76,.89,1.),.26*shine);
       {
         // Keep a blue cast in shadow, with silver on the lit folds.
-        float sheen=bell(6.*(edge+.085*cos(fold+.35*t)))*(.48+.52*glint);
+        float sheen=bell(6.*(edge+.085*cos(fold+6.*t)))*(.48+.52*glint);
         vec3 steel=mix(tint,vec3(.39,.50,.66),.62);
         vec3 silver=mix(vec3(.71,.76,.83),vec3(.99,.99,1.),sheen);
         tint=mix(steel,silver,smoothstep(.22,.94,a+.23*sheen));
@@ -147,8 +162,8 @@ function createPainter(gl: WebGLRenderingContext) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, samplePhoto(image));
       gl.uniform1i(sampled, 1);
     },
-    draw(seconds: number, amount: number) {
-      gl.uniform1f(time, seconds);
+    draw(phase: number, amount: number) {
+      gl.uniform1f(time, phase);
       gl.uniform1f(progress, amount);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
@@ -164,7 +179,6 @@ function createPainter(gl: WebGLRenderingContext) {
 export default function ImageGeneration({ photoUrl, paused, ready, onRevealed }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const painter = useRef<ReturnType<typeof createPainter>>(null);
-  const start = useRef(0);
   const finish = useRef(onRevealed);
   finish.current = onRevealed;
   useEffect(() => {
@@ -198,12 +212,11 @@ export default function ImageGeneration({ photoUrl, paused, ready, onRevealed }:
     const renderer = painter.current;
     const element = canvas.current!;
     const now = performance.now();
-    if (!start.current) start.current = now;
     let frame = 0;
     function tick(t: number) {
       const amount = ready ? Math.min(1, Math.max(0, (t - now) / 1650)) : 0;
       if (renderer && !renderer.gl.isContextLost()) {
-        renderer.draw((t - start.current) / 1000, amount);
+        renderer.draw(fogPhase(t), amount);
       } else {
         element.style.background =
           'radial-gradient(ellipse at 38% 40%, #ccd4df, #455570 44%, #141519 80%)';

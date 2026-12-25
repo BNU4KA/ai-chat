@@ -4184,11 +4184,28 @@ test('image generation replaces thinking lines through photo decode and reveal',
         const start = performance.now();
         for (let i = 0; i < 45; i++) await new Promise(requestAnimationFrame);
         ctx.drawArrays = draw;
-        return { draws, elapsed: performance.now() - start };
+        const elapsed = performance.now() - start;
+        // Render both sides of the wrap with the actual shader, without waiting two minutes.
+        const phase = ctx.getUniformLocation(ctx.getParameter(ctx.CURRENT_PROGRAM), 't');
+        function pixels(turn: number) {
+          ctx.uniform1f(phase, turn);
+          draw(ctx.TRIANGLES, 0, 3);
+          const data = new Uint8Array(560 * 560 * 4);
+          ctx.readPixels(0, 0, 560, 560, ctx.RGBA, ctx.UNSIGNED_BYTE, data);
+          return data;
+        }
+        const first = pixels(0);
+        const last = pixels(2 * Math.PI);
+        const middle = pixels(Math.PI);
+        const difference = (data: Uint8Array) =>
+          data.reduce((sum, value, i) => sum + Math.abs(value - first[i]!), 0) / data.length;
+        return { draws, elapsed, seam: difference(last), motion: difference(middle) };
       });
       await info.attach('generation-frames', {body: JSON.stringify(frames), contentType:'application/json'});
       console.log('generation frames',frames);
       expect(frames.draws).toBeGreaterThanOrEqual(44);
+      expect(frames.seam).toBeLessThan(0.1);
+      expect(frames.motion).toBeGreaterThan(5);
     }
     await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('image-preview.png') });

@@ -3265,3 +3265,14 @@ model calls, schema migration or deployment.
 - Replaced the generated image cover with the selected WebGL silver fog. A 54 by 54 sample of the decoded photo colors the dots before the 1.65 s reveal exposes the original underneath. Without pixel access, the dots reveal the photo via transparency. Without WebGL, a gradient fades out. Reduced motion skips the transition. Preview controls and synthetic data stay outside the release.
 - Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (262), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 on isolated PostgreSQL, stopped), `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|photo attachment opens|a user attaches a photo|first send keeps' --workers=2 --fully-parallel --output=/tmp/silverClient-pw` (8 synthetic desktop/mobile Chrome cases) and `git diff --check`. Inspected the silver cover and sampled landscape reveal. Desktop rendered 45 draws in 45 animation callbacks over 764 ms.
 - Owner requested push and deployment. Master and the public revision matched 1c3a6a4 before release. No new configuration, runtime or schema changes. Verify publication and public health in the release report. Next T13 — check on physical devices. No live model calls.
+
+### T13 — Continuous silver fog on long runs
+
+- The previous shader had a prominent roughly 12-second sweep and no explicit short timer. Made the full motion periodic over 120 seconds with matching angular velocities and an integer dot-grid drift. A shared phase survives web component remounts and caps stalls at 50 ms. The 1.65-second photo reveal remains independent.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (262), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|photo attachment opens|a user attaches a photo|first send keeps' --workers=2 --fully-parallel --output=/tmp/seam-pw` (8 synthetic Chrome cases). Desktop measured 45 draws in 45 frames. Direct shader comparison at the two loop endpoints yielded mean absolute channel difference 0.00095 out of 255 versus 30.45 halfway through.
+- Local Expo web export passed. No live model calls or production deployment. Next T13 — physical device motion checks.
+
+### T14 — Continuous silver fog web release
+
+- Owner authorized the master push and web deployment of the tested T13 changes above. Remote master and public revision both matched 632d499 before publication. Database and queue readiness returned ok. No new configuration, runtime or schema changes.
+- Verify CI, Deploy web, the public revision and the served shader in the release report. Next T13 — physical device motion checks.
