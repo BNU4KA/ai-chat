@@ -30,6 +30,7 @@ For conflicting details between documents, resolve the inconsistency before impl
 - Preserve unrelated changes and local Git identity. Do not change global Git configuration or use work accounts.
 - Do not create paid resources, deploy services, change repository visibility, add a license, or submit store builds without owner authorization.
 - Commit and push only when requested by the owner or the active task. Repository existence is not permission to deploy.
+- Before pushing to `master` or deploying to the VPS, follow the [agent deployment guide](docs/AGENT_DEPLOY.md) to choose between web-only and full runtime releases and verify the deployment.
 
 ## Verification and reporting
 
