@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ModalPanel } from './modal-panel';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from './locale-ui';
 import { useTheme } from './theme';
 import { Field } from './ui';
@@ -63,8 +64,6 @@ export function TimezonePickerModal({
   const { colors: c, isDark } = useTheme();
   const [query, setQuery] = useState('');
   const [bodyReady, setBodyReady] = useState(false);
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(12)).current;
   const zones = useMemo(() => allZones(), []);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -76,119 +75,80 @@ export function TimezonePickerModal({
     if (!visible) {
       setQuery('');
       setBodyReady(false);
-      opacity.setValue(0);
-      translateY.setValue(12);
       return;
     }
-    setBodyReady(false);
-    opacity.setValue(0);
-    translateY.setValue(12);
-    Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 200,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: 220,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
     const t = setTimeout(() => setBodyReady(true), 120);
     return () => clearTimeout(t);
-  }, [visible, opacity, translateY]);
+  }, [visible]);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Close timezone picker"
-        onPress={onClose}
-        style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]}
-      />
-      <Animated.View
-        style={{
-          position: 'absolute',
-          left: 16,
-          right: 16,
-          top: '18%',
-          maxHeight: '64%',
-          borderRadius: 16,
-          backgroundColor: c.raised,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: c.border,
-          overflow: 'hidden',
-          padding: 14,
-          gap: 10,
-          opacity,
-          transform: [{ translateY }],
-        }}
-      >
-        <Text style={{ fontSize: 16, fontWeight: '600', color: c.text }}>Calendar timezone</Text>
-        {bodyReady ? (
-          <>
-            <Field
-              accessibilityLabel="Search timezones"
-              placeholder="Search timezones"
-              value={query}
-              onChangeText={setQuery}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <ScrollView keyboardShouldPersistTaps="handled">
-              {filtered.map((zone) => {
-                const selected = zone === value;
-                return (
-                  <Pressable
-                    key={zone}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      onSelect(zone);
-                      onClose();
-                    }}
-                    style={({ pressed }) => ({
-                      paddingVertical: 12,
-                      paddingHorizontal: 10,
-                      borderRadius: 10,
-                      backgroundColor: selected
-                        ? c.selected
-                        : pressed
-                          ? c.hover
-                          : 'transparent',
-                    })}
+    <ModalPanel
+      visible={visible}
+      close={onClose}
+      testID="timezone-modal"
+      tall
+      desktopStyle={{ height: 540 }}
+      closeLabel="Close timezone picker"
+      padding={16}
+      gap={10}
+    >
+      <Text style={{ fontSize: 16, fontWeight: '600', color: c.text }}>Calendar timezone</Text>
+      {bodyReady ? (
+        <>
+          <Field
+            accessibilityLabel="Search timezones"
+            placeholder="Search timezones"
+            value={query}
+            onChangeText={setQuery}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <ScrollView keyboardShouldPersistTaps="handled">
+            {filtered.map((zone) => {
+              const selected = zone === value;
+              return (
+                <Pressable
+                  key={zone}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    onSelect(zone);
+                    onClose();
+                  }}
+                  style={({ pressed }) => ({
+                    paddingVertical: 12,
+                    paddingHorizontal: 10,
+                    borderRadius: 10,
+                    backgroundColor: selected ? c.selected : pressed ? c.hover : 'transparent',
+                  })}
+                >
+                  <Text
+                    style={{ fontSize: 14, color: c.text, fontWeight: selected ? '600' : '400' }}
                   >
-                    <Text
-                      style={{ fontSize: 14, color: c.text, fontWeight: selected ? '600' : '400' }}
-                    >
-                      {zone}
-                      {zone === deviceZone() ? ' · Device' : ''}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </>
-        ) : (
-          <View style={{ gap: 10, paddingVertical: 8 }}>
-            {[0.7, 0.95, 0.85, 0.9, 0.65].map((w, i) => (
-              <View
-                key={i}
-                testID="timezone-skeleton-line"
-                style={{
-                  height: 14,
-                  width: `${w * 100}%`,
-                  borderRadius: 7,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(13,13,13,0.08)',
-                }}
-              />
-            ))}
-          </View>
-        )}
-      </Animated.View>
-    </Modal>
+                    {zone}
+                    {zone === deviceZone() ? ' · Device' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </>
+      ) : (
+        <View style={{ gap: 10, paddingVertical: 8 }}>
+          {[0.7, 0.95, 0.85, 0.9, 0.65].map((w, i) => (
+            <View
+              key={i}
+              testID="timezone-skeleton-line"
+              style={{
+                height: 14,
+                width: `${w * 100}%`,
+                borderRadius: 7,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(13,13,13,0.08)',
+              }}
+            />
+          ))}
+        </View>
+      )}
+    </ModalPanel>
   );
 }

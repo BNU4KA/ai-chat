@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { transferDraft } from './draft-transfer';
 import { useEffect, useState } from 'react';
 import { Platform, ScrollView, Share, View, useWindowDimensions } from 'react-native';
@@ -15,7 +16,7 @@ import {
 import { api, apiEnvelope, authorizedFetch, json } from './api';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
-import { Button, Copy, ErrorNotice, Field, Panel, Choice, TabBar } from './ui';
+import { Button, Copy, ErrorNotice, Field, Panel, Choice } from './ui';
 import { Pressable, Text } from './locale-ui';
 import { Markdown } from './markdown';
 import { useModels, useCredential, useProfile, useCapabilities } from './queries';
@@ -25,10 +26,19 @@ import { ConversationDrawer } from './conversation-drawer';
 import { ChatGptIcon } from './chatgpt-icons';
 import { usePinnedChats } from './pinned-chats';
 import { SearchModal } from './search-modal';
+import { EmptySection, SectionAction, SectionItem, SectionFormHeader } from './workspace-section';
 import { SettingsModal } from './settings-modal';
 import type { Conversation } from './types';
 export type Project = z.infer<typeof projectSchema>;
 export type Document = z.infer<typeof documentSchema>;
+const headerControl = {
+  width: 36,
+  height: 36,
+  borderRadius: 18,
+  alignItems: 'center',
+  justifyContent: 'center',
+} as const;
+
 export type Schedule = z.infer<typeof scheduleSchema>;
 export function useProjects() {
   return useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/v1/projects') });
@@ -203,6 +213,7 @@ export function DocumentEditor({
   );
 }
 export default function WorkspacePage() {
+  const inset = useSafeAreaInsets();
   const params = useLocalSearchParams<{ document?: string; tab?: string }>();
   const router = useRouter(),
     cache = useQueryClient(),
@@ -295,6 +306,7 @@ export default function WorkspacePage() {
     [model, setModel] = useState(''),
     [tools, setTools] = useState<string[]>([]),
     [scheduleProject, setScheduleProject] = useState<string | null>(null);
+  const [creating, setCreating] = useState<'projects' | 'documents' | 'schedules' | null>(null);
   const [historyId, setHistoryId] = useState('');
   const scheduleHistory = useQuery({
     queryKey: ['schedule-history', historyId],
@@ -351,6 +363,22 @@ export default function WorkspacePage() {
     tab === 'notifications'
       ? 'notices'
       : (tab as 'projects' | 'documents' | 'schedules' | 'search');
+  const newProject = {
+    label: 'New project',
+    onPress: () => {
+      setProject(null);
+      setName('');
+      setMemory('');
+      setShareChat('');
+      setCreating('projects');
+    },
+  };
+  const newDocument = { label: 'New document', onPress: () => setCreating('documents') };
+  const newSchedule = { label: 'New scheduled task', onPress: () => setCreating('schedules') };
+  const cancelCreation = () => {
+    setCreating(null);
+    setError(null);
+  };
   const sidebar = (mobile = false) => (
     <ConversationSidebar
       mobile={mobile}
@@ -420,7 +448,8 @@ export default function WorkspacePage() {
       <View style={{ flex: 1, minWidth: 0 }}>
         <View
           style={{
-            height: 52,
+            height: 52 + inset.top,
+            paddingTop: inset.top,
             paddingHorizontal: wide ? 20 : 12,
             flexDirection: 'row',
             alignItems: 'center',
@@ -428,583 +457,692 @@ export default function WorkspacePage() {
             backgroundColor: c.background,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            {!wide && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open conversation history"
-                onPress={() => setDrawer(true)}
-                style={({ hovered }) => ({
-                  width: 36,
-                  height: 36,
-                  borderRadius: 8,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: hovered ? c.hover : 'transparent',
-                })}
-              >
-                <ChatGptIcon name="sidebarHidden" size={18} color={c.muted} />
-              </Pressable>
-            )}
-            <Text style={{ fontSize: 17, fontWeight: '600', color: c.text }}>
-              {language === 'ru' ? 'Рабочее пространство' : 'Workspace'}
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Button secondary quiet label="Back to conversations" onPress={() => router.replace('/')}>
+          {!wide && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open conversation history"
+              hitSlop={5}
+              onPress={() => setDrawer(true)}
+              style={({ hovered, pressed }) => ({
+                ...headerControl,
+                backgroundColor: hovered || pressed ? c.hover : c.control,
+              })}
+            >
+              <ChatGptIcon name="sidebarHidden" size={18} color={c.text} />
+            </Pressable>
+          )}
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              textAlign: wide ? 'left' : 'center',
+              paddingHorizontal: wide ? 0 : 10,
+              fontSize: 17,
+              fontWeight: '600',
+              color: c.text,
+            }}
+          >
+            {{
+              projects: 'Projects',
+              documents: 'Library',
+              search: 'Search messages',
+              schedules: 'Scheduled tasks',
+              notifications: 'Notifications',
+            }[tab] ?? 'Projects'}
+          </Text>
+          {wide ? (
+            <Button
+              secondary
+              quiet
+              label="Back to conversations"
+              onPress={() => router.replace('/')}
+            >
               ← Back
             </Button>
-          </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to conversations"
+              hitSlop={5}
+              onPress={() => router.replace('/')}
+              style={({ hovered, pressed }) => ({
+                ...headerControl,
+                backgroundColor: hovered || pressed ? c.hover : c.control,
+              })}
+            >
+              <ChatGptIcon name="close" size={18} color={c.text} />
+            </Pressable>
+          )}
         </View>
 
         <ScrollView
+          key={tab}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
           style={{ flex: 1 }}
           contentContainerStyle={{
             width: '100%',
             maxWidth: 780,
+            flexGrow: 1,
             alignSelf: 'center',
             paddingHorizontal: wide ? 24 : 16,
             paddingTop: 8,
-            paddingBottom: 60,
+            paddingBottom: Math.max(60, inset.bottom + 16),
             gap: 18,
           }}
         >
-          <TabBar
-            label="Workspace sections"
-            value={tab}
-            onChange={setTab}
-            items={[
-              { value: 'projects', label: 'Projects' },
-              { value: 'documents', label: 'Documents' },
-              { value: 'search', label: 'Search messages' },
-              { value: 'schedules', label: 'Scheduled tasks' },
-              { value: 'notifications', label: 'Notifications' },
-            ]}
-          />
-      <ErrorNotice error={error ?? projects.error ?? documents.error ?? sourceDocument.error} />
-      {tab === 'projects' && (
-        <>
-          <Copy>
-            Keep goals, decisions and shared files together. Chats use project memory only after you
-            attach them to that project.
-          </Copy>
-          <Button
-            secondary
-            onPress={() => {
-              setProject(null);
-              setName('');
-              setMemory('');
-            }}
-          >
-            New project
-          </Button>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {projects.data?.map((p) => (
-              <Choice
-                key={p.id}
-                selected={p.id === project?.id}
-                onPress={() => {
-                  setProject(p);
-                  setName(p.name);
-                  setMemory(p.memory);
-                  setShareChat('');
-                }}
-              >
-                {p.name}
-              </Choice>
-            ))}
-          </View>
-          <Panel>
-            <Field
-              accessibilityLabel="Project name"
-              placeholder="Project name"
-              value={name}
-              onChangeText={setName}
-            />
-            <Field
-              accessibilityLabel="Project memory"
-              placeholder="Goals, constraints, decisions and open questions"
-              multiline
-              value={memory}
-              onChangeText={setMemory}
-              style={{ minHeight: 180, textAlignVertical: 'top' }}
-            />
-            <Button
-              disabled={busy || !name.trim()}
-              onPress={() =>
-                void act(async () => {
-                  const p = await api<Project>(
-                    project ? `/v1/projects/${project.id}` : '/v1/projects',
-                    json(project ? 'PATCH' : 'POST', { name, memory }, project?.version),
-                  );
-                  setProject(p);
-                  await cache.invalidateQueries({ queryKey: ['projects'] });
-                })
-              }
-            >
-              Save project
-            </Button>
-            {project && (
-              <>
-                <Button
-                  secondary
-                  onPress={() => router.push({ pathname: '/', params: { project: project.id } })}
-                >
-                  New chat in project
-                </Button>
-                <Button
-                  danger
-                  disabled={busy}
-                  onPress={() =>
-                    void act(async () => {
-                      await api(
-                        `/v1/projects/${project.id}`,
-                        json('DELETE', undefined, project.version),
-                      );
-                      setProject(null);
-                      setName('');
-                      setMemory('');
-                      await cache.invalidateQueries({ queryKey: ['projects'] });
-                    })
-                  }
-                >
-                  Remove project, keep chats and documents
-                </Button>
-              </>
-            )}
-          </Panel>
-          {project && (
-            <Panel>
-              <Copy>Explicitly shared files</Copy>
-              <Copy small muted>
-                Removing a share stops future project reads. Deleting the original file or chat also
-                revokes access. Photos must be attached to the chat for visual analysis.
-              </Copy>
-              {shares.data?.map((f) => (
-                <View key={f.id}>
-                  <Copy translate={false}>{f.filename}</Copy>
-                  <Button
-                    secondary
-                    onPress={() =>
-                      void act(async () => {
-                        await api(
-                          `/v1/projects/${project.id}/files`,
-                          json('POST', { file_id: f.id, remove: true }),
-                        );
-                        await shares.refetch();
-                      })
-                    }
-                  >
-                    Remove share
-                  </Button>
-                </View>
-              ))}
-              <Copy small>Choose the original chat</Copy>
-              {chats.data?.map((c) => (
-                <Button
-                  key={c.id}
-                  secondary={shareChat !== c.id}
-                  onPress={() => setShareChat(c.id)}
-                >
-                  {c.title}
-                </Button>
-              ))}
-              {chatFiles.data
-                ?.filter((f) => f.status === 'ready')
-                .map((f) => (
-                  <Button
-                    key={f.id}
-                    secondary
-                    disabled={busy || shares.data?.some((s) => s.id === f.id)}
-                    onPress={() =>
-                      void act(async () => {
-                        await api(
-                          `/v1/projects/${project.id}/files`,
-                          json('POST', { file_id: f.id }),
-                        );
-                        await shares.refetch();
-                      })
-                    }
-                  >
-                    Share {f.filename}
-                  </Button>
-                ))}
-            </Panel>
-          )}
-        </>
-      )}
-      {tab === 'documents' && (
-        <>
-          <Panel>
-            <Field
-              accessibilityLabel="New document title"
-              placeholder="Document title"
-              value={docTitle}
-              onChangeText={setDocTitle}
-            />
-            <Button
-              disabled={busy || !docTitle.trim()}
-              onPress={() =>
-                void act(async () => {
-                  setDoc(
-                    await api<Document>(
-                      '/v1/documents',
-                      json('POST', {
-                        title: docTitle,
-                        content: '',
-                        project_id: project?.id ?? null,
-                      }),
-                    ),
-                  );
-                  setDocTitle('');
-                  await cache.invalidateQueries({ queryKey: ['documents'] });
-                })
-              }
-            >
-              Create document
-            </Button>
-          </Panel>
-          {documents.data?.map((d) => (
-            <Button key={d.id} secondary onPress={() => setDoc(d)}>
-              {d.title} · v{d.version}
-            </Button>
-          ))}
-          {doc && (
+          <ErrorNotice error={error ?? projects.error ?? documents.error ?? sourceDocument.error} />
+          {tab === 'projects' && (
             <>
-              <DocumentEditor
-                key={doc.id}
-                document={doc}
-                onSaved={setDoc}
-                onRefine={(draft) => {
-                  if (profile.data?.id) transferDraft(profile.data.id, 'home', draft);
-                  router.push('/');
-                }}
-              />
-              <Button
-                danger
-                disabled={busy}
-                onPress={() =>
-                  void act(async () => {
-                    await api(`/v1/documents/${doc.id}`, json('DELETE', undefined, doc.version));
-                    setDoc(null);
-                    await cache.invalidateQueries({ queryKey: ['documents'] });
-                  })
-                }
-              >
-                Delete document and versions
-              </Button>
+              {creating !== 'projects' &&
+                projects.isSuccess &&
+                (projects.data.length === 0 && !project ? (
+                  <EmptySection
+                    testID="projects-empty"
+                    icon="projects"
+                    title="No projects yet"
+                    description="Keep related chats, files and decisions together in a project."
+                    action={newProject}
+                  />
+                ) : (
+                  <>
+                    <SectionAction {...newProject} />
+                    <View style={{ gap: 8 }}>
+                      {projects.data.map((p) => (
+                        <SectionItem
+                          icon="projects"
+                          key={p.id}
+                          title={p.name}
+                          detail={p.memory}
+                          selected={p.id === project?.id}
+                          onPress={() => {
+                            setProject(p);
+                            setName(p.name);
+                            setMemory(p.memory);
+                            setShareChat('');
+                          }}
+                        />
+                      ))}
+                    </View>
+                  </>
+                ))}
+              {(creating === 'projects' || project) && (
+                <Panel>
+                  <SectionFormHeader
+                    title={project?.name ?? 'New project'}
+                    busy={busy}
+                    cancel={project ? undefined : cancelCreation}
+                  />
+                  <Copy small muted>
+                    Keep goals, decisions and shared files together. Chats use project memory only
+                    after you attach them to that project.
+                  </Copy>
+                  <Field
+                    accessibilityLabel="Project name"
+                    placeholder="Project name"
+                    value={name}
+                    onChangeText={setName}
+                  />
+                  <Field
+                    accessibilityLabel="Project memory"
+                    placeholder="Goals, constraints, decisions and open questions"
+                    multiline
+                    value={memory}
+                    onChangeText={setMemory}
+                    style={{ minHeight: 180, textAlignVertical: 'top' }}
+                  />
+                  <Button
+                    disabled={busy || !name.trim()}
+                    onPress={() =>
+                      void act(async () => {
+                        const p = await api<Project>(
+                          project ? `/v1/projects/${project.id}` : '/v1/projects',
+                          json(project ? 'PATCH' : 'POST', { name, memory }, project?.version),
+                        );
+                        setProject(p);
+                        setCreating(null);
+                        await cache.invalidateQueries({ queryKey: ['projects'] });
+                      })
+                    }
+                  >
+                    Save project
+                  </Button>
+                  {project && (
+                    <>
+                      <Button
+                        secondary
+                        onPress={() =>
+                          router.push({ pathname: '/', params: { project: project.id } })
+                        }
+                      >
+                        New chat in project
+                      </Button>
+                      <Button
+                        danger
+                        disabled={busy}
+                        onPress={() =>
+                          void act(async () => {
+                            await api(
+                              `/v1/projects/${project.id}`,
+                              json('DELETE', undefined, project.version),
+                            );
+                            setProject(null);
+                            setName('');
+                            setMemory('');
+                            await cache.invalidateQueries({ queryKey: ['projects'] });
+                          })
+                        }
+                      >
+                        Remove project, keep chats and documents
+                      </Button>
+                    </>
+                  )}
+                </Panel>
+              )}
+              {project && (
+                <Panel>
+                  <Copy>Explicitly shared files</Copy>
+                  <Copy small muted>
+                    Removing a share stops future project reads. Deleting the original file or chat
+                    also revokes access. Photos must be attached to the chat for visual analysis.
+                  </Copy>
+                  {shares.data?.map((f) => (
+                    <View key={f.id}>
+                      <Copy translate={false}>{f.filename}</Copy>
+                      <Button
+                        secondary
+                        onPress={() =>
+                          void act(async () => {
+                            await api(
+                              `/v1/projects/${project.id}/files`,
+                              json('POST', { file_id: f.id, remove: true }),
+                            );
+                            await shares.refetch();
+                          })
+                        }
+                      >
+                        Remove share
+                      </Button>
+                    </View>
+                  ))}
+                  <Copy small>Choose the original chat</Copy>
+                  {chats.data?.map((c) => (
+                    <Button
+                      key={c.id}
+                      secondary={shareChat !== c.id}
+                      onPress={() => setShareChat(c.id)}
+                    >
+                      {c.title}
+                    </Button>
+                  ))}
+                  {chatFiles.data
+                    ?.filter((f) => f.status === 'ready')
+                    .map((f) => (
+                      <Button
+                        key={f.id}
+                        secondary
+                        disabled={busy || shares.data?.some((s) => s.id === f.id)}
+                        onPress={() =>
+                          void act(async () => {
+                            await api(
+                              `/v1/projects/${project.id}/files`,
+                              json('POST', { file_id: f.id }),
+                            );
+                            await shares.refetch();
+                          })
+                        }
+                      >
+                        Share {f.filename}
+                      </Button>
+                    ))}
+                </Panel>
+              )}
             </>
           )}
-        </>
-      )}
-      {tab === 'search' && (
-        <>
-          <Field
-            accessibilityLabel="Search message content"
-            placeholder="Search all message text"
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={() => {
-              setSearch(query.trim());
-              setOffset(0);
-            }}
-          />
-          <Button
-            disabled={!query.trim()}
-            onPress={() => {
-              setSearch(query.trim());
-              setOffset(0);
-            }}
-          >
-            Search messages
-          </Button>
-          <ErrorNotice error={results.error} />
-          {results.data?.map((r) => (
-            <Panel key={r.id}>
-              <Copy>{r.title}</Copy>
-              <Copy translate={false}>{r.snippet}</Copy>
-              <Button
-                secondary
-                onPress={() =>
-                  router.push({
-                    pathname: '/chat/[id]',
-                    params: { id: r.conversation_id, message: r.id },
-                  })
-                }
-              >
-                Open matching message
-              </Button>
-            </Panel>
-          ))}
-          {results.data?.length === 0 && <Copy>No matching messages.</Copy>}
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {offset > 0 && (
-              <Button secondary onPress={() => setOffset(Math.max(0, offset - 30))}>
-                Previous results
-              </Button>
-            )}
-            {results.data?.length === 30 && (
-              <Button secondary onPress={() => setOffset(offset + 30)}>
-                More results
-              </Button>
-            )}
-          </View>
-        </>
-      )}
-      {tab === 'schedules' && (
-        <>
-          <Copy>
-            Runs continue on the server. Results and confirmation requests appear in Notifications.
-            External actions still need your approval.
-          </Copy>
-          <Panel>
-            <Field
-              accessibilityLabel="Scheduled task title"
-              placeholder="Task title"
-              value={scheduleTitle}
-              onChangeText={setScheduleTitle}
-            />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {Object.entries(workflowPrompts).map(([key, value]) => (
-                <Button key={key} secondary onPress={() => setPrompt(value)}>
-                  {
-                    {
-                      meeting: 'Prepare for a meeting',
-                      research: 'Compare and research',
-                      day: 'Plan my day',
-                      weekly: 'Weekly review',
-                    }[key]
-                  }
-                </Button>
-              ))}
-            </View>
-            <Field
-              accessibilityLabel="Scheduled task instruction"
-              placeholder="What should the assistant do?"
-              multiline
-              value={prompt}
-              onChangeText={setPrompt}
-              style={{ minHeight: 120 }}
-            />
-            <Field
-              accessibilityLabel="Schedule local time"
-              placeholder="HH:MM"
-              value={time}
-              onChangeText={setTime}
-            />
-            <Field
-              accessibilityLabel="Schedule timezone"
-              placeholder="Time zone, e.g. Europe/Warsaw"
-              value={timezone}
-              onChangeText={setTimezone}
-            />
-            <Copy small>Repeat</Copy>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {[
-                'Daily',
-                'Sunday',
-                'Monday',
-                'Tuesday',
-                'Wednesday',
-                'Thursday',
-                'Friday',
-                'Saturday',
-              ].map((label, index) => (
-                <Choice
-                  key={label}
-                  selected={weekday === (index === 0 ? '' : String(index - 1))}
-                  onPress={() => setWeekday(index === 0 ? '' : String(index - 1))}
-                >
-                  {label}
-                </Choice>
-              ))}
-            </View>
-            <Field
-              accessibilityLabel="Budget per scheduled run"
-              placeholder="Maximum estimated USD per run"
-              value={budget}
-              onChangeText={setBudget}
-              keyboardType="decimal-pad"
-            />
-            <Copy small>Model (explicit choice)</Copy>
-            <Button secondary label="Choose scheduled model" onPress={() => setModelDialog(true)}>
-              {models.data?.find((m) => m.id === model)?.name ?? 'Choose model'}
-            </Button>
-            <ErrorNotice error={models.error} />
-            <Dialog title="Choose model" visible={modelDialog} close={() => setModelDialog(false)}>
+          {tab === 'documents' && (
+            <>
+              {creating === 'documents' ? (
+                <Panel>
+                  <SectionFormHeader title="New document" cancel={cancelCreation} busy={busy} />
+                  <Field
+                    accessibilityLabel="New document title"
+                    placeholder="Document title"
+                    value={docTitle}
+                    onChangeText={setDocTitle}
+                  />
+                  <Button
+                    disabled={busy || !docTitle.trim()}
+                    onPress={() =>
+                      void act(async () => {
+                        setDoc(
+                          await api<Document>(
+                            '/v1/documents',
+                            json('POST', {
+                              title: docTitle,
+                              content: '',
+                              project_id: project?.id ?? null,
+                            }),
+                          ),
+                        );
+                        setDocTitle('');
+                        setCreating(null);
+                        await cache.invalidateQueries({ queryKey: ['documents'] });
+                      })
+                    }
+                  >
+                    Create document
+                  </Button>
+                </Panel>
+              ) : (
+                documents.isSuccess &&
+                (documents.data.length === 0 && !doc ? (
+                  <EmptySection
+                    testID="documents-empty"
+                    icon="library"
+                    title="Your library is empty"
+                    description="Create a document or save a response from a chat to find it here."
+                    action={newDocument}
+                  />
+                ) : (
+                  <>
+                    <SectionAction {...newDocument} />
+                    <View style={{ gap: 8 }}>
+                      {documents.data.map((d) => (
+                        <SectionItem
+                          key={d.id}
+                          icon="library"
+                          title={d.title}
+                          detail={'v' + d.version}
+                          selected={doc?.id === d.id}
+                          onPress={() => setDoc(d)}
+                        />
+                      ))}
+                    </View>
+                  </>
+                ))
+              )}
+              {doc && (
+                <>
+                  <DocumentEditor
+                    key={doc.id}
+                    document={doc}
+                    onSaved={setDoc}
+                    onRefine={(draft) => {
+                      if (profile.data?.id) transferDraft(profile.data.id, 'home', draft);
+                      router.push('/');
+                    }}
+                  />
+                  <Button
+                    danger
+                    disabled={busy}
+                    onPress={() =>
+                      void act(async () => {
+                        await api(
+                          `/v1/documents/${doc.id}`,
+                          json('DELETE', undefined, doc.version),
+                        );
+                        setDoc(null);
+                        await cache.invalidateQueries({ queryKey: ['documents'] });
+                      })
+                    }
+                  >
+                    Delete document and versions
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+          {tab === 'search' && (
+            <>
               <Field
-                accessibilityLabel="Search models"
-                placeholder="Search models"
-                value={modelSearch}
-                onChangeText={setModelSearch}
-              />
-              <ModelList
-                models={(models.data ?? []).filter((m) =>
-                  (m.name + ' ' + m.id).toLowerCase().includes(modelSearch.toLowerCase()),
-                )}
-                selected={model || null}
-                onSelect={(m) => {
-                  setModel(m.id);
-                  setModelDialog(false);
+                accessibilityLabel="Search message content"
+                placeholder="Search all message text"
+                value={query}
+                onChangeText={setQuery}
+                onSubmitEditing={() => {
+                  setSearch(query.trim());
+                  setOffset(0);
                 }}
               />
-            </Dialog>
-            <Copy small>Tools</Copy>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {['web', 'files', 'gmail', 'calendar'].map((g) => (
-                <Choice
-                  key={g}
-                  disabled={caps.data?.tools[g as keyof typeof caps.data.tools] !== 'available'}
-                  selected={tools.includes(g)}
-                  onPress={() =>
-                    setTools(tools.includes(g) ? tools.filter((v) => v !== g) : [...tools, g])
-                  }
-                >
-                  {
-                    {
-                      web: 'Web research',
-                      files: 'Photos & files',
-                      gmail: 'Gmail',
-                      calendar: 'Google Calendar',
-                    }[g]
-                  }
-                </Choice>
-              ))}
-            </View>
-            <Copy small>Project</Copy>
-            <Choice selected={!scheduleProject} onPress={() => setScheduleProject(null)}>
-              No project
-            </Choice>
-            {projects.data?.map((p) => (
-              <Choice
-                key={p.id}
-                selected={scheduleProject === p.id}
-                onPress={() => setScheduleProject(p.id)}
-              >
-                {p.name}
-              </Choice>
-            ))}
-            <Button
-              disabled={busy || !model || !prompt.trim() || !scheduleTitle.trim()}
-              onPress={() =>
-                void act(async () => {
-                  await api(
-                    '/v1/schedules',
-                    json('POST', {
-                      title: scheduleTitle,
-                      prompt,
-                      model_id: model,
-                      enabled_tools: tools,
-                      project_id: scheduleProject,
-                      timezone,
-                      local_time: time,
-                      weekday: weekday === '' ? null : Number(weekday),
-                      budget_usd: budget,
-                    }),
-                  );
-                  setScheduleTitle('');
-                  setPrompt('');
-                  await schedules.refetch();
-                })
-              }
-            >
-              Create scheduled task
-            </Button>
-            <Copy small muted>
-              Daily or weekly. A missed period is coalesced into one run. The budget guards
-              estimated model submissions; provider billing may differ.
-            </Copy>
-          </Panel>
-          <ErrorNotice error={schedules.error} />
-          {schedules.data?.map((s) => (
-            <Panel key={s.id}>
-              <Copy>
-                {s.title} ·{' '}
-                {s.paused
-                  ? 'Paused'
-                  : new Date(s.next_at).toLocaleString(language === 'ru' ? 'ru-RU' : 'en-US', {
-                      timeZone: s.timezone,
-                    })}
-              </Copy>
-              <Copy small>
-                {s.timezone} · {s.local_time} · ${s.budget_usd}/run
-              </Copy>
-              {s.last_error && <Copy>{s.last_error}</Copy>}
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Button
-                  secondary
-                  disabled={busy}
-                  onPress={() =>
-                    void act(async () => {
-                      await api(
-                        `/v1/schedules/${s.id}`,
-                        json('PATCH', { paused: !s.paused }, s.version),
-                      );
-                      await schedules.refetch();
-                    })
-                  }
-                >
-                  {s.paused ? 'Resume' : 'Pause'}
-                </Button>
-                <Button secondary onPress={() => setHistoryId(historyId === s.id ? '' : s.id)}>
-                  Run history
-                </Button>
-                <Button
-                  danger
-                  disabled={busy}
-                  onPress={() =>
-                    void act(async () => {
-                      await api(`/v1/schedules/${s.id}`, json('DELETE', undefined, s.version));
-                      await schedules.refetch();
-                    })
-                  }
-                >
-                  Delete schedule
-                </Button>
-              </View>
-              {historyId === s.id &&
-                scheduleHistory.data?.map((h) => (
-                  <View key={h.id}>
-                    <Copy small>
-                      {h.due_at} · {h.status} {h.error_code ?? ''}
-                    </Copy>
-                    {h.conversation_id && (
-                      <Button secondary onPress={() => router.push(`/chat/${h.conversation_id}`)}>
-                        Open task
-                      </Button>
-                    )}
-                  </View>
-                ))}
-            </Panel>
-          ))}
-        </>
-      )}
-      {tab === 'notifications' && (
-        <>
-          <ErrorNotice error={notices.error} />
-          {notices.data?.length === 0 && <Copy>No notifications yet.</Copy>}
-          {notices.data?.map((n) => (
-            <Panel key={n.id}>
-              <Copy>
-                {n.read_at ? '' : '● '}
-                {n.title}
-              </Copy>
               <Button
-                secondary
-                onPress={() =>
-                  void act(async () => {
-                    await api(`/v1/notices/${n.id}/read`, json('POST', {}));
-                    await notices.refetch();
-                    if (n.conversation_id) router.push(`/chat/${n.conversation_id}`);
-                  })
-                }
+                disabled={!query.trim()}
+                onPress={() => {
+                  setSearch(query.trim());
+                  setOffset(0);
+                }}
               >
-                {n.conversation_id ? 'Open result' : 'Mark read'}
+                Search messages
               </Button>
-            </Panel>
-          ))}
-        </>
-      )}
+              <ErrorNotice error={results.error} />
+              {results.data?.map((r) => (
+                <Panel key={r.id}>
+                  <Copy>{r.title}</Copy>
+                  <Copy translate={false}>{r.snippet}</Copy>
+                  <Button
+                    secondary
+                    onPress={() =>
+                      router.push({
+                        pathname: '/chat/[id]',
+                        params: { id: r.conversation_id, message: r.id },
+                      })
+                    }
+                  >
+                    Open matching message
+                  </Button>
+                </Panel>
+              ))}
+              {results.data?.length === 0 && <Copy>No matching messages.</Copy>}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {offset > 0 && (
+                  <Button secondary onPress={() => setOffset(Math.max(0, offset - 30))}>
+                    Previous results
+                  </Button>
+                )}
+                {results.data?.length === 30 && (
+                  <Button secondary onPress={() => setOffset(offset + 30)}>
+                    More results
+                  </Button>
+                )}
+              </View>
+            </>
+          )}
+          {tab === 'schedules' && (
+            <>
+              {creating === 'schedules' ? (
+                <Panel>
+                  <SectionFormHeader
+                    title="New scheduled task"
+                    cancel={cancelCreation}
+                    busy={busy}
+                  />
+                  <Copy small muted>
+                    Runs continue on the server. Results and confirmation requests appear in
+                    Notifications. External actions still need your approval.
+                  </Copy>
+                  <Field
+                    accessibilityLabel="Scheduled task title"
+                    placeholder="Task title"
+                    value={scheduleTitle}
+                    onChangeText={setScheduleTitle}
+                  />
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {Object.entries(workflowPrompts).map(([key, value]) => (
+                      <Button key={key} secondary onPress={() => setPrompt(value)}>
+                        {
+                          {
+                            meeting: 'Prepare for a meeting',
+                            research: 'Compare and research',
+                            day: 'Plan my day',
+                            weekly: 'Weekly review',
+                          }[key]
+                        }
+                      </Button>
+                    ))}
+                  </View>
+                  <Field
+                    accessibilityLabel="Scheduled task instruction"
+                    placeholder="What should the assistant do?"
+                    multiline
+                    value={prompt}
+                    onChangeText={setPrompt}
+                    style={{ minHeight: 120 }}
+                  />
+                  <Field
+                    accessibilityLabel="Schedule local time"
+                    placeholder="HH:MM"
+                    value={time}
+                    onChangeText={setTime}
+                  />
+                  <Field
+                    accessibilityLabel="Schedule timezone"
+                    placeholder="Time zone, e.g. Europe/Warsaw"
+                    value={timezone}
+                    onChangeText={setTimezone}
+                  />
+                  <Copy small>Repeat</Copy>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {[
+                      'Daily',
+                      'Sunday',
+                      'Monday',
+                      'Tuesday',
+                      'Wednesday',
+                      'Thursday',
+                      'Friday',
+                      'Saturday',
+                    ].map((label, index) => (
+                      <Choice
+                        key={label}
+                        selected={weekday === (index === 0 ? '' : String(index - 1))}
+                        onPress={() => setWeekday(index === 0 ? '' : String(index - 1))}
+                      >
+                        {label}
+                      </Choice>
+                    ))}
+                  </View>
+                  <Field
+                    accessibilityLabel="Budget per scheduled run"
+                    placeholder="Maximum estimated USD per run"
+                    value={budget}
+                    onChangeText={setBudget}
+                    keyboardType="decimal-pad"
+                  />
+                  <Copy small>Model (explicit choice)</Copy>
+                  <Button
+                    secondary
+                    label="Choose scheduled model"
+                    onPress={() => setModelDialog(true)}
+                  >
+                    {models.data?.find((m) => m.id === model)?.name ?? 'Choose model'}
+                  </Button>
+                  <ErrorNotice error={models.error} />
+                  <Dialog
+                    title="Choose model"
+                    visible={modelDialog}
+                    close={() => setModelDialog(false)}
+                  >
+                    <Field
+                      accessibilityLabel="Search models"
+                      placeholder="Search models"
+                      value={modelSearch}
+                      onChangeText={setModelSearch}
+                    />
+                    <ModelList
+                      models={(models.data ?? []).filter((m) =>
+                        (m.name + ' ' + m.id).toLowerCase().includes(modelSearch.toLowerCase()),
+                      )}
+                      selected={model || null}
+                      onSelect={(m) => {
+                        setModel(m.id);
+                        setModelDialog(false);
+                      }}
+                    />
+                  </Dialog>
+                  <Copy small>Tools</Copy>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {['web', 'files', 'gmail', 'calendar'].map((g) => (
+                      <Choice
+                        key={g}
+                        disabled={
+                          caps.data?.tools[g as keyof typeof caps.data.tools] !== 'available'
+                        }
+                        selected={tools.includes(g)}
+                        onPress={() =>
+                          setTools(tools.includes(g) ? tools.filter((v) => v !== g) : [...tools, g])
+                        }
+                      >
+                        {
+                          {
+                            web: 'Web research',
+                            files: 'Photos & files',
+                            gmail: 'Gmail',
+                            calendar: 'Google Calendar',
+                          }[g]
+                        }
+                      </Choice>
+                    ))}
+                  </View>
+                  <Copy small>Project</Copy>
+                  <Choice selected={!scheduleProject} onPress={() => setScheduleProject(null)}>
+                    No project
+                  </Choice>
+                  {projects.data?.map((p) => (
+                    <Choice
+                      key={p.id}
+                      selected={scheduleProject === p.id}
+                      onPress={() => setScheduleProject(p.id)}
+                    >
+                      {p.name}
+                    </Choice>
+                  ))}
+                  <Button
+                    disabled={busy || !model || !prompt.trim() || !scheduleTitle.trim()}
+                    onPress={() =>
+                      void act(async () => {
+                        await api(
+                          '/v1/schedules',
+                          json('POST', {
+                            title: scheduleTitle,
+                            prompt,
+                            model_id: model,
+                            enabled_tools: tools,
+                            project_id: scheduleProject,
+                            timezone,
+                            local_time: time,
+                            weekday: weekday === '' ? null : Number(weekday),
+                            budget_usd: budget,
+                          }),
+                        );
+                        setScheduleTitle('');
+                        setPrompt('');
+                        await schedules.refetch();
+                        setCreating(null);
+                      })
+                    }
+                  >
+                    Create scheduled task
+                  </Button>
+                  <Copy small muted>
+                    Daily or weekly. A missed period is coalesced into one run. The budget guards
+                    estimated model submissions; provider billing may differ.
+                  </Copy>
+                </Panel>
+              ) : (
+                schedules.isSuccess &&
+                (schedules.data.length === 0 ? (
+                  <EmptySection
+                    testID="schedules-empty"
+                    icon="scheduled"
+                    title="No scheduled tasks yet"
+                    description="Schedule a daily or weekly task and get the results in Notifications."
+                    action={newSchedule}
+                  />
+                ) : (
+                  <SectionAction {...newSchedule} />
+                ))
+              )}
+              <ErrorNotice error={schedules.error} />
+              {schedules.data?.map((s) => (
+                <Panel key={s.id}>
+                  <Text style={{ fontWeight: '600', fontSize: 16, color: c.text }}>
+                    {s.title} ·{' '}
+                    {s.paused
+                      ? 'Paused'
+                      : new Date(s.next_at).toLocaleString(language === 'ru' ? 'ru-RU' : 'en-US', {
+                          timeZone: s.timezone,
+                        })}
+                  </Text>
+                  <Copy small muted>
+                    {s.timezone} · {s.local_time} · ${s.budget_usd}/run
+                  </Copy>
+                  {s.last_error && <Copy>{s.last_error}</Copy>}
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <Button
+                      secondary
+                      disabled={busy}
+                      onPress={() =>
+                        void act(async () => {
+                          await api(
+                            `/v1/schedules/${s.id}`,
+                            json('PATCH', { paused: !s.paused }, s.version),
+                          );
+                          await schedules.refetch();
+                        })
+                      }
+                    >
+                      {s.paused ? 'Resume' : 'Pause'}
+                    </Button>
+                    <Button secondary onPress={() => setHistoryId(historyId === s.id ? '' : s.id)}>
+                      Run history
+                    </Button>
+                    <Button
+                      danger
+                      quiet
+                      disabled={busy}
+                      onPress={() =>
+                        void act(async () => {
+                          await api(`/v1/schedules/${s.id}`, json('DELETE', undefined, s.version));
+                          await schedules.refetch();
+                        })
+                      }
+                    >
+                      Delete schedule
+                    </Button>
+                  </View>
+                  {historyId === s.id &&
+                    scheduleHistory.data?.map((h) => (
+                      <View key={h.id}>
+                        <Copy small>
+                          {h.due_at} · {h.status} {h.error_code ?? ''}
+                        </Copy>
+                        {h.conversation_id && (
+                          <Button
+                            secondary
+                            onPress={() => router.push(`/chat/${h.conversation_id}`)}
+                          >
+                            Open task
+                          </Button>
+                        )}
+                      </View>
+                    ))}
+                </Panel>
+              ))}
+            </>
+          )}
+          {tab === 'notifications' && (
+            <>
+              <ErrorNotice error={notices.error} />
+              {notices.isSuccess && notices.data.length === 0 && (
+                <EmptySection
+                  testID="notifications-empty"
+                  icon="bell"
+                  title="No notifications yet"
+                  description="Results from your scheduled tasks will appear here."
+                />
+              )}
+              {notices.data?.map((n) => (
+                <Panel key={n.id}>
+                  <Copy>
+                    {n.read_at ? '' : '● '}
+                    {n.title}
+                  </Copy>
+                  <Button
+                    secondary
+                    onPress={() =>
+                      void act(async () => {
+                        await api(`/v1/notices/${n.id}/read`, json('POST', {}));
+                        await notices.refetch();
+                        if (n.conversation_id) router.push(`/chat/${n.conversation_id}`);
+                      })
+                    }
+                  >
+                    {n.conversation_id ? 'Open result' : 'Mark read'}
+                  </Button>
+                </Panel>
+              ))}
+            </>
+          )}
         </ScrollView>
       </View>
 

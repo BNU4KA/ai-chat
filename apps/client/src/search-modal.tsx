@@ -1,6 +1,7 @@
+import { ModalPanel } from './modal-panel';
 import { ui } from './ui-tokens';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Pressable, Text } from './locale-ui';
 import { api } from './api';
@@ -37,7 +38,7 @@ export function SearchModal({
   onSelectMessage: (conversationId: string, messageId: string) => void;
   onNewChat: () => void;
 }) {
-  const { colors: c, isDark } = useTheme();
+  const { colors: c } = useTheme();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const inputRef = useRef<ComponentRef<typeof Field>>(null);
@@ -57,17 +58,6 @@ export function SearchModal({
     return () => clearTimeout(t);
   }, [query]);
 
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [visible, close]);
 
   const titleMatches = useQuery({
     queryKey: ['search-chats-modal', debounced],
@@ -96,213 +86,183 @@ export function SearchModal({
     .filter((g) => g.items.length > 0);
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={close}>
+    <ModalPanel
+      visible={visible}
+      close={close}
+      closeLabel="Close search"
+      testID="search-modal"
+      tall
+      desktopStyle={{ maxWidth: 620, maxHeight: '76%', position: 'absolute', top: 72 }}
+    >
       <View
         style={{
-          flex: 1,
-          justifyContent: 'flex-start',
+          flexDirection: 'row',
           alignItems: 'center',
-          paddingTop: 72,
+          gap: 10,
           paddingHorizontal: 16,
-          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.58)' : 'rgba(0, 0, 0, 0.35)',
+          height: 54,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: c.border,
         }}
       >
-        <Pressable
-          accessibilityLabel="Close search"
-          onPress={close}
-          style={StyleSheet.absoluteFill}
-        />
-        <View
-          testID="search-modal"
+        <ChatGptIcon name="search" size={17} color={c.muted} />
+        <Field
+          ref={inputRef}
+          accessibilityLabel="Search chats and messages"
+          placeholder="Search chats..."
+          value={query}
+          onChangeText={setQuery}
           style={{
-            width: '100%',
-            maxWidth: 620,
-            maxHeight: '76%',
-            backgroundColor: c.surface,
-            borderRadius: ui.radius.sheet,
-            borderWidth: 1,
-            borderColor: c.border,
-            overflow: 'hidden',
-            ...(Platform.OS === 'web'
-              ? {
-                  boxShadow: isDark
-                    ? '0 20px 60px rgba(0, 0, 0, 0.6)'
-                    : '0 16px 48px rgba(0, 0, 0, 0.16)',
-                }
-              : {}),
+            flex: 1,
+            borderWidth: 0,
+            backgroundColor: 'transparent',
+            minHeight: 36,
+            paddingHorizontal: 0,
+            paddingVertical: 0,
+            fontSize: 15,
+            outlineWidth: 0,
           }}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close dialog"
+          onPress={close}
+          style={({ hovered }) => ({
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: hovered ? c.hover : 'transparent',
+          })}
         >
-          <View
-            style={{
+          <ChatGptIcon name="close" size={15} color={c.muted} />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 10, gap: 10 }}
+      >
+        {!debounced && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              close();
+              onNewChat();
+            }}
+            style={({ hovered }) => ({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 10,
-              paddingHorizontal: 16,
-              height: 54,
-              borderBottomWidth: StyleSheet.hairlineWidth,
-              borderBottomColor: c.border,
-            }}
+              height: 40,
+              paddingHorizontal: 12,
+              borderRadius: ui.radius.row,
+              backgroundColor: hovered ? c.hover : 'transparent',
+            })}
           >
-            <ChatGptIcon name="search" size={17} color={c.muted} />
-            <Field
-              ref={inputRef}
-              accessibilityLabel="Search chats and messages"
-              placeholder="Search chats..."
-              value={query}
-              onChangeText={setQuery}
-              style={{
-                flex: 1,
-                borderWidth: 0,
-                backgroundColor: 'transparent',
-                minHeight: 36,
-                paddingHorizontal: 0,
-                paddingVertical: 0,
-                fontSize: 15,
-                outlineWidth: 0,
-              }}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close dialog"
-              onPress={close}
-              style={({ hovered }) => ({
-                width: 30,
-                height: 30,
-                borderRadius: 15,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: hovered ? c.hover : 'transparent',
-              })}
-            >
-              <ChatGptIcon name="close" size={15} color={c.muted} />
-            </Pressable>
-          </View>
+            <ChatGptIcon name="newChat" size={16} color={c.text} />
+            <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>New chat</Text>
+          </Pressable>
+        )}
 
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ padding: 10, gap: 10 }}
-          >
-            {!debounced && (
+        {grouped.map((group) => (
+          <View key={group.label} style={{ gap: 2 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                color: c.subtle,
+                fontWeight: '500',
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+              }}
+            >
+              {group.label}
+            </Text>
+            {group.items.map((item) => (
               <Pressable
+                key={item.id}
                 accessibilityRole="button"
                 onPress={() => {
                   close();
-                  onNewChat();
+                  onSelectChat(item.id);
                 }}
                 style={({ hovered }) => ({
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 10,
-                  height: 40,
+                  height: 38,
                   paddingHorizontal: 12,
                   borderRadius: ui.radius.row,
                   backgroundColor: hovered ? c.hover : 'transparent',
                 })}
               >
-                <ChatGptIcon name="newChat" size={16} color={c.text} />
-                <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>New chat</Text>
+                <Text
+                  translate={false}
+                  numberOfLines={1}
+                  style={{ flex: 1, fontSize: 14, color: c.text }}
+                >
+                  {item.title}
+                </Text>
               </Pressable>
-            )}
-
-            {grouped.map((group) => (
-              <View key={group.label} style={{ gap: 2 }}>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: c.subtle,
-                    fontWeight: '500',
-                    paddingHorizontal: 12,
-                    paddingVertical: 4,
-                  }}
-                >
-                  {group.label}
-                </Text>
-                {group.items.map((item) => (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      close();
-                      onSelectChat(item.id);
-                    }}
-                    style={({ hovered }) => ({
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 10,
-                      height: 38,
-                      paddingHorizontal: 12,
-                      borderRadius: ui.radius.row,
-                      backgroundColor: hovered ? c.hover : 'transparent',
-                    })}
-                  >
-                    <Text
-                      translate={false}
-                      numberOfLines={1}
-                      style={{ flex: 1, fontSize: 14, color: c.text }}
-                    >
-                      {item.title}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
             ))}
+          </View>
+        ))}
 
-            {!!messageMatches.data?.length && (
-              <View style={{ gap: 4 }}>
+        {!!messageMatches.data?.length && (
+          <View style={{ gap: 4 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                color: c.subtle,
+                fontWeight: '500',
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+              }}
+            >
+              Messages
+            </Text>
+            {messageMatches.data.map((hit) => (
+              <Pressable
+                key={hit.id}
+                accessibilityRole="button"
+                onPress={() => {
+                  close();
+                  onSelectMessage(hit.conversation_id, hit.id);
+                }}
+                style={({ hovered }) => ({
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: ui.radius.row,
+                  gap: 2,
+                  backgroundColor: hovered ? c.hover : 'transparent',
+                })}
+              >
                 <Text
-                  style={{
-                    fontSize: 12,
-                    color: c.subtle,
-                    fontWeight: '500',
-                    paddingHorizontal: 12,
-                    paddingVertical: 4,
-                  }}
+                  translate={false}
+                  numberOfLines={1}
+                  style={{ fontSize: 13, fontWeight: '600', color: c.text }}
                 >
-                  Messages
+                  {hit.title}
                 </Text>
-                {messageMatches.data.map((hit) => (
-                  <Pressable
-                    key={hit.id}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      close();
-                      onSelectMessage(hit.conversation_id, hit.id);
-                    }}
-                    style={({ hovered }) => ({
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: ui.radius.row,
-                      gap: 2,
-                      backgroundColor: hovered ? c.hover : 'transparent',
-                    })}
-                  >
-                    <Text
-                      translate={false}
-                      numberOfLines={1}
-                      style={{ fontSize: 13, fontWeight: '600', color: c.text }}
-                    >
-                      {hit.title}
-                    </Text>
-                    <Text
-                      translate={false}
-                      numberOfLines={2}
-                      style={{ fontSize: 12, color: c.muted, lineHeight: 18 }}
-                    >
-                      {hit.snippet}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            )}
+                <Text
+                  translate={false}
+                  numberOfLines={2}
+                  style={{ fontSize: 12, color: c.muted, lineHeight: 18 }}
+                >
+                  {hit.snippet}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
 
-            {!!debounced && !items.length && !messageMatches.data?.length && (
-              <Text style={{ fontSize: 13, color: c.subtle, padding: 14, textAlign: 'center' }}>
-                No matching chats.
-              </Text>
-            )}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+        {!!debounced && !items.length && !messageMatches.data?.length && (
+          <Text style={{ fontSize: 13, color: c.subtle, padding: 14, textAlign: 'center' }}>
+            No matching chats.
+          </Text>
+        )}
+      </ScrollView>
+    </ModalPanel>
   );
 }

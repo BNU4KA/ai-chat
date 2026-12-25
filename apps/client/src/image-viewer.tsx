@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Image, Modal, Platform, StyleSheet } from 'react-native';
+import { ModalPanel } from './modal-panel';
+import { Image, StyleSheet } from 'react-native';
 import { Pressable, Text } from './locale-ui';
 
 export function ImageViewer({
@@ -11,17 +11,14 @@ export function ImageViewer({
   name: string;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    if (!url || Platform.OS !== 'web') return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [url, onClose]);
 
   return (
-    <Modal visible={!!url} transparent animationType="fade" onRequestClose={onClose}>
+    <ModalPanel
+      visible={!!url}
+      close={onClose}
+      tall
+      desktopStyle={{ maxWidth: '100%', height: '100%' }}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Close image"
@@ -45,7 +42,7 @@ export function ImageViewer({
       >
         <Text style={styles.closeText}>×</Text>
       </Pressable>
-    </Modal>
+    </ModalPanel>
   );
 }
 

@@ -1,9 +1,10 @@
+import { ModalPanel } from './modal-panel';
+import { BRAND_NAME } from './brand';
 import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { AnsweringSpark, FoolSpinner } from './fool-spinner';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -15,8 +16,6 @@ import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
 import { useTheme } from './theme';
 import { ErrorNotice } from './ui';
 import type { Conversation } from './types';
-
-export const BRAND_NAME = "it's kawasaki, bitches";
 
 export function useSidebarTransition() {
   const [reduced, setReduced] = useState(true);
@@ -454,7 +453,9 @@ function ConversationSidebarView(props: SidebarProps) {
                           paddingHorizontal: 10,
                           borderRadius: ui.radius.row,
                           backgroundColor:
-                            !selected && !menuOpen && (pressed || hovered) ? c.hover : 'transparent',
+                            !selected && !menuOpen && (pressed || hovered)
+                              ? c.hover
+                              : 'transparent',
                         })}
                       >
                         {pinnedSet.has(item.id) && (
@@ -528,7 +529,9 @@ function ConversationSidebarView(props: SidebarProps) {
             )}
             <ErrorNotice error={props.error} />
             {!props.loading && !props.error && !props.conversations.length && (
-              <Text style={{ color: c.subtle, fontSize: 13, lineHeight: 20, paddingHorizontal: 10 }}>
+              <Text
+                style={{ color: c.subtle, fontSize: 13, lineHeight: 20, paddingHorizontal: 10 }}
+              >
                 Your conversations will appear here.
               </Text>
             )}
@@ -579,7 +582,13 @@ function ConversationSidebarView(props: SidebarProps) {
                   setProfileMenu(false);
                   props.onSettings?.();
                 }}
-                style={({ hovered }) => [styles.menuItem, { backgroundColor: hovered ? c.hover : 'transparent' }]}
+                style={({ hovered }) => [
+                  styles.menuItem,
+                  {
+                    minHeight: winWidth < 720 ? 48 : undefined,
+                    backgroundColor: hovered ? c.hover : 'transparent',
+                  },
+                ]}
               >
                 <ChatGptIcon name="settings" size={15} color={c.text} />
                 <Text style={{ fontSize: 13, color: c.text }}>Settings</Text>
@@ -593,7 +602,13 @@ function ConversationSidebarView(props: SidebarProps) {
                   setProfileMenu(false);
                   props.onConnections?.();
                 }}
-                style={({ hovered }) => [styles.menuItem, { backgroundColor: hovered ? c.hover : 'transparent' }]}
+                style={({ hovered }) => [
+                  styles.menuItem,
+                  {
+                    minHeight: winWidth < 720 ? 48 : undefined,
+                    backgroundColor: hovered ? c.hover : 'transparent',
+                  },
+                ]}
               >
                 <ChatGptIcon name="globe" size={15} color={c.text} />
                 <Text style={{ fontSize: 13, color: c.text }}>Connections</Text>
@@ -607,7 +622,13 @@ function ConversationSidebarView(props: SidebarProps) {
                   setProfileMenu(false);
                   props.onSignOut?.();
                 }}
-                style={({ hovered }) => [styles.menuItem, { backgroundColor: hovered ? c.hover : 'transparent' }]}
+                style={({ hovered }) => [
+                  styles.menuItem,
+                  {
+                    minHeight: winWidth < 720 ? 48 : undefined,
+                    backgroundColor: hovered ? c.hover : 'transparent',
+                  },
+                ]}
               >
                 <Text style={{ fontSize: 13, color: c.danger }}>Sign out</Text>
               </Pressable>
@@ -616,9 +637,9 @@ function ConversationSidebarView(props: SidebarProps) {
         )}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={props.expanded ? props.displayName ?? 'Account menu' : 'Settings'}
+          accessibilityLabel={props.expanded ? (props.displayName ?? 'Account menu') : 'Settings'}
           accessibilityState={{ expanded: profileMenu }}
-          onPress={() => props.expanded ? setProfileMenu((v) => !v) : props.onSettings?.()}
+          onPress={() => (props.expanded ? setProfileMenu((v) => !v) : props.onSettings?.())}
           style={({ hovered }) => [
             styles.footerRow,
             {
@@ -643,7 +664,11 @@ function ConversationSidebarView(props: SidebarProps) {
             </Text>
           </View>
           {props.expanded && (
-            <Text translate={false} numberOfLines={1} style={{ flex: 1, fontSize: 13, color: c.text }}>
+            <Text
+              translate={false}
+              numberOfLines={1}
+              style={{ flex: 1, fontSize: 13, color: c.text }}
+            >
               {props.displayName ?? 'Account'}
             </Text>
           )}
@@ -651,25 +676,22 @@ function ConversationSidebarView(props: SidebarProps) {
         </Pressable>
       </View>
 
-      <Modal visible={!!menuTarget} transparent animationType="fade" onRequestClose={() => setMenuTarget(null)}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuTarget(null)} />
+      <ModalPanel
+        visible={!!menuTarget}
+        close={() => setMenuTarget(null)}
+        closeLabel="Close menu"
+        testID="popover-menu"
+        padding={6}
+        desktopStyle={{
+          position: 'absolute',
+          left: menuTarget?.left,
+          top: menuTarget?.top,
+          width: 168,
+          borderRadius: ui.radius.card,
+        }}
+      >
         {menuTarget && (
-          <View
-            accessibilityRole="menu"
-            testID="popover-menu"
-            style={{
-              position: 'absolute',
-              left: menuTarget.left,
-              top: menuTarget.top,
-              width: 168,
-              padding: 6,
-              borderRadius: ui.radius.card,
-              backgroundColor: c.raised,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: c.border,
-              gap: 2,
-            }}
-          >
+          <View accessibilityRole="menu">
             {props.onTogglePin && (
               <Pressable
                 accessibilityRole="menuitem"
@@ -677,7 +699,13 @@ function ConversationSidebarView(props: SidebarProps) {
                   props.onTogglePin?.(menuTarget.item);
                   setMenuTarget(null);
                 }}
-                style={({ hovered }) => [styles.menuItem, { backgroundColor: hovered ? c.hover : 'transparent' }]}
+                style={({ hovered }) => [
+                  styles.menuItem,
+                  {
+                    minHeight: winWidth < 720 ? 48 : undefined,
+                    backgroundColor: hovered ? c.hover : 'transparent',
+                  },
+                ]}
               >
                 <ChatGptIcon name="pin" size={14} color={c.text} />
                 <Text style={{ fontSize: 13, color: c.text }}>
@@ -692,7 +720,13 @@ function ConversationSidebarView(props: SidebarProps) {
                   props.onRename?.(menuTarget.item);
                   setMenuTarget(null);
                 }}
-                style={({ hovered }) => [styles.menuItem, { backgroundColor: hovered ? c.hover : 'transparent' }]}
+                style={({ hovered }) => [
+                  styles.menuItem,
+                  {
+                    minHeight: winWidth < 720 ? 48 : undefined,
+                    backgroundColor: hovered ? c.hover : 'transparent',
+                  },
+                ]}
               >
                 <ChatGptIcon name="edit" size={14} color={c.text} />
                 <Text style={{ fontSize: 13, color: c.text }}>Rename</Text>
@@ -705,7 +739,13 @@ function ConversationSidebarView(props: SidebarProps) {
                   props.onDelete?.(menuTarget.item);
                   setMenuTarget(null);
                 }}
-                style={({ hovered }) => [styles.menuItem, { backgroundColor: hovered ? c.hover : 'transparent' }]}
+                style={({ hovered }) => [
+                  styles.menuItem,
+                  {
+                    minHeight: winWidth < 720 ? 48 : undefined,
+                    backgroundColor: hovered ? c.hover : 'transparent',
+                  },
+                ]}
               >
                 <ChatGptIcon name="trash" size={14} color={c.danger} />
                 <Text style={{ fontSize: 13, color: c.danger }}>Delete</Text>
@@ -713,7 +753,7 @@ function ConversationSidebarView(props: SidebarProps) {
             )}
           </View>
         )}
-      </Modal>
+      </ModalPanel>
     </View>
   );
 }

@@ -1,9 +1,12 @@
 export const pullDistance = 76;
 export const effortStep = 44;
 
-export function pullProgress(dx: number, dy: number) {
-  if (Math.abs(dx) > 48) return 0;
-  return Math.max(0, Math.min(1, -dy / pullDistance));
+// Keep moving past the release threshold and reserve the last few points for settling.
+export function pullReveal(dy: number) {
+  const travel = Math.max(0, dy) / pullDistance;
+  if (travel <= 1) return 0.6 * travel;
+  // Match the initial slope, then ease towards full height without a hard stop.
+  return 1 - 0.4 / (1 + 1.5 * (travel - 1));
 }
 
 export function effortAt(x: number, width: number, count: number) {

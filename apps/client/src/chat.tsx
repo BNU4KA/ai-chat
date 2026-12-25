@@ -1,4 +1,6 @@
-import { NewChatPull } from './new-chat-pull';
+import { ModalPanel } from './modal-panel';
+import { GestureDetector } from 'react-native-gesture-handler';
+import { PullPreview, useNewChatPull } from './new-chat-pull';
 import { ui } from './ui-tokens';
 import { ModelList } from './model-list';
 import { ComposerInput, type ComposerHandle } from './composer-input';
@@ -13,6 +15,7 @@ import {
 import { consumeDraft } from './draft-transfer';
 import { Pressable, Text } from './locale-ui';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -22,7 +25,6 @@ import {
   type ComponentRef,
 } from 'react';
 import {
-  Alert,
   Keyboard,
   Linking,
   Platform,
@@ -115,12 +117,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 60,
   },
-  headerChevron: { flexShrink: 0 },
+  modelLabel: {
+    flexShrink: 1,
+    fontSize: ui.type.body,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  greeting: {
+    textAlign: 'center',
+    fontWeight: '500',
+    letterSpacing: -0.4,
+  },
+  headerChevron: { flexShrink: 0, marginLeft: 'auto' },
   thread: { gap: 20 },
   composer: { width: '100%', alignSelf: 'center', paddingTop: 4, gap: 8 },
   jump: { position: 'absolute', alignSelf: 'center', zIndex: 15 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, paddingTop: 20 },
-  expandedComposer: { maxHeight: '88%' },
 });
 
 // On web, Keyboard.dismiss blurs the focused input, so taps and scrolls in the thread
@@ -285,7 +297,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [composerFocused, setComposerFocused] = useState(false);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [dialog, setDialog] = useState<
-    'models' | 'tools' | 'rename' | 'delete' | 'retry' | 'files' | null
+    'attach' | 'models' | 'tools' | 'rename' | 'delete' | 'retry' | 'files' | null
   >(null);
   const [targetChat, setTargetChat] = useState<Conversation | null>(null);
   const [modelSearch, setModelSearch] = useState('');
@@ -356,14 +368,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchModalOpen((v) => !v);
-      } else if (e.key === 'Escape' && dialog === 'models') {
+      } else if (e.key === 'Escape' && wide && dialog === 'models' && !document.querySelector('[aria-modal="true"]')) {
         e.preventDefault();
         setDialog(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog]);
+  }, [dialog, wide]);
 
   const history = useInfiniteQuery({
     queryKey: ['conversations', ''],
@@ -454,21 +466,39 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     following.current = false;
   }, [params.message, focusedWidgetInputs, composerFocused, busy, running]);
 
-  const wasRunning = useRef(false);
+  // The terminal event can arrive before the tool snapshot. Keep watching
+  // this run until its draft arrives, without reopening closed or historic drafts.
+  const awaitingDraft = useRef<string | null>(null);
+  const draftRun = snapshot.data?.run;
+  const latestDraft = snapshot.data?.tool_calls.map(draftFromTool).find(Boolean);
   useEffect(() => {
-    if (snapshot.data?.run.conversation_id && snapshot.data.run.conversation_id !== id) {
-      wasRunning.current = false;
-      return;
-    }
-    if (running) {
-      wasRunning.current = true;
-      return;
-    }
-    if (!wasRunning.current) return;
-    wasRunning.current = false;
-    const draft = (snapshot.data?.tool_calls ?? []).map(draftFromTool).find(Boolean);
-    if (draft && snapshot.data?.run.conversation_id === id) setOpenDraftId(draft.id);
-  }, [running, snapshot.data, id]);
+    if (latestDraft?.id && id && draftRun?.conversation_id === id)
+      void cache.invalidateQueries({ queryKey: ['document-drafts', id] });
+  }, [cache, id, latestDraft?.id, draftRun?.conversation_id]);
+  useEffect(() => {
+    if (!id || !latest || latest.conversation_id !== id) return;
+    if (running) awaitingDraft.current = latest.id;
+    if (awaitingDraft.current !== latest.id || draftRun?.id !== latest.id ||
+        draftRun.status !== 'completed') return;
+    const saved = documentDrafts.data?.find((draft) =>
+      draft.assistant_message_id === latest.assistant_message_id);
+    const draftId = saved?.id ?? latestDraft?.id;
+    if (!draftId) return;
+    awaitingDraft.current = null;
+    if (saved?.status !== 'created') openDraft(draftId);
+  }, [id, latest, running, draftRun, latestDraft?.id, documentDrafts.data, openDraft]);
+
+  const draftsByMessage = new Map<string, Pick<DocumentDraft, 'id' | 'title' | 'format' | 'status' | 'file_id'>>();
+  for (const draft of documentDrafts.data ?? []) {
+    if (draft.assistant_message_id && !draftsByMessage.has(draft.assistant_message_id))
+      draftsByMessage.set(draft.assistant_message_id, draft);
+  }
+  if (latestDraft && draftRun && draftRun.conversation_id === id &&
+      !draftsByMessage.has(draftRun.assistant_message_id)) {
+    draftsByMessage.set(draftRun.assistant_message_id, {
+      ...latestDraft, format: latestDraft.format === 'pdf' ? 'pdf' : 'docx', status: 'draft', file_id: null,
+    });
+  }
 
   useEffect(() => {
     if (!id || running) return;
@@ -540,6 +570,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       ? (lastMessage.suggestions ?? [])
       : [];
   const isHome = !activeId && !visibleMessages.length && !currentSend;
+  // The outgoing sheet retains its input until the final frame. Mount the
+  // compact input afterwards so they never share a live imperative ref.
+  const showComposerSheet = composerExpanded && !isHome;
+  const [composerInSheet, setComposerInSheet] = useState(false);
+  useLayoutEffect(() => {
+    if (showComposerSheet) setComposerInSheet(true);
+  }, [showComposerSheet]);
   const suggestionsVisible = !busy && !running && !shape.hasText && replySuggestions.length > 0;
   const firstName = (profile.data?.display_name ?? '').trim().split(/\s+/)[0] || '';
   const homeGreetingPrefix = language === 'ru' ? 'Что будем делать сегодня' : 'What are we doing today';
@@ -587,7 +624,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     }
   }
 
-  async function createChat() {
+  async function createChat(fromPull = false) {
     navigation.current += 1;
     const owner = profile.data?.id;
     const current = activeId ?? 'home';
@@ -595,6 +632,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       writeComposerDraft(owner, current, draftRef.current);
     if (owner) writeComposerDraft(owner, 'home', '');
     if (owner) writeRetryAttachments(owner, 'home');
+    if (fromPull && routeId && Platform.OS !== 'web') {
+      router.replace({ pathname: '/', params: { transition: 'instant' } });
+      return;
+    }
     draftSlot.current = 'home';
     setHomeShortReplies(true);
     creating.current = null;
@@ -795,6 +836,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         cache.cancelQueries({ queryKey: messageKey, exact: true }),
         cache.cancelQueries({ queryKey: runsKey, exact: true }),
       ]);
+      if (navigation.current === epoch) awaitingDraft.current = run.id;
       sentKeys.current.set(message.id, user.id);
       sentKeys.current.set(run.assistant_message_id, assistant.id);
       const queued: Message = {
@@ -1125,13 +1167,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       void uploadRef.current();
       return;
     }
-    Alert.alert(t('Attach photos or files'), undefined, [
-      { text: t('Take photo'), onPress: () => void uploadRef.current(undefined, 'camera') },
-      { text: t('Photo library'), onPress: () => void uploadRef.current(undefined, 'library') },
-      { text: t('Choose file'), onPress: () => void uploadRef.current(undefined, 'file') },
-      { text: t('Cancel'), style: 'cancel' },
-    ]);
-  }, [t]);
+    setDialog('attach');
+  }, []);
+  const attachment = useRef<'camera' | 'library' | 'file' | null>(null);
+  const launchAttachment = () => {
+    const source = attachment.current;
+    attachment.current = null;
+    if (source) void uploadRef.current(undefined, source);
+  };
   const onDropFiles = useCallback(
     (files: File[]) => {
       void (async () => {
@@ -1568,6 +1611,37 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     !currentSend &&
     (chat.isPending || messages.isPending);
 
+  const pull = useNewChatPull(
+    !wide && !isHome && !loadingThread && !composerExpanded && !uploading &&
+      !currentSend && !attachmentCount && !drawer && !composerFocused ? id : undefined,
+    () => void createChat(true),
+  );
+  const greetingText = (
+    <Text
+      translate={false}
+      style={[
+        styles.greeting,
+        { color: c.greeting, fontSize: wide ? 28 : 24, lineHeight: wide ? 36 : 32 },
+        !wide && Platform.OS !== 'web' && { maxWidth: 350 },
+      ]}
+    >
+      {homeGreetingNode}
+    </Text>
+  );
+  const greeting = (
+    <Pressable
+      accessible={false}
+      onPress={dismissKeyboardOnNative}
+      style={{
+        width: '100%',
+        maxWidth: 680,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {greetingText}
+    </Pressable>
+  );
   const modelLabel = (currentModel?.name ?? 'Claude Haiku 5.5').replace(
     /^(Google|OpenAI|Anthropic): /,
     '',
@@ -1585,6 +1659,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       ]
     : visibleMessages;
 
+  const prepPanel = (
+    <PrepPanel
+      snapshot={prep}
+      busy={busy || running}
+      onChange={setPrep}
+      onEnterCheck={enterCheck}
+      onExitCheck={exitCheck}
+      onAttempt={attempt}
+      onClose={() => {
+        if (wide) setPrepCollapsed(true);
+        setPrepSheet(false);
+      }}
+    />
+  );
   return (
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.background }}>
       {wide && (
@@ -1604,7 +1692,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         style={{
           flex: 1,
           minWidth: 0,
-          paddingRight: wide && openDraftId ? openDraftWidth : wide && workToolsOpen ? 420 : showPrepColumn ? PREP_PANEL_WIDTH : 0,
+          paddingRight:
+            wide && openDraftId
+              ? openDraftWidth
+              : wide && workToolsOpen
+                ? 420
+                : showPrepColumn
+                  ? PREP_PANEL_WIDTH
+                  : 0,
           position: 'relative',
         }}
       >
@@ -1621,7 +1716,16 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             },
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, overflow: 'hidden' }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+            }}
+          >
             {!wide && (
               <Pressable
                 accessibilityRole="button"
@@ -1649,19 +1753,26 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 flexShrink: 1,
                 minWidth: 0,
                 maxWidth: wide ? 360 : undefined,
-                paddingHorizontal: wide ? 10 : 9,
+                paddingLeft: wide ? 10 : 15,
+                paddingRight: wide ? 10 : 9,
                 borderRadius: ui.radius.pill,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 6,
                 backgroundColor:
-                  dialog === 'models' ? c.hover : hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
+                  dialog === 'models'
+                    ? c.hover
+                    : hovered || pressed
+                      ? c.hover
+                      : wide
+                        ? 'transparent'
+                        : c.control,
               })}
             >
               <Text
                 translate={false}
                 numberOfLines={1}
-                style={{ flexShrink: 1, color: c.text, fontSize: 16, fontWeight: '600' }}
+                style={[styles.modelLabel, { color: c.text }]}
               >
                 {modelLabel}
               </Text>
@@ -1690,7 +1801,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
               })}
             >
-              {wide ? <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Progress</Text> : <ChatGptIcon name="progress" size={18} color={c.text} />}
+              {wide ? (
+                <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Progress</Text>
+              ) : (
+                <ChatGptIcon name="progress" size={18} color={c.text} />
+              )}
             </Pressable>
             {!!id && visibleMessages.length > 0 && (
               <Pressable
@@ -1708,7 +1823,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
-                {wide ? <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Summarize</Text> : <ChatGptIcon name="summary" size={18} color={c.text} />}
+                {wide ? (
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Summarize</Text>
+                ) : (
+                  <ChatGptIcon name="summary" size={18} color={c.text} />
+                )}
               </Pressable>
             )}
             {!!id && (
@@ -1757,7 +1876,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               accessibilityRole="button"
               accessibilityLabel="Close dialog"
               onPress={() => setDialog(null)}
-              style={[StyleSheet.absoluteFill, { zIndex: 61 }]}
+              style={[
+                StyleSheet.absoluteFill,
+                { zIndex: 61 },
+                Platform.OS === 'web' ? { backdropFilter: 'blur(8px)' } : null,
+              ]}
             />
             <View
               testID="model-popover"
@@ -1789,7 +1912,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   placeholder="Search models"
                   value={modelSearch}
                   onChangeText={setModelSearch}
-                  style={{ minHeight: 38, borderRadius: ui.radius.card, backgroundColor: c.raised, fontSize: 14, paddingVertical: 6 }}
+                  style={{
+                    minHeight: 38,
+                    borderRadius: ui.radius.card,
+                    backgroundColor: c.raised,
+                    fontSize: 14,
+                    paddingVertical: 6,
+                  }}
                 />
               </View>
               <ErrorNotice error={models.error} />
@@ -1800,7 +1929,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   style={{ alignSelf: 'center', marginVertical: 12 }}
                 />
               )}
-              <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1 }}>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                style={{ flexGrow: 0, flexShrink: 1 }}
+              >
                 <ModelList
                   showPopular={!modelSearch.trim()}
                   models={(models.data ?? []).filter((m) =>
@@ -1837,81 +1969,50 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             onClose={() => setOpenDraftId(null)}
           />
         )}
-        {(showPrepColumn || showPrepSheet) && (
+        {showPrepColumn && (
           <View
-            style={
-              showPrepColumn
-                ? {
-                    position: 'absolute',
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: PREP_PANEL_WIDTH,
-                    zIndex: 44,
-                    paddingTop: headerOffset,
-                  }
-                : { position: 'absolute', top: headerOffset, left: 0, right: 0, bottom: 0, zIndex: 44 }
-            }
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              width: PREP_PANEL_WIDTH,
+              backgroundColor: c.background,
+              zIndex: 44,
+              paddingTop: headerOffset,
+            }}
           >
-            <PrepPanel
-              snapshot={prep}
-              busy={busy || running}
-              onChange={setPrep}
-              onEnterCheck={enterCheck}
-              onExitCheck={exitCheck}
-              onAttempt={attempt}
-              onClose={() => {
-                if (wide) setPrepCollapsed(true);
-                setPrepSheet(false);
-              }}
-            />
+            {prepPanel}
           </View>
         )}
+        <ModalPanel visible={showPrepSheet} tall close={() => setPrepSheet(false)}>
+          {prepPanel}
+        </ModalPanel>
 
         <View style={styles.column}>
           {isHome ? (
-            <ScrollView
-              style={styles.column}
-              contentContainerStyle={{
-                flexGrow: 1,
-                justifyContent: 'center',
-                alignItems: 'center',
-                paddingHorizontal: wide ? 24 : 12,
-                paddingTop: headerOffset,
-                paddingBottom: dockHeight + 16,
-              }}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode={dismissMode}
-              onScrollBeginDrag={dismissKeyboardOnNative}
-            >
-              <Pressable
-                accessible={false}
-                onPress={dismissKeyboardOnNative}
-                style={{
-                  width: '100%',
-                  maxWidth: 680,
-                  alignItems: 'center',
+              <ScrollView
+                style={styles.column}
+                contentContainerStyle={{
+                  flexGrow: 1,
                   justifyContent: 'center',
+                  alignItems: 'center',
+                  paddingHorizontal: wide ? 24 : 12,
+                  paddingTop: headerOffset,
+                  paddingBottom: dockHeight + 16,
                 }}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode={dismissMode}
+                onScrollBeginDrag={dismissKeyboardOnNative}
               >
-                <Text
-                  translate={false}
-                  style={{
-                    fontSize: wide ? 28 : 24,
-                    lineHeight: wide ? 36 : 32,
-                    fontWeight: '500',
-                    letterSpacing: -0.4,
-                    color: c.greeting,
-                    textAlign: 'center',
-                  }}
-                >
-                  {homeGreetingNode}
-                </Text>
-              </Pressable>
-            </ScrollView>
+                {greeting}
+              </ScrollView>
           ) : (
             <>
+              <GestureDetector gesture={pull.pan}>
+                <View style={styles.column} collapsable={false}>
               <ChatScrollView
+                {...pull.handlers}
                 ref={scroll}
                 testID="chat-thread-scroll"
                 style={styles.column}
@@ -1928,10 +2029,14 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={dismissMode}
-                onScrollBeginDrag={dismissKeyboardOnNative}
+                onScrollBeginDrag={(event) => {
+                  pull.handlers.onScrollBeginDrag?.(event);
+                  dismissKeyboardOnNative();
+                }}
                 onScroll={(event) => {
                   const n = event.nativeEvent;
                   const y = n.contentOffset.y;
+                  pull.onScroll(y);
                   const near = y + n.layoutMeasurement.height >= n.contentSize.height - 100;
                   // Web can clamp scrollTop while a streaming widget changes height.
                   // A layout correction is not a request to stop following the answer.
@@ -1981,47 +2086,52 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 {loadingThread && <ChatThreadSkeleton />}
                 {!loadingThread && !chat.isError && !rows.length && (
                   <View style={{ paddingVertical: wide ? 80 : 40, alignItems: 'center', gap: 14 }}>
-                    <Text
-                      translate={false}
-                      style={{
-                        fontSize: wide ? 28 : 24,
-                        fontWeight: '500',
-                        letterSpacing: -0.4,
-                        color: c.greeting,
-                      }}
-                    >
-                      {homeGreetingNode}
-                    </Text>
+                    {greetingText}
                   </View>
                 )}
               <WidgetActions.Provider value={widgetActions}>
               <FocusedWidgetInputs.Provider value={focusedWidgetInputs}>
               <LayoutAnimationConfig skipEntering={loadingThread}>
-              {rows.map((message) => (
-                <MessageRow
-                  key={sentKeys.current.get(message.id) ?? message.id}
-                  message={message}
-                  files={files.data}
-                  highlighted={params.message === message.id}
-                  editing={editingMessageId === message.id}
-                  canRetry={!running && message.id === retryTargetId}
-                  busy={busy || running}
-                  passageOpen={passageOpenId === message.id}
-                  onStartEdit={startEdit}
-                  onCancelEdit={cancelEdit}
-                  onSubmitEdit={submitEdit}
-                  onRetry={openRetry}
-                  onCitation={openCitation}
-                  onTogglePassage={togglePassage}
-                  onClosePassage={closePassage}
-                  onSaveDocument={saveDocument}
-                  onSelectVariant={selectVariant}
-                  onDraft={setDraft}
-                  onOpenFile={openFile}
-                  onHighlightLayout={scrollToHighlight}
-                  onError={setError}
-                />
-              ))}
+              {rows.map((message) => {
+                const draft = draftsByMessage.get(message.id);
+                return (
+                  <Fragment key={sentKeys.current.get(message.id) ?? message.id}>
+                    <MessageRow
+                      message={message}
+                      files={files.data}
+                      highlighted={params.message === message.id}
+                      editing={editingMessageId === message.id}
+                      canRetry={!running && message.id === retryTargetId}
+                      busy={busy || running}
+                      passageOpen={passageOpenId === message.id}
+                      onStartEdit={startEdit}
+                      onCancelEdit={cancelEdit}
+                      onSubmitEdit={submitEdit}
+                      onRetry={openRetry}
+                      onCitation={openCitation}
+                      onTogglePassage={togglePassage}
+                      onClosePassage={closePassage}
+                      onSaveDocument={saveDocument}
+                      onSelectVariant={selectVariant}
+                      onDraft={setDraft}
+                      onOpenFile={openFile}
+                      onHighlightLayout={scrollToHighlight}
+                      onError={setError}
+                    />
+                    {draft && (
+                      <DraftLink
+                        title={draft.title}
+                        format={draft.format}
+                        created={draft.status === 'created'}
+                        onOpen={() => {
+                          if (draft.status === 'created' && draft.file_id) openFile(draft.file_id);
+                          else openDraft(draft.id);
+                        }}
+                      />
+                    )}
+                  </Fragment>
+                );
+              })}
               {showPractice && prep && prep.stepsEnabled && prep.steps.length > 0 && !running && rows.at(-1)?.role === 'assistant' && (
                 <PrepSteps
                   key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')}
@@ -2097,24 +2207,6 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               {snapshot.data?.approvals.map((approval) => (
                 <ApprovalCard key={approval.id} approval={approval} />
               ))}
-              {snapshot.data?.tool_calls.map((tool) => {
-                const draft = draftFromTool(tool);
-                if (!draft) return null;
-                const known = documentDrafts.data?.find((item) => item.id === draft.id);
-                const created = known?.status === 'created';
-                return (
-                  <DraftLink
-                    key={tool.id}
-                    title={known?.title ?? draft.title}
-                    format={known?.format ?? draft.format}
-                    created={created}
-                    onOpen={() => {
-                      if (created && known?.file_id) openFile(known.file_id);
-                      else openDraft(draft.id);
-                    }}
-                  />
-                );
-              })}
               <RunUsage run={snapshot.data?.run} />
               {snapshot.data?.run.error_code && (
                 <ErrorNotice
@@ -2124,6 +2216,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               <ErrorNotice error={messages.error ?? runs.error} />
               </Pressable>
             </ChatScrollView>
+                </View>
+              </GestureDetector>
+              {pull.preview && (
+                <PullPreview {...pull.preview} top={headerOffset} bottom={dockHeight + 16}>
+                  {greeting}
+                </PullPreview>
+              )}
 
             {!atBottom && (
               <View style={[styles.jump, { bottom: dockHeight + 12 }]}>
@@ -2161,45 +2260,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             onLayout={onDockLayout}
             style={[styles.dock, fades.dock, { paddingBottom: inset.bottom }]}
           >
-            {!wide && !!id && !composerExpanded && !uploading && !currentSend && attachmentCount === 0 && (
-              <NewChatPull key={id} onNew={() => void createChat()} />
-            )}
-            {(!composerExpanded || isHome) && composer}
+            {!showComposerSheet && !composerInSheet && composer}
           </KeyboardStickyView>
-          {composerExpanded && !isHome && (
-              <View
-                testID="composer-expanded-sheet"
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  zIndex: 55,
-                  backgroundColor: c.background,
-                  paddingTop: inset.top + 8,
-                  paddingBottom: inset.bottom + 8,
-                  justifyContent: 'flex-end',
-                }}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Collapse composer"
-                  onPress={() => {
-                    setComposerExpanded(false);
-                    Keyboard.dismiss();
-                  }}
-                  style={{ flex: 1 }}
-                />
-                <KeyboardStickyView
-                  enabled={Platform.OS !== 'web'}
-                  offset={stickyOffset}
-                  style={styles.expandedComposer}
-                >
-                  {composer}
-                </KeyboardStickyView>
-              </View>
-            )}
+          <ModalPanel
+            visible={showComposerSheet}
+            onHidden={() => setComposerInSheet(false)}
+            testID="composer-expanded-sheet"
+            close={() => {
+              setComposerExpanded(false);
+              Keyboard.dismiss();
+            }}
+            desktopStyle={{ maxWidth: 876 }}
+          >
+            {composer}
+          </ModalPanel>
         </View>
       </View>
 
@@ -2227,6 +2301,45 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         initialTab={settingsTab ?? 'general'}
       />
 
+      {Platform.OS !== 'web' && (
+        <Dialog
+          title="Attach photos or files"
+          visible={dialog === 'attach'}
+          close={() => setDialog(null)}
+          onDismiss={launchAttachment}
+        >
+          {(
+            [
+              ['camera', 'camera', 'Take photo'],
+              ['library', 'photo', 'Photo library'],
+              ['file', 'paperclip', 'Choose file'],
+            ] as const
+          ).map(([source, icon, label]) => (
+            <Pressable
+              key={source}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              onPress={() => {
+                attachment.current = source;
+                setDialog(null);
+                if (Platform.OS !== 'ios') requestAnimationFrame(launchAttachment);
+              }}
+              style={({ pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 14,
+                minHeight: 50,
+                paddingHorizontal: 12,
+                borderRadius: 14,
+                backgroundColor: pressed ? c.hover : c.raised,
+              })}
+            >
+              <ChatGptIcon name={icon} color={c.text} size={21} />
+              <Text style={{ fontSize: 16, color: c.text }}>{label}</Text>
+            </Pressable>
+          ))}
+        </Dialog>
+      )}
       {!wide && (
         <Dialog
           title="Choose a model"
@@ -2277,7 +2390,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           {conversationSwitches.map(({ key, label, icon }, idx) => {
             const short = key === 'short_replies';
             const enabled = short
-              ? (id ? chat.data?.short_replies ?? true : homeShortReplies)
+              ? id
+                ? (chat.data?.short_replies ?? true)
+                : homeShortReplies
               : activeTools.includes(key);
             const available = short || capabilities.data?.tools[key] === 'available';
             const disabled =
@@ -2314,11 +2429,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                   <ChatGptIcon name={icon} size={16} color={c.text} />
                   <View style={{ flex: 1, gap: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>
-                      {label}
-                    </Text>
+                    <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>{label}</Text>
                     {short && (
-                      <Text style={{ fontSize: 12, color: c.muted }}>Ask for details when you need them.</Text>
+                      <Text style={{ fontSize: 12, color: c.muted }}>
+                        Ask for details when you need them.
+                      </Text>
                     )}
                     {!available && (
                       <Text style={{ fontSize: 12, color: c.subtle }}>Not connected</Text>
@@ -2355,66 +2470,93 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         </View>
 
         {!!id && (
-        <View
-          style={{
-            borderRadius: ui.radius.card,
-            backgroundColor: c.raised,
-            borderWidth: 1,
-            borderColor: c.borderSubtle,
-            overflow: 'hidden',
-            marginTop: 4,
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setDialog('files')}
-            style={({ hovered, pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              backgroundColor: hovered || pressed ? c.hover : 'transparent',
-            })}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <ChatGptIcon name="library" size={16} color={c.text} />
-              <Text style={{ fontSize: 14, color: c.text }}>Conversation files</Text>
-            </View>
-            <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setDialog(null);
-              setWorkToolsOpen((v) => !v);
+          <View
+            style={{
+              borderRadius: ui.radius.card,
+              backgroundColor: c.raised,
+              borderWidth: 1,
+              borderColor: c.borderSubtle,
+              overflow: 'hidden',
+              marginTop: 4,
             }}
-            style={({ hovered, pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: c.borderSubtle,
-              backgroundColor: hovered || pressed ? c.hover : 'transparent',
-            })}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <ChatGptIcon name="sliders" size={16} color={c.text} />
-              <Text style={{ fontSize: 14, color: c.text }}>Work tools</Text>
-            </View>
-            <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setDialog('files')}
+              style={({ hovered, pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                backgroundColor: hovered || pressed ? c.hover : 'transparent',
+              })}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <ChatGptIcon name="library" size={16} color={c.text} />
+                <Text style={{ fontSize: 14, color: c.text }}>Conversation files</Text>
+              </View>
+              <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
+            </Pressable>
 
-          {!!(targetChat ?? chat.data) && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setDialog(null);
+                setWorkToolsOpen((v) => !v);
+              }}
+              style={({ hovered, pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: c.borderSubtle,
+                backgroundColor: hovered || pressed ? c.hover : 'transparent',
+              })}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <ChatGptIcon name="sliders" size={16} color={c.text} />
+                <Text style={{ fontSize: 14, color: c.text }}>Work tools</Text>
+              </View>
+              <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
+            </Pressable>
+
+            {!!(targetChat ?? chat.data) && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  const current = targetChat ?? chat.data;
+                  if (current) togglePin(current.id);
+                  setDialog(null);
+                }}
+                style={({ hovered, pressed }) => ({
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: c.borderSubtle,
+                  backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                })}
+              >
+                <ChatGptIcon name="pin" size={16} color={c.text} />
+                <Text style={{ fontSize: 14, color: c.text }}>
+                  {pinnedIds.includes((targetChat ?? chat.data)!.id)
+                    ? 'Unpin conversation'
+                    : 'Pin conversation'}
+                </Text>
+              </Pressable>
+            )}
+
             <Pressable
               accessibilityRole="button"
               onPress={() => {
                 const current = targetChat ?? chat.data;
-                if (current) togglePin(current.id);
-                setDialog(null);
+                setTitle(current?.title ?? '');
+                setDialog('rename');
               }}
               style={({ hovered, pressed }) => ({
                 flexDirection: 'row',
@@ -2427,57 +2569,30 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 backgroundColor: hovered || pressed ? c.hover : 'transparent',
               })}
             >
-              <ChatGptIcon name="pin" size={16} color={c.text} />
-              <Text style={{ fontSize: 14, color: c.text }}>
-                {pinnedIds.includes((targetChat ?? chat.data)!.id)
-                  ? 'Unpin conversation'
-                  : 'Pin conversation'}
+              <ChatGptIcon name="edit" size={16} color={c.text} />
+              <Text style={{ fontSize: 14, color: c.text }}>Rename conversation</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setDialog('delete')}
+              style={({ hovered, pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: c.borderSubtle,
+                backgroundColor: hovered || pressed ? c.hover : 'transparent',
+              })}
+            >
+              <ChatGptIcon name="trash" size={16} color={c.danger} />
+              <Text style={{ fontSize: 14, color: c.danger, fontWeight: '500' }}>
+                Delete conversation
               </Text>
             </Pressable>
-          )}
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              const current = targetChat ?? chat.data;
-              setTitle(current?.title ?? '');
-              setDialog('rename');
-            }}
-            style={({ hovered, pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 10,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: c.borderSubtle,
-              backgroundColor: hovered || pressed ? c.hover : 'transparent',
-            })}
-          >
-            <ChatGptIcon name="edit" size={16} color={c.text} />
-            <Text style={{ fontSize: 14, color: c.text }}>Rename conversation</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setDialog('delete')}
-            style={({ hovered, pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 10,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: c.borderSubtle,
-              backgroundColor: hovered || pressed ? c.hover : 'transparent',
-            })}
-          >
-            <ChatGptIcon name="trash" size={16} color={c.danger} />
-            <Text style={{ fontSize: 14, color: c.danger, fontWeight: '500' }}>
-              Delete conversation
-            </Text>
-          </Pressable>
-        </View>
+          </View>
         )}
       </Dialog>
 

@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest';
-import { effortAt, heldEffort, pullProgress } from './chat-gestures';
+import { effortAt, heldEffort, pullDistance, pullReveal } from './chat-gestures';
 
-it('arms at the threshold and disarms on reversal or a sideways drag', () => {
-  expect(pullProgress(2, -38)).toBe(0.5);
-  expect(pullProgress(0, -76)).toBe(1);
-  expect(pullProgress(3, -120)).toBe(1);
-  expect(pullProgress(0, 20)).toBe(0);
-  expect(pullProgress(56, -100)).toBe(0);
+it('reveals the next chat continuously before and beyond the release threshold', () => {
+  expect(pullReveal(-20)).toBe(0);
+  expect(pullReveal(0)).toBe(0);
+  expect(pullReveal(38)).toBeCloseTo(pullReveal(pullDistance) / 2);
+  expect(pullReveal(100)).toBeGreaterThan(pullReveal(pullDistance));
+  expect(pullReveal(200)).toBeGreaterThan(pullReveal(150));
+  expect(pullReveal(500)).toBeLessThan(1);
 });
 
 it('limits the track to the available levels and rounds to the nearest stop', () => {

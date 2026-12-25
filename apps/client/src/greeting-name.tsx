@@ -9,6 +9,7 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
+import { androidType } from './typography';
 import { Text } from './locale-ui';
 import { useMotionPaused } from './motion';
 import { useTheme } from './theme';
@@ -58,7 +59,7 @@ export function GreetingName({ name }: { name: string }) {
   }
 
   return (
-    <Animated.Text style={[styles.name, reduced ? { color: c.info } : animated]}>{name}</Animated.Text>
+    <Animated.Text style={[androidType, styles.name, reduced ? { color: c.info } : animated]}>{name}</Animated.Text>
   );
 }
 

@@ -140,6 +140,7 @@ function ComposerInputView({
       onKeyPress={onKeyPress}
       style={[
         styles.input,
+        !text && styles.placeholder,
         { minHeight: height, maxHeight },
         Platform.OS === 'web' && [
           { height },
@@ -153,6 +154,11 @@ function ComposerInputView({
 export const ComposerInput = memo(ComposerInputView);
 
 const styles = StyleSheet.create({
+  placeholder: {
+    textAlignVertical: 'center',
+    // The iOS multiline placeholder sits 3 pt below the action icons.
+    transform: [{ translateY: Platform.OS === 'ios' ? -3 : -1 }],
+  },
   input: {
     borderWidth: 0,
     backgroundColor: 'transparent',

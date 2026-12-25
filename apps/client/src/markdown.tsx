@@ -2,7 +2,8 @@ import { useLocale } from './locale';
 import { ui } from './ui-tokens';
 import MarkdownIt from 'markdown-it';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Linking, Platform, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, ScrollView, View } from 'react-native';
+import { Text } from './typography';
 import * as Clipboard from 'expo-clipboard';
 import { Pressable } from './locale-ui';
 import { ChatGptIcon } from './chatgpt-icons';
@@ -10,6 +11,10 @@ import { splitStreamTail } from './smooth-text';
 import { useTheme } from './theme';
 
 const parser = new MarkdownIt({ html: false, linkify: false, breaks: true });
+const bodyText = {
+  fontSize: ui.type.body,
+  lineHeight: 26,
+};
 const webSelect = Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null;
 const omittedImage = '[Image omitted]';
 const tableTabIndex = Platform.select({ web: 0 as const });
@@ -361,7 +366,7 @@ export function Markdown({
             fontStyle: italic ? 'italic' : undefined,
             color: url ? c.info : undefined,
             textDecorationLine: url ? 'underline' : strike ? 'line-through' : undefined,
-            fontFamily: child.type === 'code_inline' ? 'monospace' : undefined,
+            ...(child.type === 'code_inline' ? { fontFamily: 'monospace' } : {}),
             fontSize: child.type === 'code_inline' ? 14 : undefined,
             backgroundColor: child.type === 'code_inline' ? c.raised : undefined,
           }}
@@ -510,8 +515,7 @@ export function Markdown({
                 selectable
                 style={{
                   color: c.text,
-                  fontSize: 16,
-                  lineHeight: 26,
+                  ...bodyText,
                   minWidth: ordered ? 22 : 12,
                 }}
               >
@@ -574,7 +578,7 @@ export function Markdown({
       }
       if (token.type === 'inline')
         result.push(
-          <Text key={key} selectable style={{ color: c.text, fontSize: 16, lineHeight: 26 }}>
+          <Text key={key} selectable style={[bodyText, { color: c.text }]}>
             {inline(token.children ?? [], key === lastInlineIdx)}
           </Text>,
         );

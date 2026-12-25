@@ -25,6 +25,8 @@ export type ChatGptIconName =
   | 'chevronDown'
   | 'chevronRight'
   | 'globe'
+  | 'camera'
+  | 'photo'
   | 'paperclip'
   | 'settings'
   | 'sliders'
@@ -43,8 +45,12 @@ export function ChatGptIcon({
   if (name === 'progress' || name === 'summary') {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden={true}>
-        <Path d={name === 'progress' ? 'M5 19v-5m7 5V9m7 10V4' : 'M4 5h16M4 12h16M4 19h9'}
-          stroke={color} strokeWidth={2} strokeLinecap="round" />
+        <Path
+          d={name === 'progress' ? 'M5 19v-5m7 5V9m7 10V4' : 'M4 5h16M4 12h16M4 19h9'}
+          stroke={color}
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
       </Svg>
     );
   }
@@ -315,6 +321,33 @@ export function ChatGptIcon({
           d="M8 1.475a6.526 6.526 0 1 1 0 13.05 6.526 6.526 0 0 1 0-13.05m-2.13 7.05c.056 1.386.327 2.611.724 3.504.223.503.475.878.73 1.12.25.238.479.326.676.326s.425-.088.676-.327c.254-.241.506-.616.73-1.119.396-.893.668-2.118.724-3.504zm-3.32 0a5.48 5.48 0 0 0 3.404 4.552 6 6 0 0 1-.32-.62c-.464-1.048-.759-2.424-.815-3.932zm8.63 0c-.056 1.508-.35 2.884-.815 3.931a6 6 0 0 1-.32.621 5.48 5.48 0 0 0 3.404-4.552zM5.954 2.922a5.48 5.48 0 0 0-3.403 4.553h2.268c.056-1.508.35-2.884.816-3.931q.146-.33.32-.622M8 2.525c-.197 0-.426.088-.677.327-.254.241-.506.616-.73 1.119-.396.893-.667 2.118-.723 3.504h4.26c-.056-1.386-.328-2.611-.725-3.504-.223-.503-.475-.878-.73-1.12-.25-.238-.478-.326-.675-.326m2.045.397q.174.292.32.622c.466 1.047.759 2.422.815 3.93h2.27a5.48 5.48 0 0 0-3.405-4.552"
           fill={color}
         />
+      </Svg>
+    );
+  }
+  if (name === 'camera' || name === 'photo') {
+    return (
+      <Svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinejoin="round"
+        aria-hidden={true}
+      >
+        {name === 'camera' ? (
+          <>
+            <Path d="M3 7h4l2-3h6l2 3h4a1 1 0 011 1v11a1 1 0 01-1 1H3a1 1 0 01-1-1V8a1 1 0 011-1Z" />
+            <Circle cx={12} cy={13} r={4} />
+          </>
+        ) : (
+          <>
+            <Rect x={3} y={3} width={18} height={18} rx={3} />
+            <Circle cx={8} cy={8} r={1.5} />
+            <Path d="m3 17 5-5 3 3 5-6 5 6" />
+          </>
+        )}
       </Svg>
     );
   }

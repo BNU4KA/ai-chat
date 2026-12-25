@@ -1,6 +1,7 @@
+import { ModalPanel } from './modal-panel';
 import { Pressable, Text } from './locale-ui';
 import { useEffect, useState } from 'react';
-import { Modal, Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Platform, Share, View, useWindowDimensions } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
@@ -92,7 +93,7 @@ export function MessageActions({
   onSaveDocument?: () => void;
   onError: (error: unknown) => void;
 }) {
-  const { colors: c, isDark } = useTheme();
+  const { colors: c } = useTheme();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [copied, setCopied] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
@@ -103,17 +104,6 @@ export function MessageActions({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  useEffect(() => {
-    if (!menuPos || Platform.OS !== 'web') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setMenuPos(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menuPos]);
 
   function openMoreMenu(target: unknown) {
     if (menuPos) {
@@ -182,12 +172,7 @@ export function MessageActions({
           onPress={() => void copy()}
         />
         {!assistant && onEdit && (
-          <IconButton
-            icon="edit"
-            label="Edit message"
-            disabled={busy}
-            onPress={() => onEdit()}
-          />
+          <IconButton icon="edit" label="Edit message" disabled={busy} onPress={() => onEdit()} />
         )}
         {assistant && canRetry && (
           <IconButton
@@ -215,87 +200,66 @@ export function MessageActions({
         )}
       </View>
 
-      <Modal
+      <ModalPanel
         visible={!!menuPos}
-        transparent
-        animationType="none"
-        onRequestClose={() => setMenuPos(null)}
+        close={() => setMenuPos(null)}
+        closeLabel="Close menu"
+        testID="popover-menu"
+        padding={6}
+        gap={2}
+        desktopStyle={{
+          position: 'absolute',
+          left: menuPos?.left,
+          top: menuPos?.top,
+          width: 210,
+          borderRadius: 12,
+        }}
       >
-        <View style={{ flex: 1 }}>
+        {onWorkWithResponse && (
           <Pressable
-            accessibilityLabel="Close menu"
-            onPress={() => setMenuPos(null)}
-            style={StyleSheet.absoluteFill}
-          />
-          {menuPos && (
-            <View
-              testID="popover-menu"
-              style={{
-                position: 'absolute',
-                left: menuPos.left,
-                top: menuPos.top,
-                minWidth: 210,
-                padding: 5,
-                borderRadius: 12,
-                backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-                borderWidth: 1,
-                borderColor: c.border,
-                gap: 2,
-                ...(Platform.OS === 'web'
-                  ? {
-                      boxShadow: isDark
-                        ? '0 12px 32px rgba(0,0,0,0.6)'
-                        : '0 8px 24px rgba(0,0,0,0.14)',
-                    }
-                  : {}),
-              }}
-            >
-              {onWorkWithResponse && (
-                <Pressable
-                  accessibilityRole="menuitem"
-                  onPress={() => {
-                    setMenuPos(null);
-                    onWorkWithResponse();
-                  }}
-                  style={({ hovered }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    borderRadius: 8,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  })}
-                >
-                  <ChatGptIcon name="sliders" size={14} color={c.text} />
-                  <Text style={{ fontSize: 13, color: c.text }}>Work with response</Text>
-                </Pressable>
-              )}
-              {onSaveDocument && (
-                <Pressable
-                  accessibilityRole="menuitem"
-                  onPress={() => {
-                    setMenuPos(null);
-                    onSaveDocument();
-                  }}
-                  style={({ hovered }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    borderRadius: 8,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  })}
-                >
-                  <ChatGptIcon name="library" size={14} color={c.text} />
-                  <Text style={{ fontSize: 13, color: c.text }}>Save as document</Text>
-                </Pressable>
-              )}
-            </View>
-          )}
-        </View>
-      </Modal>
+            accessibilityRole="menuitem"
+            onPress={() => {
+              setMenuPos(null);
+              onWorkWithResponse();
+            }}
+            style={({ hovered }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              minHeight: winWidth < 720 ? 48 : undefined,
+              borderRadius: 8,
+              backgroundColor: hovered ? c.hover : 'transparent',
+            })}
+          >
+            <ChatGptIcon name="sliders" size={14} color={c.text} />
+            <Text style={{ fontSize: 13, color: c.text }}>Work with response</Text>
+          </Pressable>
+        )}
+        {onSaveDocument && (
+          <Pressable
+            accessibilityRole="menuitem"
+            onPress={() => {
+              setMenuPos(null);
+              onSaveDocument();
+            }}
+            style={({ hovered }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              minHeight: winWidth < 720 ? 48 : undefined,
+              borderRadius: 8,
+              backgroundColor: hovered ? c.hover : 'transparent',
+            })}
+          >
+            <ChatGptIcon name="library" size={14} color={c.text} />
+            <Text style={{ fontSize: 13, color: c.text }}>Save as document</Text>
+          </Pressable>
+        )}
+      </ModalPanel>
     </View>
   );
 }

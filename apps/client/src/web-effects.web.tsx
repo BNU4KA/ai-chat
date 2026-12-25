@@ -106,6 +106,7 @@ body {
 [data-testid="chat-thread-scroll"] {
   /* Chat controls following the stream and pausing for focused widgets. */
   overflow-anchor: none;
+  overscroll-behavior-y: contain;
 }
 [data-testid="composer-frame"] {
   interpolate-size: allow-keywords;
@@ -142,13 +143,12 @@ body {
   z-index: 2;
 }
 
-[data-testid="effort-trigger"], [data-testid="effort-track"], [data-testid="new-chat-pull"] {
+[data-testid="effort-trigger"], [data-testid="effort-track"] {
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
   cursor: pointer;
 }
-[data-testid="new-chat-pull"] { cursor: grab; }
 button, [role="button"], [role="menuitem"] {
   transition: opacity 140ms ease, transform 120ms ease, background-color 140ms ease;
 }
@@ -156,12 +156,10 @@ button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active
   transform: scale(0.97);
 }
 
-[data-testid="search-modal"],
-[data-testid="effort-hold"],
-[data-testid="effort-picker"] {
+[data-testid="effort-hold"] {
   animation: chatgpt-panel-enter 170ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-[data-testid="popover-menu"],
+[data-testid="popover-menu"]:not([aria-modal="true"] *),
 [data-testid="model-popover"] {
   animation: chatgpt-menu-enter 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }

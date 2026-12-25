@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ModalPanel } from '../src/modal-panel';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
-  Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   useWindowDimensions,
@@ -63,8 +62,6 @@ type AdminStyles = {
   title: TextStyle;
   headText: TextStyle;
   cellText: TextStyle;
-  backdrop: ViewStyle;
-  dialog: ViewStyle;
   who: TextStyle;
   section: ViewStyle;
   options: ViewStyle;
@@ -81,7 +78,7 @@ type AdminStyles = {
 };
 
 function useAdminStyles(): AdminStyles {
-  const { colors: c, isDark } = useTheme();
+  const { colors: c } = useTheme();
   return useMemo(
     () =>
       StyleSheet.create({
@@ -171,28 +168,6 @@ function useAdminStyles(): AdminStyles {
         title: { color: c.text, fontSize: 16, fontWeight: '600' },
         headText: { color: c.muted, fontSize: 12, fontWeight: '600' },
         cellText: { color: c.text, fontSize: 13 },
-        backdrop: {
-          flex: 1,
-          justifyContent: 'center',
-          alignItems: 'center',
-          padding: 16,
-          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(0, 0, 0, 0.45)',
-        },
-        dialog: {
-          width: '100%',
-          maxWidth: 440,
-          gap: 16,
-          padding: 20,
-          borderWidth: 1,
-          borderColor: c.border,
-          borderRadius: 16,
-          backgroundColor: c.raised,
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 16 },
-          shadowOpacity: 0.4,
-          shadowRadius: 32,
-          elevation: 12,
-        },
         who: { color: c.muted, fontSize: 13 },
         section: { gap: 8 },
         options: { gap: 8 },
@@ -226,7 +201,7 @@ function useAdminStyles(): AdminStyles {
         },
         help: { color: c.muted, fontSize: 13, lineHeight: 18 },
       }),
-    [c, isDark],
+    [c],
   );
 }
 
@@ -268,30 +243,18 @@ interface DialogProps {
 
 function AdminDialog({ title, visible, testID, onClose, children }: DialogProps) {
   const styles = useAdminStyles();
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, visible]);
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          accessibilityLabel="Close dialog"
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View testID={testID} style={styles.dialog}>
-          <Text style={styles.title}>{title}</Text>
-          {children}
-        </View>
-      </View>
-    </Modal>
+    <ModalPanel
+      visible={visible}
+      close={onClose}
+      testID={testID}
+      padding={20}
+      gap={16}
+      desktopStyle={{ maxWidth: 440 }}
+    >
+      <Text style={styles.title}>{title}</Text>
+      {children}
+    </ModalPanel>
   );
 }
 

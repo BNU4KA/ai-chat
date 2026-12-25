@@ -9,15 +9,20 @@ Light palette: white canvas, #f9f9f9 sidebar, #0d0d0d primary action. Dark palet
 #000000 canvas/sidebar, #212121 composer/surfaces, #2f2f2f controls, white primary action. Keep semantic
 color, spacing, radius, typography, and elevation tokens shared by chat, dialogs, settings,
 workspace, and authentication. Do not copy ChatGPT logos, names, or proprietary assets.
-Use system typography and consistent
-8-point spacing, 16 px base text on web, accessible native text scaling. Use tokens for color,
+Use system typography on iOS and web. Android uses bundled Inter for UI and message text
+with the iOS appearance as reference. Keep code monospaced. Use consistent 8-point spacing, 16 px base text on web, accessible native text scaling. Use tokens for color,
 spacing, radii, and typography. Do not add marketing screens, dashboards, mascots,
 or an agent marketplace. No fake screenshots or completed-feature claims.
 
 Owner update — UI-01 through UI-08. Adapt Open UI reference 2174627008, particularly
 shots 2200, 2053 and 1977. Keep the existing app identity. Use blue for active input
-controls. On narrow screens drag up above the composer to start a new chat. Show progress,
-commit on release beyond the threshold, and cancel on reversal or interruption.
+controls. Center the title, explanatory text, notices and footer on the sign-in screen.
+On narrow screens, pull down anywhere in the thread from its top to start a new chat.
+Keep normal scrolling through history. Remove the dedicated composer grip. Reveal the new chat
+from below as the finger moves, keeping the composer in place. Continue the
+same motion on release without a second navigation animation. Reverse the preview
+when the finger moves back and dismiss it on interruption or release below the
+threshold. With reduced motion, show only the release hint.
 Keep New chat available by button. For supported models, offer an effort slider on tap
 and vertical selection on hold. Keep discrete choices for keyboards and assistive
 technology. Respect reduced motion and preserve existing draft and approval behavior.
@@ -257,8 +262,22 @@ push outside the application is not claimed. Export is Markdown or escaped stand
 
 ### Shared workspace styling and proposal edits — 2026-11-12
 
-Workspace and chat work tools use shared horizontally scrollable section navigation, outlined
-selected controls matching Settings, theme tokens and the existing rounded fields/panels.
+Workspace sections open from the sidebar. The header names the active section below the system
+status bar. Search covers both chats and messages. Chat work tools keep their internal section
+navigation. Both surfaces use outlined selected controls matching Settings and shared theme tokens.
+
+Projects, Library, Scheduled and Notifications share a centered empty state with a section
+icon, heading and short explanation. Show it only after a successful empty result. Sections
+that support creation show one action to open the form. Keep Cancel beside the form title.
+Show saved projects and documents as selectable rows with a short preview or version.
+
+Phone settings show general preferences first. The remaining sections are full-width rows
+with a back button in each detail view. Keep the two-column navigation on larger screens.
+
+On phones, app dialogs and action menus open as full-width bottom sheets with rounded top
+corners. The surface reaches the bottom edge and the controls respect the safe area. Dim and
+blur the background where supported. Show the attachment source choices in the same sheet
+before launching the device picker. On larger displays keep dialogs centered and menus anchored.
 Only primary save/create/confirm actions use filled accents. Secondary response/editor actions
 use subdued compact controls. Scheduled model selection reuses the chat's searchable catalog
 inside the same dialog; it never renders the full catalog as a long stack of primary buttons.
@@ -276,3 +295,12 @@ Tools & conversation starts with a Short replies switch. It defaults on in new
 and existing chats. Before the first message the selection applies to the chat
 being created. The saved setting belongs to that conversation and is inherited
 when branching. Users can request details for a single answer without changing it.
+
+### Native launch
+
+Use the paired white four-point stars on black for the launcher and cold start in both themes.
+Keep the artwork centered. Android 12+ uses the system animated icon and iOS starts Core
+Animation on the Expo loading view after the static OS launch screen. The stars pulse and
+turn in opposite directions during JavaScript initialization. Fade as soon as the screen
+is ready without waiting for a full cycle. On older Android versions the static system
+image hands off to the animated overlay. Respect reduced motion. Do not replay on navigation or resume. Web uses the same favicon.

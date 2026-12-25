@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReducedMotion } from 'react-native-reanimated';
 import { Text } from './locale-ui';
 import { useTheme } from './theme';
 
@@ -13,6 +14,7 @@ export function showToast(message: string) {
 
 export function ToastHost() {
   const { colors: c } = useTheme();
+  const reduced = useReducedMotion();
   const inset = useSafeAreaInsets();
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
   const slide = useRef(new Animated.Value(120)).current;
@@ -27,6 +29,12 @@ export function ToastHost() {
 
   useEffect(() => {
     if (!toast) return;
+    if (reduced) {
+      slide.setValue(0);
+      opacity.setValue(1);
+      const timer = setTimeout(() => setToast(null), 2400);
+      return () => clearTimeout(timer);
+    }
     slide.setValue(120);
     opacity.setValue(0);
     Animated.parallel([
@@ -60,7 +68,7 @@ export function ToastHost() {
       });
     }, 2400);
     return () => clearTimeout(hide);
-  }, [toast, slide, opacity]);
+  }, [toast, slide, opacity, reduced]);
 
   if (!toast) return null;
 

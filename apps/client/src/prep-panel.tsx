@@ -73,7 +73,7 @@ export function PrepPanel({
   );
   const checking = value.mode === 'check';
   return (
-    <View style={[styles.panel, { backgroundColor: c.background }]}>
+    <View style={styles.panel}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: c.text }]}>Progress</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Close progress" onPress={onClose} style={styles.close}>

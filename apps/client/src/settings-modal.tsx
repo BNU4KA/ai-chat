@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentRef } from 'react';
+import { ModalPanel } from './modal-panel';
+import { useCallback, useEffect, useId, useState, type ComponentRef } from 'react';
 import {
-  Animated,
-  Easing,
   Linking,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -19,7 +17,6 @@ import { useAuth } from './auth';
 import { useTheme, type ThemeChoice } from './theme';
 import { saveProfilePreferences, useCredential, useProfile } from './queries';
 import { api, json } from './api';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from 'react-native-reanimated';
 import { ui } from './ui-tokens';
 import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
@@ -45,27 +42,34 @@ function SettingRow({
   label,
   description,
   descriptionId,
+  inline = false,
   children,
 }: {
   label: string;
   description?: string;
   descriptionId?: string;
+  inline?: boolean;
   children: React.ReactNode;
 }) {
   const { colors: c } = useTheme();
   return (
     <View
       style={{
-        padding: ui.gap.large,
+        paddingHorizontal: ui.gap.large,
+        paddingVertical: inline ? 10 : 12,
+        flexDirection: inline ? 'row' : 'column',
+        alignItems: inline ? 'center' : 'stretch',
+        borderColor: c.borderSubtle,
+        borderWidth: 1,
         backgroundColor: c.raised,
         borderRadius: ui.radius.card,
-        gap: 10,
+        gap: 8,
       }}
     >
-      <View style={{ gap: 2 }}>
+      <View style={{ gap: 4, flexShrink: 1, flexGrow: inline ? 1 : 0 }}>
         <Text style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{label}</Text>
         {description && (
-          <Text nativeID={descriptionId} style={{ fontSize: 12, color: c.muted, lineHeight: 18 }}>
+          <Text nativeID={descriptionId} style={{ fontSize: 13, color: c.muted, lineHeight: 18 }}>
             {description}
           </Text>
         )}
@@ -229,44 +233,65 @@ export function SettingsContent({
   }
 
   return (
-    <View style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
+    <View style={{ flex: 1, minHeight: 0 }}>
       <View
         style={{
           flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          paddingHorizontal: 20,
-          height: 56,
-          borderBottomWidth: StyleSheet.hairlineWidth,
+          paddingHorizontal: wide ? 20 : 12,
+          height: wide ? 56 : 52,
+          borderBottomWidth: wide ? StyleSheet.hairlineWidth : 0,
           borderBottomColor: c.border,
         }}
       >
+        {!wide &&
+          (tab === 'general' ? (
+            <View style={{ width: 44 }} />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to settings"
+              hitSlop={5}
+              onPress={() => setTab('general')}
+              style={({ hovered, pressed }) => [
+                styles.headerButton,
+                { backgroundColor: pressed || hovered ? c.hover : c.control },
+              ]}
+            >
+              <View style={{ transform: [{ rotate: '180deg' }] }}>
+                <ChatGptIcon name="chevronRight" size={18} color={c.text} />
+              </View>
+            </Pressable>
+          ))}
         <Text
           accessibilityRole="header"
-          style={{ fontSize: 18, fontWeight: '600', color: c.text }}
+          style={{
+            flex: 1,
+            textAlign: wide ? 'left' : 'center',
+            fontSize: wide ? 18 : 17,
+            fontWeight: '600',
+            color: c.text,
+          }}
         >
           Settings
         </Text>
-        {onClose && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close dialog"
-            onPress={onClose}
-            style={({ hovered }) => ({
-              width: 32,
-              height: 32,
-              borderRadius: 16,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: hovered ? c.hover : 'transparent',
-            })}
-          >
-            <ChatGptIcon name="close" size={16} color={c.muted} />
-          </Pressable>
-        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={onClose ? 'Close dialog' : 'Back to conversations'}
+          hitSlop={5}
+          onPress={onClose ?? (() => router.replace('/'))}
+          style={({ hovered, pressed }) => [
+            styles.headerButton,
+            { backgroundColor: pressed || hovered ? c.hover : c.control },
+          ]}
+        >
+          <ChatGptIcon name="close" size={18} color={c.text} />
+        </Pressable>
       </View>
 
-      <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: wide ? 'row' : 'column', minHeight: 0 }}>
+      <View
+        style={{ flex: 1, flexDirection: wide ? 'row' : 'column', minHeight: 0 }}
+      >
         {/* Left Navigation Column */}
         {wide ? (
           <View
@@ -310,49 +335,21 @@ export function SettingsContent({
               );
             })}
           </View>
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ flexGrow: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border }}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8, gap: 6 }}
-          >
-            {tabs.map((item) => {
-              const active = tab === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setTab(item.id)}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: 12,
-                    paddingVertical: 7,
-                    borderRadius: 9999,
-                    backgroundColor: active ? c.selected : 'transparent',
-                  }}
-                >
-                  <ChatGptIcon name={item.icon} size={14} color={active ? c.text : c.muted} />
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: active ? '600' : '400',
-                      color: active ? c.text : c.muted,
-                    }}
-                  >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        )}
+        ) : null}
 
         {/* Right Content Column */}
-        <ScrollView style={{ flexGrow: 1, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 12 }}>
+        <ScrollView
+          key={tab}
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+          style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingTop: wide ? 12 : 8,
+            paddingBottom: 24,
+            gap: wide ? 12 : 8,
+          }}
+        >
           <ErrorNotice error={error ?? profile.error ?? saved.error} />
           {!!notice && (
             <View
@@ -385,17 +382,17 @@ export function SettingsContent({
               </SettingRow>
 
               <SettingRow
+                inline
                 label="Generative UI"
                 description={generativeUiDescription}
                 descriptionId={generativeUiDescriptionId}
               >
                 <Switch
-                  ref={describeSwitch}
+                  ref={Platform.OS === 'web' ? describeSwitch : undefined}
                   accessibilityLabel={t('Generative UI')}
                   accessibilityHint={Platform.select({ native: t(generativeUiDescription) })}
                   disabled={!profile.data || generativeUiBusy}
                   onValueChange={saveGenerativeUi}
-                  style={generativeUiStyles.toggle}
                   value={profile.data?.generative_ui === true}
                 />
               </SettingRow>
@@ -441,27 +438,62 @@ export function SettingsContent({
                 </View>
               </SettingRow>
 
-              <SettingRow label="Calendar timezone">
+              <SettingRow inline label="Calendar timezone">
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Calendar timezone"
                   onPress={() => setTimezoneOpen(true)}
                   style={({ pressed, hovered }) => ({
-                    alignSelf: 'flex-start',
-                    maxWidth: '100%',
-                    paddingHorizontal: 12,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    borderColor: c.border,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    maxWidth: '60%',
+                    minHeight: 40,
+                    paddingHorizontal: 6,
+                    borderRadius: 12,
                     backgroundColor: pressed || hovered ? c.hover : 'transparent',
                   })}
                 >
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: c.text }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: c.muted }}>
                     {timezone || deviceTimezone()}
                   </Text>
+                  <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
                 </Pressable>
               </SettingRow>
+              {!wide && (
+                <View
+                  style={{
+                    borderRadius: ui.radius.card,
+                    borderColor: c.borderSubtle,
+                    borderWidth: 1,
+                    overflow: 'hidden',
+                    backgroundColor: c.raised,
+                  }}
+                >
+                  {tabs.slice(1).map((item, index) => (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={item.label}
+                      onPress={() => setTab(item.id)}
+                      style={({ hovered, pressed }) => ({
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 12,
+                        paddingHorizontal: 16,
+                        minHeight: 48,
+                        borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                        borderColor: c.border,
+                        backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                      })}
+                    >
+                      <ChatGptIcon name={item.icon} size={19} color={c.muted} />
+                      <Text style={{ flex: 1, fontSize: 15, color: c.text }}>{item.label}</Text>
+                      <ChatGptIcon name="chevronRight" size={16} color={c.muted} />
+                    </Pressable>
+                  ))}
+                </View>
+              )}
               <TimezonePickerModal
                 visible={timezoneOpen}
                 value={timezone || deviceTimezone()}
@@ -654,7 +686,15 @@ export function SettingsContent({
   );
 }
 
-const generativeUiStyles = StyleSheet.create({ toggle: { alignSelf: 'flex-start' } });
+const styles = StyleSheet.create({
+  headerButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
 
 export function SettingsModal({
   visible,
@@ -665,114 +705,45 @@ export function SettingsModal({
   close: () => void;
   initialTab?: SettingsTab;
 }) {
-  const { colors: c, isDark } = useTheme();
+  const { isDark } = useTheme();
   const reduced = useReducedMotion();
-  const narrow = useWindowDimensions().width < 720;
-  const inset = useSafeAreaInsets();
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(14)).current;
   const [bodyReady, setBodyReady] = useState(false);
 
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [visible, close]);
 
   useEffect(() => {
     if (!visible) {
       setBodyReady(false);
-      opacity.setValue(0);
-      translateY.setValue(14);
       return;
     }
-    setBodyReady(false);
-    opacity.setValue(0);
-    translateY.setValue(14);
-    Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: reduced ? 0 : 160,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: reduced ? 0 : 210,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
     const t = setTimeout(() => setBodyReady(true), reduced ? 0 : 100);
     return () => clearTimeout(t);
-  }, [visible, opacity, translateY, reduced]);
+  }, [visible, reduced]);
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={close}>
-      <View
-        style={{
-          flex: 1,
-          justifyContent: 'center',
-          alignItems: 'center',
-          padding: narrow ? 0 : 16,
-          backgroundColor: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(0, 0, 0, 0.45)',
-        }}
-      >
-        <Pressable
-          accessibilityLabel="Close dialog"
-          onPress={close}
-          style={StyleSheet.absoluteFill}
-        />
-        <Animated.View
-          testID="settings-modal"
-          style={{
-            width: '100%',
-            maxWidth: 740,
-            height: narrow ? '100%' : undefined,
-            maxHeight: narrow ? '100%' : '88%',
-            paddingTop: narrow ? inset.top : 0,
-            paddingBottom: narrow ? inset.bottom : 0,
-            backgroundColor: c.surface,
-            borderRadius: narrow ? 0 : ui.radius.sheet,
-            borderWidth: narrow ? 0 : 1,
-            borderColor: c.border,
-            overflow: 'hidden',
-            opacity,
-            transform: [{ translateY }],
-            ...(Platform.OS === 'web'
-              ? {
-                  boxShadow: isDark
-                    ? '0 20px 60px rgba(0, 0, 0, 0.6)'
-                    : '0 16px 48px rgba(0, 0, 0, 0.16)',
-                }
-              : {}),
-          }}
-        >
-          {bodyReady ? (
-            <SettingsContent initialTab={initialTab} onClose={close} />
-          ) : (
-            <View style={{ padding: 22, gap: 12, justifyContent: 'center' }}>
-              {[0.55, 0.9, 0.75, 0.85].map((w, i) => (
-                <View
-                  key={i}
-                  style={{
-                    height: 14,
-                    width: `${w * 100}%`,
-                    borderRadius: 7,
-                    backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(13,13,13,0.08)',
-                  }}
-                />
-              ))}
-            </View>
-          )}
-        </Animated.View>
-      </View>
-    </Modal>
+    <ModalPanel
+      visible={visible}
+      close={close}
+      testID="settings-modal"
+      tall
+      desktopStyle={{ maxWidth: 740, height: 620, maxHeight: '100%' }}
+    >
+      {bodyReady ? (
+        <SettingsContent initialTab={initialTab} onClose={close} />
+      ) : (
+        <View style={{ padding: 22, gap: 12, justifyContent: 'center' }}>
+          {[0.55, 0.9, 0.75, 0.85].map((w, i) => (
+            <View
+              key={i}
+              style={{
+                height: 14,
+                width: `${w * 100}%`,
+                borderRadius: 7,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(13,13,13,0.08)',
+              }}
+            />
+          ))}
+        </View>
+      )}
+    </ModalPanel>
   );
 }

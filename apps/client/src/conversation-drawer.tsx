@@ -40,7 +40,7 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
   useEffect(() => {
     if (!open || Platform.OS !== 'web') return;
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onOpenChange(false);
+      if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) onOpenChange(false);
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);

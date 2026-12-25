@@ -1,6 +1,5 @@
 import { forwardRef, type ComponentRef, type ReactNode } from 'react';
 import {
-  Text as NativeText,
   Pressable as NativePressable,
   TextInput as NativeInput,
   type TextProps,
@@ -8,6 +7,8 @@ import {
   type TextInputProps,
 } from 'react-native';
 import { useLocale } from './locale';
+import { androidType, Text as NativeText } from './typography';
+
 export function Text({
   children,
   translate = true,
@@ -44,6 +45,7 @@ export const TextInput = forwardRef<ComponentRef<typeof NativeInput>, TextInputP
     return (
       <NativeInput
         {...props}
+        style={androidType ? [androidType, props.style] : props.style}
         ref={ref}
         accessibilityLabel={props.accessibilityLabel ? t(props.accessibilityLabel) : undefined}
         placeholder={props.placeholder ? t(props.placeholder) : undefined}

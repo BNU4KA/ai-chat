@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { PrepStep, PrepStepKind } from '@ai-chat/contracts';
 import { useLocale } from './locale';
-import { Pressable, Text } from './locale-ui';
+import { Pressable, Text, TextInput } from './locale-ui';
 import { useTheme } from './theme';
 
 const DAY_MS = 25 * 60 * 1000;

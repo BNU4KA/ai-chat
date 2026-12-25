@@ -1,3 +1,4 @@
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ui } from './ui-tokens';
 import { Pressable, Text, TextInput } from './locale-ui';
 import { FoolSpinner } from './fool-spinner';
@@ -5,7 +6,7 @@ import { Children, useEffect, useRef, type ReactNode, type Ref, type ComponentRe
 import { Animated, Easing, ScrollView, View, type TextInputProps, type ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from './theme';
-import { BRAND_NAME } from './sidebar';
+import { BRAND_NAME } from './brand';
 
 export function Button({
   children,
@@ -115,11 +116,13 @@ export function Field(props: TextInputProps & { ref?: Ref<ComponentRef<typeof Te
 
 export function Copy({
   children,
+  centered = false,
   muted = false,
   small = false,
   translate = true,
 }: {
   children: ReactNode;
+  centered?: boolean;
   muted?: boolean;
   small?: boolean;
   translate?: boolean;
@@ -129,6 +132,7 @@ export function Copy({
     <Text
       translate={translate}
       style={{
+        textAlign: centered ? 'center' : undefined,
         color: muted ? c.muted : c.text,
         fontSize: small ? ui.type.caption : ui.type.label,
         lineHeight: small ? 19 : 23,
@@ -139,10 +143,10 @@ export function Copy({
   );
 }
 
-export function ErrorNotice({ error }: { error: unknown }) {
+export function ErrorNotice({ error, centered }: { error: unknown; centered?: boolean }) {
   const { colors: c } = useTheme();
   return error ? (
-    <Text accessibilityRole="alert" style={{ color: c.danger, fontSize: 13, lineHeight: 20 }}>
+    <Text accessibilityRole="alert" style={{ color: c.danger, fontSize: 13, lineHeight: 20, textAlign: centered ? 'center' : undefined }}>
       {error instanceof Error ? error.message : String(error)}
     </Text>
   ) : null;
@@ -255,25 +259,27 @@ export function Page({
   const { colors: c } = useTheme();
   const router = useRouter();
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: c.background }}
-      contentContainerStyle={{
-        width: '100%',
-        maxWidth: wide ? 1440 : 740,
-        alignSelf: 'center',
-        padding: 24,
-        gap: 18,
-        paddingBottom: 60,
-      }}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-        <Button secondary label="Back to conversations" onPress={() => router.replace('/')}>
-          ← Back
-        </Button>
-        <Text style={{ fontSize: 22, fontWeight: '600', color: c.text }}>{title}</Text>
-      </View>
-      {children}
-    </ScrollView>
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.background }}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: c.background }}
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: wide ? 1440 : 740,
+          alignSelf: 'center',
+          padding: 24,
+          gap: 18,
+          paddingBottom: 60,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <Button secondary label="Back to conversations" onPress={() => router.replace('/')}>
+            ← Back
+          </Button>
+          <Text style={{ fontSize: 22, fontWeight: '600', color: c.text }}>{title}</Text>
+        </View>
+        {children}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 

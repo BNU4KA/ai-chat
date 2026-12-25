@@ -2667,3 +2667,439 @@ model calls, schema migration or deployment.
 - The thread and composer use 60% of the space left by side panels, at least 876 px when it fits. Narrow desktop panes preserve 16 px gutters. Mobile layout unchanged.
 - Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
   `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'the first send keeps|explainer switches|browser steps' --workers=2 --output=/tmp/chat60min` passed 6 Chrome checks including 1024, 1280, 1720, 1920 px and mobile web. No external setup. Next T13 installed-device checks.
+
+### T13 / GUI-04 — iOS simulator smoke check
+
+- Booted the selected iPhone 16e (iOS 26.3). Node 26.13.0. From apps/client/ios,
+  `xcodebuild -workspace AIChat.xcworkspace -scheme AIChat -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" -jobs 4 build`
+  returned BUILD SUCCEEDED. From apps/client, `EXPO_OFFLINE=1 CI=1 node --env-file-if-exists=../../.env node_modules/expo/bin/cli start --localhost --port 8081 --max-workers 3`.
+  `xcrun simctl install "$UDID" "$APP"` and `xcrun simctl launch "$UDID" app.aichat`
+  succeeded. Standard launch reached Google sign-in. Metro warned about the ui.tsx / sidebar.tsx import cycle.
+- In an isolated ignored client copy at .local/ios60, used in-memory test session storage and synthetic chat data from e2e/chat.spec.ts.
+  `node fixture.mts` and `EXPO_PUBLIC_API_URL=http://127.0.0.1:3407 EXPO_OFFLINE=1 CI=1 node node_modules/expo/bin/cli start --localhost --port 8097 --max-workers 2`.
+  `xcrun simctl launch --terminate-running-process "$UDID" app.aichat -RCT_jsLocation 127.0.0.1:8097`,
+  `MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$UDID" test /tmp/chat60ios.yaml`
+  passed history, conversation, disclosure open/close/switch and typing without sending.
+  Restored ordinary launch via `xcrun simctl launch --terminate-running-process "$UDID" app.aichat`.
+- Next T13 align generated app.aichat with Expo app.bnu4ka.chat, configure EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID and URL scheme, start the API and verify Google OAuth and live chat. No live sign-in, provider request or physical device test in this run.
+
+### UI-08 / T13 — Pull down for a new conversation and centered sign-in
+
+- Replaced the composer grip with a pull from the top of the mobile thread. iOS uses overscroll, mobile web tracks touch movement and Android uses the native refresh gesture. The new conversation enters from below, including when replacing a deep link. Centered sign-in copy and notices. Extracted the brand constant to remove the sidebar/UI require cycle shown on iOS.
+- Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'reasoning effort is chosen|Google sign-in uses|new chat focuses|browser steps|pulling down in long|slow upward scroll' --workers=2 --output=/tmp/pullweb` passed 11, skipped the touch-only case on desktop.
+- iPhone 16e simulator, iOS 26.3. Reused the isolated T13 fixture above with the updated UI. `maestro --device "$UDID" test /tmp/chatPull.yaml` and `maestro --device "$UDID" test /tmp/deepPull.yaml` passed short and long swipes from history and a deep link. `maestro --device "$UDID" test /tmp/demoPull.yaml` recorded the transition. Verified upward entry from the bottom in video frames. Recording predates the require-cycle fix.
+  Restarted standard Metro, ran `xcrun simctl launch --terminate-running-process "$UDID" app.aichat` and `xcrun simctl io "$UDID" screenshot /tmp/ioscenter.png`. Confirmed centered sign-in and no cycle warning.
+- No new credentials required. Next T13 Android device gestures and previously blocked live iOS sign-in.
+
+### UI-08 / T13 — Interactive new chat transition
+
+- The home greeting follows the downward pull from below, with resistance beyond the release threshold. A short or reversed gesture settles back. The composer stays in place. Disable the second navigation animation when committing a deep-linked chat. Reduced motion keeps the hint only.
+- Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'reasoning effort is chosen|Google sign-in uses|new chat focuses|browser steps|pulling down in long|slow upward scroll' --workers=2 --output=/tmp/pullweb` passed 11, skipped one mobile-only test on desktop. Checked intermediate positions, reversal, release and history scrolling.
+- Using the isolated synthetic test setup above on iPhone 16e simulator iOS 26.3, `maestro --device "$UDID" test /tmp/dragPull.yaml` and `maestro --device "$UDID" test /tmp/chatPull.yaml` passed for direct navigation and sidebar history. Inspected the recording at 100 ms intervals with AVFoundation. Reopened the test conversation and left the local fixture and Metro running for manual testing. No new configuration required. Next T13 Android device verification.
+
+### UI-08 — Model picker chevron
+
+- Pinned the chevron to the right inner edge of the model picker. The label can still truncate.
+- Node 26.13.0. `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+- iPhone 16e simulator, iOS 26.3. Reused the isolated test server with short and long synthetic model labels. `xcrun simctl launch --terminate-running-process "$UDID" app.aichat -RCT_jsLocation 127.0.0.1:8097` and `xcrun simctl io "$UDID" screenshot /tmp/chevron-$size.png` confirmed equal chevron positions. Left the short-label chat open. No new configuration. Next T13 Android verification.
+
+### UI-08 / T13 — Mobile sheets and dark conversation preview
+
+- Shared app dialogs, menus, attachment sources, chat panels and pickers now use a common
+  phone sheet with a dimmed blur backdrop and safe internal padding. Android uses a blur
+  target on SDK 31+ and dimming on older versions. The OS still owns file and camera pickers.
+  The workspace header respects the status bar and names the active sidebar destination.
+  The sidebar search dialog includes message results.
+- The effort trigger captured touches from the iOS picker. Moved the modal outside its
+  responder. On iPhone 16e (iOS 26.3), the High tap issued a reasoning_effort PATCH.
+  The isolated preview HTTP wrapper previously rejected every non-GET request. Enabled
+  synthetic chat updates, submissions and event streams there. The summary action produced
+  one POST and displayed the streamed demo reply. No production service was replaced.
+- Local preview only: 15 prompt/response pairs from saved synthetic model examples and
+  app widget fixtures. No provider, OAuth, physical device, camera capture or Android run.
+- Node 26.13.0: `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test`
+  passed 212 tests. `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=3 --fully-parallel --output=/tmp/panelpw`
+  passed 127 with one mobile-only gesture skipped on desktop. Added regression checks for
+  single summary submission, sheet geometry and backdrop blur, and updated sidebar flows.
+- From apps/client/ios, `pod install --no-repo-update` installed ExpoBlur 58.0.7.
+  `xcodebuild -workspace AIChat.xcworkspace -scheme AIChat -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" -jobs 4 build`
+  succeeded. Installed with `xcrun simctl install "$UDID" "$APP"` and set
+  `xcrun simctl ui "$UDID" appearance dark`. `maestro --device "$UDID" test /tmp/qaNight.yaml`
+  passed for the effort tap, summary and Projects. Verified the header and response screenshots.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'summarize sends|reasoning effort is chosen|short replies default|sidebar collapses|workspace matches|response tools save|drafted document|expanded input|Russian workspace|workspace persists|Google sign-in uses|choose model|model picker' --workers=3 --fully-parallel --output=/tmp/panelend` passed 26 targeted cases on mobile web and desktop.
+  `maestro --device "$UDID" test /tmp/qaFinal.yaml` opened attachments, effort and Progress
+  in sequence. Matched the Progress and draft surfaces to the sheet background after review.
+- `maestro --device "$UDID" test /tmp/qaScroll.yaml` passed. Verified the dark Progress sheet
+  and scrolling from the map to the adjustable chart and comparison table. Next: T13 native
+  Android checks and real-device verification of the system picker handoff.
+
+### UI-08 / T13 — Android dark conversation comparison
+
+- Pixel 9 Pro AVD, Android 16 arm64. `emulator -avd Pixel_9_Pro -no-boot-anim -no-audio`,
+  `adb shell cmd uimode night yes`. In apps/client/android, `./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a -PreactNativeDevServerPort=8097 --max-workers=4`
+  succeeded (390 tasks). `adb install -r app/build/outputs/apk/debug/app-debug.apk` succeeded.
+  Used the same isolated Metro setup as iOS via `adb reverse tcp:8097 tcp:8097`.
+- Used `adb reverse tcp:3407 tcp:3408` for a disposable copy of the demo API. Verified via
+  `adb shell input tap`, `adb shell input keyevent 4`, `adb exec-out screencap -p` and test
+  request logs that High and Default sent the expected updates, summary received a streamed
+  reply, and the attachment sheet opened the Android file picker and returned on cancel.
+  Checked the blurred sheets for Progress, tools, work tools, model, search and chat menu.
+  Opened Projects, Documents, Scheduled tasks and Notifications from the drawer. Headers
+  cleared the status bar and the duplicate workspace tabs were absent.
+- Reproduced a Settings crash. Native Switch refs exposed an HTMLElement-like object without
+  setAttribute. Bind the DOM description ref only on web and preserve native accessibilityHint.
+  Adjusted Android blur reduction to better match iOS. Reopened Settings, verified the
+  Generative UI toggle PATCH and opened the nested timezone sheet.
+- Node 26.13.0: `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'Generative UI streams blocks|late theme conflict|settings expose|workspace matches|reasoning effort is chosen|summarize sends|short replies default' --workers=3 --fully-parallel --output=/tmp/pixelpw` passed 16.
+- Restored `adb reverse tcp:3407 tcp:3407` and stopped the disposable copy. Reopened
+  `aichat://chat/20000000-0000-4000-8000-000000000002` on both simulators. Verified map
+  zoom/reset and slider changes from 2 to 6 (50% to 75% and matching table), then restored
+  2 and returned to the last map in the 30-message conversation on both devices.
+  Debug emulation slowed during concurrent browser tests. No release performance claim.
+  Next: T13 physical device checks, camera and live provider verification.
+
+### UI-08 / T13 — Workspace header and empty notifications
+
+- Centered the mobile workspace title between matching drawer and close controls. Kept desktop
+  navigation. Empty notifications now show a centered bell, title and explanation in English
+  and Russian only after a successful empty response.
+- Added layout regression checks for narrow and desktop viewports in light and dark themes.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'empty notifications|workspace matches|Russian workspace|workspace persists' --workers=2 --fully-parallel --output=/tmp/notifpw` passed 12.
+  `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+- Verified the dark empty state on the Pixel 9 Pro Android 16 AVD with the synthetic API using
+  `adb shell am start -W -a android.intent.action.VIEW -d 'aichat://workspace?tab=notifications' -n app.aichat/.MainActivity`
+  and `adb exec-out screencap -p`. Next: T13 physical device checks.
+
+### UI-08 / T13 — Sidebar sections and mobile settings
+
+- Reused the centered Notifications layout for Projects, Library and Scheduled. Creation
+  forms open on demand with Cancel at the top. Project and document rows show a preview
+  or version. Settings uses a centered mobile header, inline switch and timezone control,
+  and a vertical list of subpages. The standalone routes share the same header.
+- English and Russian copy. Added regression coverage for opening and canceling creation,
+  updated save/version/pause flows and checked navigation back from mobile settings.
+- Node 26.13.0: `pnpm typecheck`, `pnpm lint`, `git diff --check` passed. `pnpm test` passed 212.
+- Installed Debug clients on iPhone 16e (iOS 26.3) and Pixel 9 Pro (Android 16), refreshed
+  from isolated Metro with synthetic data. Checked dark empty states using
+  `xcrun simctl openurl "$UDID" "aichat://workspace?tab=$TAB"` and
+  `adb shell am start -a android.intent.action.VIEW -d "aichat://workspace?tab=$TAB" -n app.aichat/.MainActivity`.
+  The first iOS run exposed a clipped final menu item. Reduced card padding and kept
+  48-point navigation rows. `maestro --device "$UDID" test /tmp/sideFinal.yaml` then passed
+  all three form openings and the settings/account return flow. Used `adb shell input tap`
+  and `adb exec-out screencap -p` to check forms and the same account navigation on Android.
+- `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=2 --fully-parallel --output=/tmp/finalSidebar`
+  passed 139, skipped the mobile-only pull gesture on desktop. Checked populated sections on
+  both devices with local in-memory examples. Left both on Projects. No production writes,
+  live scheduling, physical devices or release builds. Next: T13 physical device checks.
+
+### T13 follow-up — launcher artwork and cold start
+
+- Added opaque launcher and favicon PNGs, a padded Android adaptive/monochrome foreground,
+  and a transparent splash mark. The native splash hands off to two animated SVG stars.
+  A 1.1 s cycle precedes a 200 ms fade. Reduced motion skips the cycle. The fallback starts
+  dismissal after 3 s from component mount, excluding native startup and bundle loading.
+- Ran `EXPO_OFFLINE=1 CI=1 node node_modules/expo/bin/cli prebuild --no-install` in an
+  isolated copy with the existing simulator ID. Synced generated assets, storyboard and
+  Android splash registration into ignored native projects. Both Debug builds succeeded:
+  `xcodebuild -workspace AIChat.xcworkspace -scheme AIChat -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" -jobs 4 build`
+  and `./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a -PreactNativeDevServerPort=8097 --max-workers=4`.
+- Installed on iPhone 16e (iOS 26.3) and Pixel 9 Pro (Android 16) with the synthetic test
+  server. Used `xcrun simctl launch --terminate-running-process "$UDID" app.aichat -RCT_jsLocation 127.0.0.1:8097`,
+  `adb shell am force-stop app.aichat` and `adb shell am start -n app.aichat/.MainActivity`.
+  Captured frames with simctl and adb, corrected the overlay position and verified both
+  launches reached chat. Recorded iOS video. Android emulator showed severe frame delays.
+- Moved the Node PNG regression test to scripts after the client typecheck rejected node:fs.
+  Final `pnpm typecheck`, `pnpm lint`, `pnpm test` (213 passed), `git diff --check` passed.
+  No external services needed. Next T13: check release startup, reduced motion and animation
+  smoothness on physical devices.
+
+### T13 follow-up — move the first movement before JS initialization
+
+- Previous implementation waited for JS, navigation, layout and one 1100 ms cycle.
+  Added a local Expo config plugin with matching 860 ms counter-rotating scale keyframes.
+  iOS animates the Expo loading view using Core Animation after the static OS storyboard.
+  Android 12+ uses an animated vector in the starting window. A native activity overlay
+  continues the motion until the ready tree mounts (12 s failsafe). Android <12 retains
+  the post-layout animation. No minimum JS wait on modern native platforms.
+- Reproduced a gap on Pixel 9 Pro when Android retired the system window at ~3.5 s before
+  debug content appeared at ~6.1 s. Verified the native continuation with screen recordings.
+  The original emulator also had extensive system-wide jank (System UI 61.64%, app 78.48%
+  over different cumulative windows). Restarted with temporary 4-core/4 GB parameters,
+  no snapshot load or data wipe. One intermediate cold run had 17 ms median app frames,
+  but system load and delays recurred. These are app statistics, not system splash FPS.
+- Ran isolated `EXPO_OFFLINE=1 CI=1 node node_modules/expo/bin/cli prebuild --no-install --clean`
+  and repeated the preceding T13 Xcode and Gradle commands. Fixed the iOS intrinsic size
+  after clearing the image and Expo's generated Kotlin import. Both Debug builds passed.
+  Used `adb shell am start -S -W -n app.aichat/.MainActivity`, `adb shell dumpsys gfxinfo app.aichat`,
+  `adb shell dumpsys gfxinfo com.android.systemui`, logcat, `adb shell screenrecord`,
+  `xcrun simctl io "$UDID" recordVideo` and AVFoundation frame inspection. Verified synthetic
+  chat on Android 16 (original and separate clean AVD) and the iOS 26.3 simulator. Initial
+  debug Metro connection errors cleared on relaunch. No provider configuration needed.
+- `pnpm typecheck`, `pnpm lint`, `pnpm test` (214 passed including prebuild hook regression)
+  and `git diff --check` passed. Next T13: measure release builds on physical devices,
+  including reduced motion and Android <12. Stable frame-rate parity is unverified.
+
+### T13 follow-up — match Android chat typography to iOS
+
+- Kept the platform system fonts and accessible scaling. Removed extra Android font padding
+  for localized text, inputs, Markdown paragraphs and list markers. Shared the empty-chat
+  greeting style and constrained native phone wrapping. The model label now uses a shared
+  16/22 size and line height with 0.2 tracking adjustment on Android. Compact left padding
+  increased from 9 to 15, with 9 on the right and unchanged desktop padding.
+- Verified native Debug via the local synthetic Metro fixture. Ran
+  `xcrun simctl ui "$UDID" content_size` (large), `adb shell settings get system font_scale`
+  (1.0), `xcrun simctl openurl "$UDID" "$CHAT_URL"` and
+  `adb shell am start -a android.intent.action.VIEW -d "$CHAT_URL" -n app.aichat/.MainActivity`.
+  Compared home and the same Russian map thread using `xcrun simctl io "$UDID" screenshot`
+  and `adb exec-out screencap -p`. iPhone 16e and Pixel 9 Pro at 3x show matching line breaks
+  for these samples. First bright label pixels at x=68 and 67.67 logical units respectively.
+  System glyphs still differ. The Pixel needed extra time to finish loading test data.
+- `pnpm typecheck`, `pnpm lint`, `pnpm test` (214 passed), `git diff --check` passed.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'conversation sidebar collapses|model picker shows' --workers=2 --fully-parallel --output=/tmp/typographyPW`
+  passed 4/4 including mobile and desktop padding checks. No external configuration.
+  Next T13: physical device and large accessible text verification.
+
+### T13 follow-up — Android Inter and live route response check
+
+- Kept the iOS system face and web defaults. Apple SF Pro is not bundled on Android.
+  Embedded Inter variable regular and italic from Google Fonts (ofl/inter) with the SIL
+  notice in the APK. Expo Font maps weights 400–800. Shared native text styling covers
+  UI labels, inputs, messages and widget labels without translating model output.
+- Ran `pnpm --filter @ai-chat/client add expo-font@~58.0.11 --offline --ignore-scripts`,
+  isolated `EXPO_OFFLINE=1 CI=1 node node_modules/expo/bin/cli prebuild --no-install --clean`,
+  `./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a -PreactNativeDevServerPort=8097 --max-workers=4`
+  and `adb -s emulator-5554 install -r apps/client/android/app/build/outputs/apk/debug/app-debug.apk`.
+  Verified both TTF files, XML family and license via `unzip -l`. Production builds require
+  native prebuild and rebuild. No external font service is needed.
+- `node .local/gui-ab-v3/route-test.mjs after` ran a one-off OpenRouter probe with the
+  current short-reply prompt and structured parser, no tools or search. Both Claude Haiku
+  5.5 and DeepSeek V4.1 Flash returned HTTP 200 and a valid map for the Warsaw to Paris
+  request. Four vs thirteen markers. No road geometry or live journey verification.
+  Replayed Claude's returned segments in the synthetic chat and checked dark-mode renders
+  on iPhone 16e and Pixel 9 Pro using simctl screenshot and adb screencap.
+- `pnpm typecheck`, `pnpm lint`, `pnpm test` (215 passed), `git diff --check` passed.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'conversation sidebar collapses|model picker shows|Generative UI map fits|Markdown preserves|Generative UI streams blocks|branching Generative' --workers=2 --fully-parallel --output=/tmp/interPW`
+  passed 12/12. Next T13: physical device checks, including font scaling and older Android.
+
+### T13 follow-up — schematic routes and clarification verification
+
+- Added optional map routes as up to three ordered paths of one-based marker references.
+  Validated bounds, lengths and consecutive repeats for model and persisted data. Added
+  readable route order to Markdown. The client draws scale-adjusted SVG lines under the
+  pins and labels the result as schematic. Legacy maps can use a single explicit arrow
+  chain in the preceding Markdown if it identifies every pin uniquely. No routing API,
+  road geometry, traffic data or new external configuration.
+- `node .local/gui-ab-v3/check-questions.mjs after` ran four tool-enabled OpenRouter probes
+  with the short-reply prompt and Generative UI parser. Claude Haiku 5.5 produced a valid
+  1–2–3–4 map and asked about the unspecified exam. DeepSeek V4.1 Flash asked about transport
+  but put an exam question inside an unsupported UI frame instead of calling ask_user.
+  The probe used only ask_user and preceded the final compact prompt wording adjustment.
+  Clarification behavior was inspected without changing it.
+- `DATABASE_URL=postgres://scratch@127.0.0.1:56439/postgres pnpm test:integration questions.integration.test.ts questions-expiry.integration.test.ts`
+  passed 5 tests in isolated PostgreSQL with scripted models. `pnpm typecheck`, `pnpm lint`,
+  `pnpm test` (226 passed), `git diff --check` passed. The first longer prompt exceeded
+  a structured-output budget. Shortened it and confirmed all existing context tests pass.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'Generative UI map|agent question shows' --workers=2 --fully-parallel --output=/tmp/routePW`
+  passed 8/8 on desktop and mobile web. Verified the previous Warsaw–Paris message on
+  iPhone 16e via `xcrun simctl openurl "$UDID" "$CHAT_URL"` and `xcrun simctl io "$UDID" screenshot`.
+  Next T13: physical device checks. Models can still omit or misformat a tool call.
+- Pixel 9 Pro initially hit an ANR before loading Metro. Relaunched with
+  `adb shell am start -n app.aichat/.MainActivity`, reopened the thread by deep link and
+  verified the same four linked stops with `adb exec-out screencap -p`.
+
+## T13 follow-up — interactive clarifications with structured output
+
+- DeepSeek previously emitted an ask_user frame instead of calling the function.
+  Replaying the saved provider response through createStructuredUiStream now recovers
+  both exam and date questions. Accept only validated questions when ask_user is
+  offered and unused. Native calls take priority. Route the structured alternative
+  through the existing authorization, checkpoint, waiting_input and answer flow.
+- Ran `node .local/gui-ab-v3/clarify.mjs before`, `node .local/gui-ab-v3/clarify.mjs after`
+  and `node .local/gui-ab-v3/clarify.mjs final` with a local synthetic OpenRouter
+  harness (short answers, full UI, only ask_user offered, one first turn per prompt).
+  All 60 requests succeeded, total reported cost USD 0.097412. The intermediate
+  prompt-only change produced four empty DeepSeek replies and was superseded.
+  For exam, laptop, undecided job reply, itinerary and family budget prompts,
+  validated interactive question batches rose from 3/5 to 5/5 for
+  deepseek/deepseek-v4.1-flash-1214 and 1/5 to 5/5 for anthropic/claude-haiku-5.5.
+  On arithmetic, translation, DNS, a specified route and a specified refusal,
+  unnecessary batches fell from 2/5 to 0/5 for DeepSeek and stayed at 0/5 for Claude.
+  Counts measure valid batches, not relevance of every subquestion. Some optional
+  details were still requested. Live continuations were not measured.
+- `pnpm typecheck`, `pnpm lint`, `pnpm test` (230 passed), `git diff --check` passed.
+  `pnpm test:integration questions.integration.test.ts questions-expiry.integration.test.ts execute.integration.test.ts`
+  passed 29 tests on isolated PostgreSQL with scripted providers.
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'agent question shows' --workers=2 --fully-parallel --output=/tmp/clarifyPW`
+  passed 2/2 on desktop and mobile web with fixtures. No new configuration.
+  Next T13: physical device verification.
+
+## T13 follow-up — live clarification continuations
+
+- Ran `node .local/gui-ab-v3/resume.mjs` and `node .local/gui-ab-v3/repeat.mjs`
+  with isolated PostgreSQL, synthetic data and the live OpenRouter adapter through
+  executeRun, answerAgentQuestion and getSnapshot. Same Claude Haiku 5.5 and
+  DeepSeek V4.1 Flash 1214 models as above. 15 successful calls across eight
+  completed conversations, estimated USD 0.02191. Seven entered waiting_input
+  and all seven completed after one response with no second pending card.
+  Both generated Lisbon maps with two routes after custom input, drafted a refusal
+  after explicit clarification and option selection, and gave study frameworks
+  after skip. DeepSeek verbally requested skipped information again and on the
+  original undecided offer prompt generated a neutral draft without a card.
+- Parallel run creation for one owner hit PostgreSQL 40P01 at the profile lock
+  before the exam requests. Reran sequentially. This concurrency issue remains
+  open. No UI or native device test in this pass. No new configuration.
+  Next T13: reproduce concurrent run creation separately and verify physical devices.
+
+## T13 — skip, paragraph boundaries, concurrent starts and composer alignment
+
+- Remove ask_user after the first question. Give explicit continuation instructions
+  after a choice or skip, and suppress reply suggestions on skipped turns. Insert
+  paragraph breaks between structured records when the provider omits them.
+  Replaying the saved DeepSeek exam and Lisbon outputs through
+  createStructuredUiStream restored all three previously joined boundaries.
+- Use FOR NO KEY UPDATE for profile serialization so idempotency FK KEY SHARE
+  locks do not cause upgrade deadlocks. Added an integration test holding KEY SHARE
+  while two chats start. Initially the shared test owner hit USER_RUN_LIMIT; the
+  regression now uses an isolated owner. Center the empty composer vertically with
+  a one-pixel optical adjustment; typed multiline content retains its position.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (231),
+  `pnpm test:integration questions.integration.test.ts questions-expiry.integration.test.ts execute.integration.test.ts branching.integration.test.ts`
+  (32 on isolated PostgreSQL), `git diff --check` and
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'empty composer optically|agent question shows' --workers=2 --fully-parallel --output=/tmp/fixPW`
+  (4 desktop/mobile web). Native rendering was not checked.
+- Local OpenRouter harnesses `node .local/gui-ab-v3/fixed.mjs` and
+  `node .local/gui-ab-v3/verified.mjs` ran two live batches, followed by
+  `node .local/gui-ab-v3/paired.mjs` replaying six prior first responses and
+  submitting identical answers for six fresh continuations. Same Claude Haiku
+  5.5 and DeepSeek V4.1 Flash 1214 models, 28 live calls total, estimated USD
+  0.04301. Nine concurrent pairs started without 40P01. Paired skips yielded
+  14- and 28-day plans with no re-ask or chips. Both refusals were delivered.
+  DeepSeek produced a 12-marker map and separated prose. Claude exhausted 4096
+  output tokens mid-map. Both produced maps with prose in the preceding live
+  batch. Other observed provider issues include an empty first reply, an invalid
+  question with zero options, a deferred draft and a truncated map explanation.
+  Next T13: investigate incomplete provider responses and check native alignment.
+  No new configuration required.
+
+## T13 — provider length stops and clarification recovery
+
+- The older local probe forced 4096 tokens even for models advertising larger
+  limits. The app already honored catalog limits up to 65536. Share a single
+  reserve calculation between API estimates and runtime. For unknown provider
+  caps use 8192 on contexts of at least 65536, otherwise 4096. Never override
+  smaller explicit caps. Updated the outdated architecture table accordingly.
+- Propagate OpenRouter finish_reason length. Preserve complete records and usage,
+  suppress unfinished tool calls, fail incomplete or empty terminal turns with
+  PROVIDER_ERROR, and leave paid retries manual. Handle non-streaming adapters
+  that return text without deltas. Require a substantive answer in the text
+  presentation. Empty, duplicate or placeholder-only choices now use custom
+  input when permitted. Verified against OpenRouter parameter documentation
+  https://openrouter.ai/docs/api_reference/parameters and structured outputs
+  https://openrouter.ai/docs/guides/features/structured-outputs .
+- Ran local synthetic OpenRouter probes via `node .local/gui-ab-v3/mapsfix.mjs`,
+  `node .local/gui-ab-v3/mapsfinal.mjs`, `node .local/gui-ab-v3/mapspaired.mjs`
+  and `node .local/gui-ab-v3/mapscheck.mjs`. 35 live calls, estimated USD
+  0.05373. Compared prior verified vs mapsfinal first turns: 4/6 to 6/6
+  waiting_input. An intermediate single-option city card led to the custom-only
+  fallback. After a deferred letter, moved the continuation instruction to
+  the end of the system text and required the deliverable in answer.
+  Paired vs mapscheck: same six saved initial cards and identical user choices,
+  six new live continuations per comparison arm. 1/2 to 2/2 complete Lisbon maps
+  with prose. Claude Haiku 5.5 produced 6 markers and two routes (3149 tokens);
+  DeepSeek V4.1 Flash 1214 produced 13 and two routes (5230 tokens). Both
+  delivered drafts and study plans. Probe cap 8192 vs prior 4096; prompt also
+  changed. Small sample, no guarantee of future provider compliance.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (235), `git diff --check`,
+  `pnpm test:integration questions.integration.test.ts questions-expiry.integration.test.ts execute.integration.test.ts branching.integration.test.ts`
+  (36 on isolated PostgreSQL) and
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'free-text clarification|Generative UI map|agent question shows' --workers=2 --fully-parallel --output=/tmp/mapsPW`
+  (10 desktop and mobile web fixture tests). No new configuration required.
+  Next T13: physical device checks. No native run in this pass.
+
+## T13 — iOS composer placeholder
+
+- Applied a 3 pt upward offset only to the empty iOS multiline input. Android
+  and web retain their existing offset. Typed text is unchanged.
+- The previous CI Metro fixture did not pick up edits on reload. Started an
+  isolated iOS fixture with `EXPO_PUBLIC_API_URL=http://127.0.0.1:3407 EXPO_OFFLINE=1 CI=1 node node_modules/expo/bin/cli start --localhost --port 8098 --max-workers 2`,
+  then `xcrun simctl launch --terminate-running-process booted app.aichat -RCT_jsLocation 127.0.0.1:8098`
+  and `xcrun simctl openurl booted aichat://chat/20000000-0000-4000-8000-000000000002`.
+  Compared `xcrun simctl io booted screenshot` captures using pngjs on iPhone 16e,
+  iOS 26.3 at 3x. Placeholder glyph bounds moved from center y=2330.5 to
+  y=2321.5, matching the plus icon at y=2321.5. Left the test chat open.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (235), `git diff --check`.
+  No configuration changes required. Next T13: physical device checks.
+
+## CHAT-207 / T13 — restore review before DOCX/PDF export
+
+- For explicit creation and short format replies in a document exchange, require
+  the draft tool when available, including after a format card. Exclude the
+  competing direct creation tool when the draft port exists. Suppress unsupported
+  promises during forced calls and acknowledge a persisted draft without another
+  model round. Verified the named tool_choice contract against
+  https://openrouter.ai/docs/api_reference/parameters .
+- Track the submitted run until draft metadata arrives, including fast completion
+  and late snapshot refresh. Link saved drafts to their assistant messages. Keep
+  export behind Create file. Prior text-only promises have no draft to recover.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (237), `git diff --check`,
+  `pnpm test:integration questions.integration.test.ts questions-expiry.integration.test.ts execute.integration.test.ts branching.integration.test.ts file-tools.integration.test.ts file-actions.integration.test.ts`
+  (51, isolated PostgreSQL, scripted models and synthetic storage), and
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'drafted document|new document draft|draft debounce' --workers=2 --fully-parallel --output=/tmp/docPW`
+  (6 desktop/mobile web fixture tests). No new configuration. No live model,
+  production deployment or native run. Next T13: physical device checks.
+
+## CHAT-207 / T13 — responsive document editor
+
+- Reworked the draft as one editable page with inline title, focused block marker,
+  fixed toolbar, save status and explicit export. Kept desktop resizing and used a
+  tall mobile sheet. Added bounded undo/redo for title and blocks, serialized
+  pending saves on exit and localized editor actions. Tables scroll independently.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (239) and
+  `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'draft canvas|drafted document|new document draft|draft debounce' --workers=2 --fully-parallel --output=/tmp/canvasPW`
+  (8 desktop/mobile web fixture tests), plus `git diff --check`.
+- Used `xcrun simctl io booted screenshot` and `adb exec-out screencap -p`
+  with an isolated Expo fixture and synthetic draft on iPhone 16e and Pixel
+  emulators in dark mode. Checked Android keyboard and iOS focus. The iOS
+  simulator did not display a software keyboard. Android logged a missing
+  blur target warning in the isolated host. No native export or live API check.
+  No new configuration. Next T13 — physical device keyboard and export checks.
+
+### T13 — Stable Settings dimensions
+
+- Kept the working tree's 740 × 620 desktop panel within available space and the tall phone sheet. Sized the scrolling body independently of each tab's contents.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (239), `pnpm exec eslint e2e/chat.spec.ts` and `git diff --check -- apps/client/src/settings-modal.tsx e2e/chat.spec.ts docs/PROGRESS.md`.
+- After sandbox port restrictions, ran `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'settings keeps|nested modal dismissal' --workers=2 --fully-parallel --output=/tmp/settingsBoundsWeb` locally. All four Chrome fixture tests passed on desktop and mobile web, including equal bounds across five tabs.
+- No external configuration. Next T13 — native device checks remain pending.
+
+### T13 — Modal dismissal, gestures and reduced motion
+
+- Kept the outgoing panel and its last contents for a 170 ms exit after the
+  210 ms entrance. Added a dedicated phone drag handle with cancellation,
+  preserved the editor save gate and delayed compact composer remount until
+  exit. Removed overlapping web key and animation handlers, enlarged close
+  targets, stabilized settings and timezone panels, and disabled toast motion
+  when reduced motion is enabled.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (239) and `git diff --check`.
+  Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'slow upward scroll|reduced motion keeps|nested modal|reasoning effort is chosen|sidebar row menu|draft canvas|draft debounce|workspace matches shared styling in light' --workers=2 --fully-parallel --output=/tmp/panel25verified`
+  (16 desktop/mobile Chrome tests). An earlier run found a missed web drag
+  and a hold attempted during exit. Switched web dragging to pointer capture
+  and waited for the picker to hide. An alternate-port run was discarded
+  because fixture CORS expects port 8092.
+- Verified fresh synthetic Expo bundles on port 8104 with an isolated Metro cache.
+  `maestro --device "$UDID" test /tmp/p25-ios.yaml` on iPhone 16e (iOS 26.3)
+  and two `adb shell input swipe 640 367 640 1760 600` gestures with
+  `adb exec-out screencap -p` on the Pixel 9 Pro emulator showed timezone
+  picker → settings → home in dark mode. Used ADB after Android Maestro stalled.
+  Inspected native and browser screenshots. Native captures precede the
+  concurrent settings flex adjustments and composer remount refinement, both
+  covered on web. No live accounts or additional configuration.
+- Next T13 — physical-device motion, keyboard and accessibility checks.
+
+### T13 — Image generation preview
+
+- Active generate_image calls show a photo-sized animated sky and localized status, preserving any streamed content. Motion pauses when hidden or reduced. Other tools retain the thinking skeleton.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (239) and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|first send keeps' --workers=2 --fully-parallel --output=/tmp/imageGenPW` (4 Chrome desktop/mobile web fixture tests). Inspected mobile screenshot. Passed `git diff --check -- apps/client/src/live-message.tsx apps/client/src/translations.ts apps/client/src/attachment.tsx e2e/chat.spec.ts`.
+- No new configuration or live provider call. Next T13 — verify native motion and handoff to a real generated attachment.

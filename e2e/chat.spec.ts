@@ -464,6 +464,9 @@ test('Google sign-in uses PKCE and does not request Gmail or Calendar scopes', a
     });
   });
   await page.goto('/sign-in');
+  for (const copy of [/Ready when you are/, /Your models/, /Your first sign-in/, /Bring your own OpenRouter key/]) {
+    await expect(page.getByText(copy)).toHaveCSS('text-align', 'center');
+  }
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByText('Synthetic authorization screen')).toBeVisible();
   expect(authorization).not.toBeNull();
@@ -764,6 +767,29 @@ test('reply suggestions appear under a finished answer and send the chosen reply
   await expect(page.getByTestId('user-message-bubble')).toHaveText('Add examples');
 });
 
+test('summarize sends a single chat request and displays its response', async ({ context, page }) => {
+  await seed(context);
+  const api = await fixture(page, 'Synthetic conversation summary');
+  api.setCompletedWidget(undefined);
+  await page.goto(`/chat/${chatId}`);
+  await page.getByRole('button', { name: 'Summarize chat' }).click();
+  await expect(page.getByText('Synthetic conversation summary', { exact: true })).toBeVisible();
+  expect(api.submissions).toHaveLength(1);
+  expect(api.submissions[0]?.body).toMatchObject({ text: expect.stringMatching(/^Summarize this conversation/) });
+  await expect(page.getByText(/The request failed/)).toHaveCount(0);
+});
+
+async function expectMobileSheet(page: Page, id: string) {
+  const panel = page.getByTestId(id);
+  await expect(panel).toHaveCSS('opacity', '1');
+  await expect(page.getByTestId('modal-backdrop')).toHaveCSS('backdrop-filter', /blur/);
+  const bounds = (await panel.boundingBox())!;
+  expect(bounds.x).toBe(0);
+  expect(bounds.width).toBe(page.viewportSize()!.width);
+  expect(bounds.y + bounds.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  await expect(panel).toHaveCSS('border-bottom-left-radius', '0px');
+}
+
 test('reasoning effort is chosen next to Tools and saved on the chat', async ({
   context,
   page,
@@ -777,6 +803,7 @@ test('reasoning effort is chosen next to Tools and saved on the chat', async ({
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
   await page.getByTestId('reasoning-effort-button').click();
+  if (test.info().project.name === 'mobile-web') await expectMobileSheet(page, 'effort-picker');
   await page.getByTestId('reasoning-effort-high').click();
   await expect.poll(() => f.chatPatches.at(-1)?.reasoning_effort).toBe('high');
   await expect(page.getByTestId('reasoning-effort-button')).toHaveAccessibleName(/High/);
@@ -792,6 +819,7 @@ test('reasoning effort is chosen next to Tools and saved on the chat', async ({
   await page.mouse.up();
   await expect.poll(() => f.chatPatches.at(-1)?.reasoning_effort).toBe('low');
   await expect(page.getByTestId('reasoning-effort-button')).toHaveAccessibleName(/Low/);
+  await expect(track).toBeHidden();
   const trigger = (await page.getByTestId('effort-trigger').boundingBox())!;
   await page.mouse.move(trigger.x + 15, trigger.y + 16);
   await page.mouse.down();
@@ -808,25 +836,38 @@ test('reasoning effort is chosen next to Tools and saved on the chat', async ({
   await expect(track).toBeHidden();
   expect(f.chatPatches.at(-1)?.reasoning_effort).toBe('medium');
   if (test.info().project.name === 'mobile-web') {
-    const grip = page.getByTestId('new-chat-pull');
-    const box = (await grip.boundingBox())!;
+    await expect(page.getByTestId('new-chat-pull')).toHaveCount(0);
+    const thread = page.getByTestId('chat-thread-scroll');
+    const box = (await thread.boundingBox())!;
     const touch = await context.newCDPSession(page);
-    for (const dy of [36, 96]) {
-      const point = { x: box.x + 56, y: box.y + 12 };
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    const point = { x: box.x + box.width / 2, y: box.y + box.height * 0.45 };
+    const preview = page.getByTestId('new-chat-preview');
+    const move = async (dy: number) => {
       await touch.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
-        touchPoints: [{ ...point, y: point.y - dy }],
+        touchPoints: [{ ...point, y: point.y + dy }],
       });
-      await expect(page.getByTestId('new-chat-preview')).toBeVisible();
-      if (dy === 96)
-        await page.screenshot({
-          path: test.info().outputPath('new-chat.png'),
-          animations: 'disabled',
-        });
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      if (dy === 36) await expect(grip).toBeVisible();
-    }
+    };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await move(36);
+    await expect(preview).toBeInViewport();
+    const sheetTop = async () => (await preview.boundingBox())!.y;
+    const partial = await sheetTop();
+    await move(96);
+    await expect.poll(sheetTop).toBeLessThan(partial - 60);
+    await expect(preview.getByText(/What are we doing today/)).toBeInViewport();
+    await move(28);
+    await expect.poll(sheetTop).toBeGreaterThan(partial);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(preview).toHaveCount(0);
+    await expect(thread).toBeVisible();
+
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await move(96);
+    await expect(preview.getByText(/What are we doing today/)).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath('new-chat.png'), animations: 'disabled' });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(thread).toHaveCount(0);
     await expect(page.getByText(/What are we doing today/)).toBeVisible();
     expect(f.submissions).toHaveLength(1);
   }
@@ -979,6 +1020,40 @@ test('an agent question shows its options and sends the chosen answer', async ({
   await expect(page.getByText('Which format should the report use?')).toHaveCount(0);
 });
 
+test('a free-text clarification survives reload and sends the typed city', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Write a report');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  f.askQuestion({
+    id: 'question-1',
+    run_id: runId,
+    tool_call_id: 'tool-synthetic',
+    questions: [
+      {
+        id: 'city',
+        text: 'Which city?',
+        allow_custom: true,
+        options: [],
+      },
+    ],
+    status: 'pending',
+    expires_at: new Date(Date.now() + 12 * 3600_000).toISOString(),
+  });
+  await page.reload();
+  await expect(page.getByText('Which city?')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('agent-question-option')).toHaveCount(0);
+  await page.getByPlaceholder('Your answer', { exact: true }).fill('Lisbon');
+  await page.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect.poll(() => f.answers.length).toBe(1);
+  expect(f.answers[0]).toEqual({ answers: [{ question_id: 'city', custom_text: 'Lisbon' }] });
+  await expect(page.getByText('Which city?')).toHaveCount(0);
+});
+
 test('a drafted document opens in a side panel, saves edits, and creates the file', async ({
   context,
   page,
@@ -1039,6 +1114,9 @@ test('settings expose separate Google consent and require typed account-deletion
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await expect(page.getByText('Google Calendar', { exact: true })).toBeVisible();
+  if (test.info().project.name === 'mobile-web') {
+    await page.getByRole('button', { name: 'Back to settings' }).click();
+  }
   await page.getByRole('button', { name: 'Your account', exact: true }).click();
   await expect(page.getByText('Synthetic Test User', { exact: true })).toBeVisible();
   await page.goto('/settings/data');
@@ -1911,6 +1989,10 @@ test('conversation sidebar collapses on desktop and opens as an edge drawer on m
   await seed(context);
   await fixture(page);
   await page.goto('/');
+  const modelButton = page.getByRole('button', { name: 'Choose model', exact: true });
+  const desktop = test.info().project.name === 'desktop';
+  await expect(modelButton).toHaveCSS('padding-left', desktop ? '10px' : '15px');
+  await expect(modelButton).toHaveCSS('padding-right', desktop ? '10px' : '9px');
   if (test.info().project.name === 'desktop') {
     const sidebar = page.getByTestId('conversation-sidebar');
     await expect(sidebar).toBeVisible();
@@ -2192,6 +2274,13 @@ async function openWorkspace(page: Page, name: string) {
   await expect(page).toHaveURL(/workspace.*tab=projects/);
 }
 
+async function switchWorkspace(page: Page, name: string) {
+  await expect(page.getByLabel('Workspace sections')).toHaveCount(0);
+  const drawer = page.getByRole('button', { name: 'Open conversation history' });
+  if (await drawer.isVisible()) await drawer.click();
+  await page.getByRole('button', { name, exact: true }).last().click();
+}
+
 async function workspaceFixture(page: Page) {
   const projects: Record<string, unknown>[] = [];
   const documents: Record<string, unknown>[] = [];
@@ -2322,6 +2411,7 @@ test('workspace persists project memory, document versions and scheduled task pa
     await page.getByRole('button', { name: 'Open conversation history' }).click();
   }
   await openWorkspace(page, 'Projects');
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
   await page.getByLabel('Project name', { exact: true }).fill('Synthetic career project');
   await page
     .getByLabel('Project memory', { exact: true })
@@ -2331,7 +2421,8 @@ test('workspace persists project memory, document versions and scheduled task pa
     page.getByRole('button', { name: 'Synthetic career project', exact: true }),
   ).toBeVisible();
   expect(f.projects[0]?.memory).toContain('remote teams');
-  await page.getByRole('button', { name: 'Documents', exact: true }).click();
+  await switchWorkspace(page, 'Library');
+  await page.getByRole('button', { name: 'New document', exact: true }).click();
   await page.getByLabel('New document title', { exact: true }).fill('Synthetic plan');
   await page.getByRole('button', { name: 'Create document', exact: true }).click();
   await page
@@ -2343,7 +2434,8 @@ test('workspace persists project memory, document versions and scheduled task pa
   await expect(
     page.getByRole('button', { name: 'Load version 1 into editor', exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Scheduled tasks', exact: true }).click();
+  await switchWorkspace(page, 'Scheduled');
+  await page.getByRole('button', { name: 'New scheduled task', exact: true }).click();
   await page.getByLabel('Scheduled task title', { exact: true }).fill('Synthetic daily review');
   await page
     .getByLabel('Scheduled task instruction', { exact: true })
@@ -2555,6 +2647,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Open conversation history' }).click();
     }
     await openWorkspace(page, 'Projects');
+    await page.getByRole('button', { name: 'New project', exact: true }).click();
     await page.getByLabel('Project name', { exact: true }).fill('Synthetic shared project');
     await page
       .getByLabel('Project memory', { exact: true })
@@ -2570,7 +2663,8 @@ for (const scheme of ['light', 'dark'] as const) {
       animations: 'disabled',
       path: `/tmp/ai-chat-style-projects-${scheme}-${info.project.name}.png`,
     });
-    await page.getByRole('button', { name: 'Documents', exact: true }).click();
+    await switchWorkspace(page, 'Library');
+    await page.getByRole('button', { name: 'New document', exact: true }).click();
     await page.getByLabel('New document title', { exact: true }).fill('Synthetic working document');
     await page.getByRole('button', { name: 'Create document', exact: true }).click();
     await page
@@ -2593,7 +2687,8 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
-    await page.getByRole('button', { name: 'Scheduled tasks', exact: true }).click();
+    await switchWorkspace(page, 'Scheduled');
+    await page.getByRole('button', { name: 'New scheduled task', exact: true }).click();
     await page.getByRole('button', { name: 'Choose scheduled model', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Search models', exact: true })).toBeVisible();
     await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
@@ -2694,6 +2789,57 @@ test('calendar revision UI retains omitted fields and requires a separate fresh 
   expect(f.submissions).toHaveLength(1);
 });
 
+for (const [tab, action, field] of [
+  ['projects', 'New project', 'Project name'],
+  ['documents', 'New document', 'New document title'],
+  ['schedules', 'New scheduled task', 'Scheduled task title'],
+] as const) {
+  test(`empty workspace section ${tab} opens and cancels creation`, async ({ context, page }) => {
+    await seed(context);
+    const api = await fixture(page);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`/workspace?tab=${tab}`);
+    const empty = page.getByTestId(`${tab}-empty`);
+    const input = page.getByLabel(field, { exact: true });
+    await expect(empty).toBeVisible();
+    await expect(input).toHaveCount(0);
+    const rect = (await empty.boundingBox())!;
+    const button = empty.getByRole('button', { name: action, exact: true });
+    const bounds = (await button.boundingBox())!;
+    expect(bounds.x + bounds.width / 2).toBeCloseTo(rect.x + rect.width / 2, 0);
+    await button.click();
+    await expect(input).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(empty).toBeVisible();
+    await expect(input).toHaveCount(0);
+    expect(api.submissions).toHaveLength(0);
+  });
+}
+
+for (const locale of ['en', 'ru'] as const) {
+  test(`empty notifications stay centered in ${locale}`, async ({ context, page }, info) => {
+    await seed(context);
+    await fixture(page, 'Synthetic answer', locale);
+    await page.emulateMedia({ colorScheme: locale === 'en' ? 'dark' : 'light' });
+    await page.goto('/workspace?tab=notifications');
+    const empty = page.getByTestId('notifications-empty');
+    await expect(empty).toContainText(locale === 'ru' ? 'Уведомлений пока нет' : 'No notifications yet');
+    const heading = page.getByRole('heading', { name: locale === 'ru' ? 'Уведомления' : 'Notifications' });
+    await expect(heading).toBeVisible();
+    const label = empty.getByText(locale === 'ru' ? 'Уведомлений пока нет' : 'No notifications yet');
+    const box = (await label.boundingBox())!;
+    expect(Math.abs(box.y + box.height / 2 - page.viewportSize()!.height / 2)).toBeLessThan(80);
+    if (info.project.name === 'mobile-web') {
+      for (const element of [heading, label]) {
+        const rect = (await element.boundingBox())!;
+        expect(rect.x + rect.width / 2).toBeCloseTo(page.viewportSize()!.width / 2, 0);
+      }
+    }
+    await page.screenshot({ path: info.outputPath('notifications.png') });
+  });
+}
+
 test('Russian workspace keeps localized navigation and shared selection styling', async ({
   context,
   page,
@@ -2707,11 +2853,13 @@ test('Russian workspace keeps localized navigation and shared selection styling'
     await page.getByRole('button', { name: 'Открыть историю', exact: true }).click();
   }
   await openWorkspace(page, 'Проекты');
-  await expect(page.getByText('Рабочее пространство', { exact: true })).toBeVisible();
-  const scheduleTab = page.getByRole('button', { name: 'Задачи по расписанию', exact: true });
-  await scheduleTab.click();
-  await expect(scheduleTab).toHaveAttribute('aria-pressed', 'true');
-  await expect(scheduleTab).toHaveCSS('background-color', 'rgb(47, 47, 47)');
+  await expect(page.getByText('Проекты', { exact: true }).last()).toBeVisible();
+  if (info.project.name === 'mobile-web') {
+    await page.getByRole('button', { name: 'Открыть историю', exact: true }).click();
+  }
+  await page.getByRole('button', { name: 'Расписание', exact: true }).last().click();
+  await expect(page.getByText('Задачи по расписанию', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Новая задача', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ежедневно', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -3245,6 +3393,30 @@ test('pending effort blocks send and an unsupported saved level falls back to de
   );
 });
 
+test('pulling down in long history scrolls without opening a new chat', async ({ context, page }, info) => {
+  test.skip(info.project.name !== 'mobile-web', 'Touch gesture');
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget({ version: 1, blocks: [
+    { type: 'markdown', id: 'markdown-0', props: { text: 'History paragraph.\n\n'.repeat(65) } },
+  ] });
+  await page.goto(`/chat/${chatId}`);
+  const thread = page.getByTestId('chat-thread-scroll');
+  const offset = () => thread.evaluate((node) => node.scrollTop);
+  await expect.poll(offset).toBeGreaterThan(300);
+  const before = await offset();
+  const touch = await context.newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 180, y: 240 }] });
+  for (const y of [265, 300, 360, 405]) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 180, y }] });
+  }
+  await expect(page.getByTestId('new-chat-preview')).toHaveCount(0);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(offset).toBeLessThan(before);
+  await expect(thread).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(chatId));
+});
+
 test('slow upward scroll pauses following and expanded input exceeds the compact height', async ({
   page,
   context,
@@ -3271,6 +3443,9 @@ test('slow upward scroll pauses following and expanded input exceeds the compact
   await input.fill('Long draft line\n'.repeat(28));
   await page.getByTestId('composer-expand').click();
   await expect.poll(async () => (await input.boundingBox())?.height).toBeGreaterThan(300);
+  await expect(input).toHaveValue('Long draft line\n'.repeat(28));
+  await page.getByRole('button', { name: 'Collapse composer' }).click();
+  await expect(page.getByTestId('composer-expanded-sheet')).toHaveCount(0);
   await expect(input).toHaveValue('Long draft line\n'.repeat(28));
 });
 
@@ -3434,6 +3609,7 @@ test('short replies default on, survive creation and reload, and can be re-enabl
   const tools = page.getByRole('button', { name: 'Choose tools', exact: true });
   const toggle = page.getByRole('switch', { name: 'Short replies' });
   await tools.click();
+  if (test.info().project.name === 'mobile-web') await expectMobileSheet(page, 'dialog-panel');
   await expect(toggle).toBeChecked();
   await page.getByTestId('dialog-panel').screenshot({
     path: info.outputPath('short-replies.png'),
@@ -3505,6 +3681,39 @@ test('adjacent citations open separate links without exposing raw tags', async (
   }
 });
 
+test('Generative UI map connects only the requested stops in travel order', async ({ context, page }, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget({ version: 1, blocks: [{
+    type: 'map', id: 'route', props: {
+      title: 'Варшава — Париж',
+      routes: [[1, 2, 3, 4]],
+      markers: [
+        { label: 'Варшава', lat: 52.23, lon: 21.01 },
+        { label: '2. Берлин', lat: 52.52, lon: 13.41 },
+        { label: 'Франкфурт', lat: 50.11, lon: 8.68 },
+        { label: 'Париж', lat: 48.86, lon: 2.35 },
+      ],
+    },
+  }] });
+  await page.goto(`/chat/${chatId}`);
+  const map = page.getByTestId('generative-ui-map');
+  await expect(map.getByText(/Schematic route/)).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Берлин', exact: true })).toBeVisible();
+  await map.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const line = map.locator('svg path[fill="none"]');
+  await expect(line).toHaveAttribute('d', /^M2101 .*L1341 .*L868 .*L235 /);
+  await map.screenshot({ path: info.outputPath('route.png'), scale: 'css' });
+  const path = await line.getAttribute('d');
+  const width = await line.getAttribute('stroke-width');
+  await map.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(line).toHaveAttribute('d', path!);
+  await expect(line).not.toHaveAttribute('stroke-width', width!);
+  await map.getByRole('button', { name: 'Reset map' }).click();
+  await expect(line).toHaveAttribute('stroke-width', width!);
+});
+
 test('Generative UI map fits, zooms and focuses regions and markers', async ({ context, page }, info) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await seed(context);
@@ -3523,6 +3732,7 @@ test('Generative UI map fits, zooms and focuses regions and markers', async ({ c
   await page.goto(`/chat/${chatId}`);
   const map = page.getByTestId('generative-ui-map');
   await expect(map).toBeVisible();
+  await expect(map.locator('svg path[fill="none"]')).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Мадрид', exact: true })).toBeVisible();
   await map.evaluate((node) => node.scrollIntoView({ block: 'center' }));
   await map.screenshot({ path: info.outputPath('map.png'), scale: 'css' });
@@ -3654,4 +3864,203 @@ test('browser steps stay aligned with the composer at wide and compact sizes', a
       }
     }
   }
+});
+
+test('the empty composer optically centers its placeholder without shifting typed text', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/');
+  const input = page.getByLabel('Message', { exact: true });
+  await expect(input).toHaveAttribute('placeholder', 'Send a message');
+  const field = await input.boundingBox();
+  const frame = await page.getByTestId('composer-frame').boundingBox();
+  if (!field || !frame) throw new Error('Composer is missing');
+  const offset = field.y + field.height / 2 - frame.y - frame.height / 2;
+  expect(offset).toBeCloseTo(-1, 0);
+  await input.fill('First line\nSecond line');
+  await expect(input).toHaveCSS('transform', 'none');
+  await input.clear();
+  await expect(input).toHaveValue('');
+});
+
+test('a new document draft opens automatically before file creation', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Word, краткий обзор');
+  f.addDraft({
+    id: 'draft-history',
+    title: 'История древнего мира',
+    format: 'docx',
+    blocks: [{ type: 'paragraph', text: 'Месопотамия и Египет.' }],
+  });
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  await expect(page.getByTestId('draft-panel')).toBeVisible();
+  await expect(page.getByLabel('Draft title')).toHaveValue('История древнего мира');
+  expect(f.draftCreates).toHaveLength(0);
+  await page.getByRole('button', { name: 'Back', exact: true }).last().click();
+  await expect(page.getByTestId('draft-panel')).toHaveCount(0);
+  await page.getByTestId('draft-link').click();
+  await expect(page.getByTestId('draft-panel')).toBeVisible();
+  expect(f.draftCreates).toHaveLength(0);
+});
+
+test('draft canvas wraps long text, undoes edits and keeps wide tables inside the page', async ({ context, page }, info) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Сделай краткий обзор истории древнего мира в Word');
+  const body = 'Первые города возникли в долинах крупных рек. Вода помогала выращивать зерно, перевозить товары и связывать поселения друг с другом.';
+  f.addDraft({
+    id: 'draft-long', title: 'История древнего мира', format: 'docx',
+    blocks: [
+      { type: 'paragraph', text: body },
+      { type: 'heading', level: 2, text: 'Первые цивилизации' },
+      { type: 'list', ordered: false, items: [
+        'Месопотамия — первые города и клинопись.',
+        'Древний Египет — земледелие в долине Нила.',
+        'Долина Инда — города с продуманной планировкой.',
+      ] },
+      { type: 'heading', level: 2, text: 'Ключевые события' },
+      { type: 'table', header: ['Период', 'Регион', 'Событие'], rows: [['ок. 3200 до н. э.', 'Шумер', 'Появление письменности'], ['ок. 3100 до н. э.', 'Египет', 'Объединение царств']] },
+    ],
+  });
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const panel = page.getByTestId('draft-panel');
+  await expect(panel).toBeVisible();
+  const input = page.getByLabel('Paragraph text', { exact: true });
+  await expect(input).toHaveValue(body);
+  await expect.poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(page.getByTestId('draft-toolbar')).toBeVisible();
+  await expect.poll(() => panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await panel.screenshot({path: info.outputPath('editor.png')});
+  await input.fill('New text');
+  await page.getByLabel('Undo', { exact: true }).click();
+  await expect(input).toHaveValue(body);
+  await page.getByLabel('Redo', { exact: true }).click();
+  await expect(input).toHaveValue('New text');
+  await page.getByLabel('Add paragraph', { exact: true }).click();
+  await expect(page.getByLabel('Paragraph text', { exact: true })).toHaveCount(2);
+  expect(f.draftCreates).toHaveLength(0);
+});
+
+test('nested modal dismissal leaves settings open and the sheet grip supports dragging', async ({
+  context, page,
+}, info) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/');
+  await openAccountMenu(page, info.project.name);
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
+  const settings = page.getByTestId('settings-modal');
+  await expect(settings).toHaveCSS('opacity', '1');
+  const close = settings.getByRole('button', { name: 'Close dialog' });
+  expect((await close.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: info.outputPath('settings.png') });
+  await settings.getByRole('button', { name: 'Calendar timezone' }).click();
+  const zones = page.getByTestId('timezone-modal');
+  await expect(zones).toHaveCSS('opacity', '1');
+  await expect(zones.getByLabel('Search timezones')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('zones.png') });
+  await page.keyboard.press('Escape');
+  await expect(zones).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  if (info.project.name === 'mobile-web') {
+    const grip = (await settings.getByTestId('sheet-grip').boundingBox())!;
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 120, { steps: 10 });
+    await expect.poll(async () => (await settings.boundingBox())!.y).toBeGreaterThan(grip.y + 60);
+    await page.mouse.up();
+  } else {
+    await close.click();
+  }
+  await expect(settings).toHaveCount(0);
+});
+
+test('settings keeps the same bounds across tabs', async ({ context, page }, info) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/');
+  await openAccountMenu(page, info.project.name);
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
+  const settings = page.getByTestId('settings-modal');
+  const button = (name: string) => settings.getByRole('button', { name, exact: true });
+  await expect(settings).toHaveCSS('opacity', '1');
+  await expect(button('Connections')).toBeVisible();
+  const bounds = await settings.boundingBox();
+  const mobile = info.project.name === 'mobile-web';
+  if (!mobile) expect(bounds).toMatchObject({ width: 740, height: 620 });
+  for (const tab of ['OpenRouter key', 'Connections', 'Data & account', 'Your account']) {
+    await button(tab).click();
+    await expect(button('Calendar timezone')).toHaveCount(0);
+    expect(await settings.boundingBox()).toEqual(bounds);
+    await button(mobile ? 'Back to settings' : 'General').click();
+    await expect(button('Calendar timezone')).toBeVisible();
+    expect(await settings.boundingBox()).toEqual(bounds);
+  }
+});
+
+test('reduced motion keeps settings and confirmation toast static', async ({ context, page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await seed(context);
+  await fixture(page);
+  await page.goto('/');
+  await openAccountMenu(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
+  const panel = page.getByTestId('settings-modal');
+  await expect(panel).toHaveCSS('opacity', '1');
+  await panel.getByRole('button', { name: 'Dark', exact: true }).click();
+  const toast = page.getByTestId('toast');
+  await expect(toast).toHaveText('Appearance updated.');
+  const samples = await toast.evaluate(async (element) => {
+    const frames = [];
+    for (let i = 0; i < 5; i++) {
+      await new Promise(requestAnimationFrame);
+      const style = getComputedStyle(element);
+      frames.push([Number(style.opacity), new DOMMatrix(style.transform).m41]);
+    }
+    return frames;
+  });
+  expect(samples).toEqual(Array(5).fill([1, 0]));
+  await expect(toast).toHaveCount(0);
+});
+
+test('image generation replaces thinking lines until the run completes', async ({ context, page }, info) => {
+  await seed(context);
+  const f = await fixture(page);
+  const finish = Promise.withResolvers<void>();
+  await page.route(`http://localhost:3001/v1/runs/${runId}/events**`, async (route) => {
+    await finish.promise;
+    await route.fallback();
+  });
+  await page.route(`http://localhost:3001/v1/runs/${runId}`, async (route) => {
+    const snapshot = f.snapshot();
+    if (snapshot.run?.status === 'completed') return route.fallback();
+    return route.fulfill({ json: { data: {
+      ...snapshot,
+      run: { ...snapshot.run, status: 'running' },
+      tool_calls: [{ id: 'tc-image', name: 'generate_image', status: 'executing', arguments: {} }],
+    } } });
+  });
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Create a photo of a seaside cottage');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const preview = page.getByTestId('image-generation');
+  try {
+    await expect(preview).toBeInViewport();
+    await expect(preview).toHaveText('Creating image…');
+    await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('image-preview.png') });
+  } finally {
+    finish.resolve();
+  }
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  await expect(preview).toHaveCount(0);
 });

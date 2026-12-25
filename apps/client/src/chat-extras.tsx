@@ -1,3 +1,4 @@
+import { ModalPanel } from './modal-panel';
 import { useEffect, useState, useRef } from 'react';
 import { BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
@@ -79,10 +80,10 @@ export function ChatExtras({
     }
   }
   useEffect(() => {
-    if (!open) return;
+    if (!open || !wide) return;
     if (Platform.OS === 'web') {
       const close = (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) {
           event.preventDefault();
           setOpen(false);
         }
@@ -95,7 +96,7 @@ export function ChatExtras({
       return true;
     });
     return () => subscription.remove();
-  }, [open]);
+  }, [open, wide]);
   function draftAndClose(text: string) {
     onDraft(text);
     setOpen(false);
@@ -149,28 +150,30 @@ export function ChatExtras({
     !!contextAdvice.data?.context_length &&
     contextAdvice.data.input_tokens_estimated > contextAdvice.data.context_length * 0.7;
 
-  if (!open && !longContext) return null;
+  if (wide && !open && !longContext) return null;
 
-  return (
+  const content = (
     <View
       style={{
         paddingHorizontal: 16,
         paddingTop: open ? 12 : 56,
         paddingBottom: 6,
         gap: 8,
-        ...(open
-          ? {
-              position: 'absolute',
-              top: 52,
-              bottom: 0,
-              right: 0,
-              ...(wide ? { width: 420 } : { left: 0 }),
-              zIndex: 25,
-              backgroundColor: c.background,
-              borderLeftWidth: wide ? 1 : 0,
-              borderColor: c.border,
-            }
-          : {}),
+        ...(open && !wide
+          ? { flex: 1 }
+          : open
+            ? {
+                position: 'absolute',
+                top: 52,
+                bottom: 0,
+                right: 0,
+                width: 420,
+                zIndex: 25,
+                backgroundColor: c.background,
+                borderLeftWidth: 1,
+                borderColor: c.border,
+              }
+            : {}),
       }}
     >
       {longContext && (
@@ -504,6 +507,15 @@ export function ChatExtras({
         </ScrollView>
       )}
     </View>
+  );
+  if (wide) return content;
+  return (
+    <>
+      {longContext && content}
+      <ModalPanel visible={open} close={() => setOpen(false)} tall>
+        {content}
+      </ModalPanel>
+    </>
   );
 }
 

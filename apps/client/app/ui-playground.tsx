@@ -1,3 +1,4 @@
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useMemo, useState } from 'react';
 import { Redirect } from 'expo-router';
 import { ScrollView, StyleSheet } from 'react-native';
@@ -29,7 +30,13 @@ const reviewDemo: WidgetSpec = {
   state: [{ key: 'note', type: 'text', initial: '', maxLength: 80 }],
   nodes: [
     { id: 'note_input', type: 'text_input', label: 'Demo note', key: 'note' },
-    { id: 'form', type: 'submit', label: 'Review demo note', prompt: 'Summarize this note', fields: ['note'] },
+    {
+      id: 'form',
+      type: 'submit',
+      label: 'Review demo note',
+      prompt: 'Summarize this note',
+      fields: ['note'],
+    },
     {
       id: 'draft',
       type: 'create_mail_draft',
@@ -138,12 +145,20 @@ const demo: UiDocument = {
           { type: 'circle', x: 152, y: 43, radius: 21, tone: 'info' },
           {
             type: 'polygon',
-            points: [{ x: 32, y: 94 }, { x: 94, y: 37 }, { x: 156, y: 94 }],
+            points: [
+              { x: 32, y: 94 },
+              { x: 94, y: 37 },
+              { x: 156, y: 94 },
+            ],
             tone: 'accent',
           },
           {
             type: 'polygon',
-            points: [{ x: 113, y: 94 }, { x: 170, y: 55 }, { x: 209, y: 94 }],
+            points: [
+              { x: 113, y: 94 },
+              { x: 170, y: 55 },
+              { x: 209, y: 94 },
+            ],
             tone: 'success',
           },
           { type: 'line', from: { x: 32, y: 104 }, to: { x: 209, y: 104 }, tone: 'accent' },
@@ -163,16 +178,18 @@ export default function UiPlayground() {
   const actions = useMemo(() => ({ disabled: false, submit }), [submit]);
   if (!__DEV__) return <Redirect href="/" />;
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.background }}
-      contentContainerStyle={styles.content}
-    >
-      <GenerativeResponse text="" ui={demo} pending={false} />
-      <WidgetActions.Provider value={actions}>
-        <InteractiveWidget spec={reviewDemo} actionScope={reviewScope} />
-        {reviewed && <Copy>Demo confirmed locally. No request was sent.</Copy>}
-      </WidgetActions.Provider>
-    </ScrollView>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+      <ScrollView
+        style={{ backgroundColor: colors.background }}
+        contentContainerStyle={styles.content}
+      >
+        <GenerativeResponse text="" ui={demo} pending={false} />
+        <WidgetActions.Provider value={actions}>
+          <InteractiveWidget spec={reviewDemo} actionScope={reviewScope} />
+          {reviewed && <Copy>Demo confirmed locally. No request was sent.</Copy>}
+        </WidgetActions.Provider>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
