@@ -1,4 +1,5 @@
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useReducedMotion } from 'react-native-reanimated';
 import { ui, cardFrame } from './ui-tokens';
 import { Pressable, Text, TextInput } from './locale-ui';
 import { FoolSpinner } from './fool-spinner';
@@ -154,10 +155,16 @@ export function ErrorNotice({ error, centered }: { error: unknown; centered?: bo
 
 export function Loading() {
   const { colors: c } = useTheme();
+  const reduced = useReducedMotion();
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(0.96)).current;
   useEffect(() => {
-    Animated.parallel([
+    if (reduced) {
+      opacity.setValue(1);
+      scale.setValue(1);
+      return;
+    }
+    const enter = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
         duration: 420,
@@ -170,7 +177,8 @@ export function Loading() {
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-    ]).start();
+    ]);
+    enter.start();
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(scale, {
@@ -190,9 +198,10 @@ export function Loading() {
     const delay = setTimeout(() => pulse.start(), 520);
     return () => {
       clearTimeout(delay);
+      enter.stop();
       pulse.stop();
     };
-  }, [opacity, scale]);
+  }, [opacity, scale, reduced]);
   return (
     <View
       style={{

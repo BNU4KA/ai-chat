@@ -27,3 +27,10 @@ describe('language preferences', () => {
     expect(profilePatchSchema.safeParse({ locale: 'fr' }).success).toBe(false);
   });
 });
+
+it('translates document actions while keeping user titles unchanged', () => {
+  expect(translate('Open draft Saved', 'ru')).toBe('Открыть черновик «Saved»');
+  expect(translate('Open file History.pdf', 'ru')).toBe('Открыть файл «History.pdf»');
+  expect(translate('File format', 'ru')).toBe('Формат файла');
+  expect(translate('Your own answer to Why?', 'ru')).toContain('Why?');
+});

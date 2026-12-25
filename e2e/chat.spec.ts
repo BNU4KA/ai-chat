@@ -511,6 +511,7 @@ test('an authenticated user creates a chat, chooses a model and receives one per
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
   await expect(page.getByText('Synthetic-report.docx', { exact: true })).toBeVisible();
+  await expect(page).toHaveScreenshot('active-chat.png', visualOptions);
   expect(f.submissions).toHaveLength(1);
   expect(f.submissions[0]?.key).toMatch(/^[0-9a-f-]{36}$/);
   await expect(page.getByRole('button', { name: 'Retry last response' })).toBeVisible();
@@ -799,6 +800,7 @@ test('summarize sends a single chat request and displays its response', async ({
   const api = await fixture(page, 'Synthetic conversation summary');
   api.setCompletedWidget(undefined);
   await page.goto(`/chat/${chatId}`);
+  if (page.viewportSize()!.width < 1024) await page.getByRole('button', { name: 'Conversation menu' }).click();
   await page.getByRole('button', { name: 'Summarize chat' }).click();
   await expect(page.getByText('Synthetic conversation summary', { exact: true })).toBeVisible();
   expect(api.submissions).toHaveLength(1);
@@ -1040,6 +1042,7 @@ test('an agent question shows its options and sends the chosen answer', async ({
   });
   await page.reload();
   await expect(page.getByText('Which format should the report use?')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('agent-question-dock')).toHaveScreenshot('question.png', visualOptions);
   await page.getByRole('radio', { name: 'Detailed' }).click();
   await page.getByRole('button', { name: 'Answer', exact: true }).click();
   await expect.poll(() => f.answers.length).toBe(1);
@@ -4317,6 +4320,7 @@ test('draft format persists without creating a file and applies the last choice 
   await page.getByTestId('draft-link').click();
   await expect(pdf).toBeChecked();
   await expect(panel.getByText('Nile Valley')).toBeVisible();
+  await expect(panel).toHaveScreenshot('draft.png', visualOptions);
   await docx.click();
   await panel.getByRole('button', { name: 'Create file' }).click();
   await expect(panel.getByText('File created')).toBeVisible();
@@ -4325,3 +4329,169 @@ test('draft format persists without creating a file and applies the last choice 
   expect(f.draftPatches.at(-1)).toMatchObject({ format: 'docx' });
   expect(f.draftCreates).toEqual(['format-choice']);
 });
+
+const visualOptions = {
+  animations: 'disabled', caret: 'hide', scale: 'css', maxDiffPixelRatio: 0.001,
+} as const;
+
+for (const locale of ['en', 'ru'] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`UI-18 chat and panels ${locale} ${scheme}`, async ({ context, page }, info) => {
+      await seed(context);
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await fixture(page, undefined, locale);
+      await page.goto('/');
+      const model = page.getByRole('button', { name: locale === 'ru' ? 'Выбрать модель' : 'Choose model' });
+      await expect(model).toBeVisible();
+      await expect(page.getByText(/Synthetic\?/).first()).toBeVisible();
+      const prefix = locale + '-' + scheme;
+      await expect(page).toHaveScreenshot(prefix + '-home.png', visualOptions);
+      await model.click();
+      const picker = page.getByTestId(info.project.name === 'desktop' ? 'model-popover' : 'dialog-panel');
+      await expect(picker.getByText('Synthetic Model', { exact: true }).first()).toBeVisible();
+      await expect(picker).toHaveScreenshot(prefix + '-models.png', visualOptions);
+      await page.keyboard.press('Escape');
+      await expect(picker).toHaveCount(0);
+      await openAccountMenu(page);
+      await page.getByRole('button', { name: locale === 'ru' ? 'Настройки' : 'Settings', exact: true }).last().click();
+      await expect(page.getByTestId('settings-modal')).toHaveScreenshot(prefix + '-settings.png', visualOptions);
+    });
+  }
+}
+
+test('UI-18 search distinguishes pending, failure and empty results', async ({ context, page }, info) => {
+  await seed(context);
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await fixture(page);
+  const gate = Promise.withResolvers<void>();
+  let failed = true;
+  await page.route('**/v1/search/messages**', async (route) => {
+    await gate.promise;
+    if (failed) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: { data: [] } });
+  });
+  await page.goto('/');
+  if (info.project.name === 'mobile-web') {
+    await page.getByRole('button', { name: 'Open conversation history' }).click();
+  }
+  await page.getByRole('button', { name: 'Search conversation history' }).click();
+  const panel = page.getByTestId('search-modal');
+  await panel.getByLabel('Search chats and messages').fill('absent');
+  await expect(panel.getByText('Searching…')).toBeVisible();
+  await expect(panel.getByText('No matching chats.')).toHaveCount(0);
+  await expect(panel).toHaveScreenshot('search-loading.png', visualOptions);
+  gate.resolve();
+  await expect(panel.getByText('Some results could not be loaded.')).toBeVisible();
+  await expect(panel.getByText('No matching chats.')).toHaveCount(0);
+  await expect(panel).toHaveScreenshot('search-error.png', visualOptions);
+  failed = false;
+  await panel.getByRole('button', { name: 'Try again' }).click();
+  await expect(panel.getByText('No matching chats.')).toBeVisible();
+});
+
+test('UI-11 tablet sheets dismiss back to the model trigger and leave the draft intact', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  await page.setViewportSize({ width: 820, height: 900 });
+  await page.goto('/');
+  const input = page.getByLabel('Message', { exact: true });
+  await input.fill('Keep this draft');
+  const model = page.getByRole('button', { name: 'Choose model' });
+  await model.focus();
+  await page.keyboard.press('Enter');
+  const sheet = page.getByTestId('dialog-panel');
+  await expect(sheet.getByTestId('sheet-grip')).toBeVisible();
+  await expect(sheet).toHaveCSS('opacity', '1');
+  const bounds = (await sheet.boundingBox())!;
+  expect(bounds.width).toBeCloseTo(820, 0);
+  expect(bounds.y + bounds.height).toBeCloseTo(900, 0);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(model).toBeFocused();
+  await expect(input).toHaveValue('Keep this draft');
+});
+
+test('UI-13 offline state preserves input and allows sending after recovery', async ({ context, page }) => {
+  await seed(context);
+  await fixture(page);
+  await page.goto('/');
+  const input = page.getByLabel('Message', { exact: true });
+  const send = page.getByRole('button', { name: 'Send ↑', exact: true });
+  await input.fill('Stay here');
+  await expect(send).toBeEnabled();
+  await context.setOffline(true);
+  try {
+    await expect(page.getByText('Connection unavailable. Check your network.')).toBeVisible();
+    await expect(send).toBeDisabled();
+    await expect(input).toHaveValue('Stay here');
+  } finally {
+    await context.setOffline(false);
+  }
+  await expect(send).toBeEnabled();
+  await expect(page.getByText('Connection unavailable. Check your network.')).toHaveCount(0);
+});
+
+test('UI-15 reopens a draft at its last scroll position', async ({ context, page }) => {
+  await seed(context);
+  const api = await fixture(page);
+  await page.goto('/');
+  api.addDraft({
+    id: 'draft-scroll-position', title: 'Field notes', format: 'docx',
+    blocks: Array.from({ length: 42 }, (_, index) => ({ type: 'paragraph', text: 'Entry ' + index })),
+  });
+  await page.getByLabel('Message', { exact: true }).fill('Draft notes');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const scroll = page.getByTestId('draft-scroll');
+  await scroll.evaluate((node) => { node.scrollTop = 320; });
+  await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(320);
+  await page.getByTestId('draft-panel').getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(scroll).toHaveCount(0);
+  await page.getByTestId('draft-link').click();
+  await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(320);
+});
+
+for (const motion of ['reduce', 'no-preference'] as const) {
+  test('UI-17 streamed text respects ' + motion, async ({ context, page }) => {
+    await seed(context);
+    await page.emulateMedia({ reducedMotion: motion });
+    const text = 'Начало ' + '👋 hello '.repeat(60) + 'конец';
+    const api = await fixture(page, text);
+    const finish = Promise.withResolvers<void>();
+    await page.route('**/v1/runs/*/events**', async (route) => {
+      await finish.promise;
+      return route.fallback();
+    });
+    await page.route('**/v1/runs/' + runId, async (route) => {
+      const current = api.snapshot();
+      return route.fulfill({ json: { data: {
+        ...current,
+        run: { ...current.run, status: 'running' },
+        assistant_message: { ...current.assistant_message, content: text },
+      } } });
+    });
+    await page.goto('/');
+    await page.getByLabel('Message', { exact: true }).fill('Test streaming');
+    await page.evaluate(() => {
+      const samples: string[] = [];
+      const observer = new MutationObserver(() => {
+        const value = document.querySelector('[data-testid="assistant-message-body"]')?.textContent;
+        if (!value || samples.at(-1) === value) return;
+        samples.push(value);
+        if (value.includes('конец')) observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, { samples });
+    });
+    try {
+      await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+      await expect(page.getByTestId('assistant-message-body')).toContainText('конец');
+      const samples = await page.evaluate(() => (window as Window & { samples?: string[] }).samples!);
+      const partial = samples.filter(value => value.startsWith('Начало') && !value.includes('конец'));
+      if (motion === 'reduce') expect(partial).toHaveLength(0);
+      else expect(partial.length).toBeGreaterThan(1);
+      expect(samples.every(value => value.isWellFormed())).toBe(true);
+    } finally {
+      finish.resolve();
+    }
+  });
+}

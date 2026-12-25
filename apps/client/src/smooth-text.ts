@@ -1,7 +1,13 @@
-export function revealStep(current: number, goal: number) {
-  if (current >= goal) return goal;
-  const gap = goal - current;
-  return current + (gap > 36 ? Math.ceil(gap / 6) : Math.min(2, gap));
+// Work in elapsed time so a 120 Hz screen and a busy JS thread keep the same pace.
+export function revealFrame(current: number, text: string, elapsed: number, streaming: boolean) {
+  const gap = text.length - current;
+  if (gap <= 0) return text.length;
+  const fraction = 1 - Math.exp(-elapsed / (streaming ? 110 : 48));
+  const step = Math.max(1, Math.round(elapsed / (streaming ? 15 : 5)), Math.ceil(gap * fraction));
+  let end = Math.min(text.length, current + step);
+  // A cut between UTF-16 surrogate halves would flash a replacement glyph.
+  if (end < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(end))) end++;
+  return end;
 }
 
 export function splitStreamTail(value: string): [string, string] {

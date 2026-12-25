@@ -3173,3 +3173,28 @@ model calls, schema migration or deployment.
 - Node 26.13.0 and pnpm 12.18.0 passed `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 on a temporary local cluster, stopped) and `git diff --cached --check`.
 - Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'first send keeps|document tool shows|image generation replaces|switching chats keeps|sidebar row menu|draft format|drafted document|photo attachment' --workers=2 --fully-parallel --output=/tmp/chat-release-pw` (16) and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'settings keeps|nested modal dismissal|conversation sidebar collapses|workspace matches' --workers=2 --fully-parallel --output=/tmp/chat-release-panels` (10 after aligning the workspace assertion with the shared pill radius).
 - Next T14 — verify both GitHub jobs and public revision, readiness, sign-in and anonymous profile for this release. No new configuration.
+
+### T14 — Production web verification
+
+- `git push origin master` published e42ad21efe5032b404099f4428ea3483b2bce664. [CI](https://github.com/BNU4KA/ai-chat/actions/runs/51810072256) and [Deploy web](https://github.com/BNU4KA/ai-chat/actions/runs/51810280572) succeeded, including the publish step. Web release 20261225T155426Z inferred from the publish step start and revision file Last-Modified, without direct VPS symlink inspection.
+- `git ls-remote origin refs/heads/master` matched `curl -fsS https://chat.agent-gabena.site/revision.txt`. Public JS returned 200 with thinking-brain and image-generation markers. GET /health/ready reported database and queue ok, GET /sign-in returned 200 and anonymous GET /v1/profile returned 401.
+- No live sign-in, API/worker redeployment or native publication. Next T13 — validate separate client edits made after release staging before their own release.
+
+### T13 — UI-09 through UI-18
+
+- UI-09 and UI-10 expanded shared type, spacing, icon, target and transition values across the chat, settings, navigation and common controls.
+- UI-11 aligned sheet behavior below 1024 px, including the account menu. Desktop menus remain anchored. The history drawer stays on the left.
+- UI-12 shared the frame for approvals, questions and widgets and the horizontal file row for drafts and attachments.
+- UI-13 separated search and draft loading, errors, retries and successful empty responses. A connection notice follows browser connectivity and failed API transport.
+- UI-14 moved the compact header summary action into the conversation menu. UI-15 enlarged editor controls and kept the save status stable. The most recent draft body cursor and scroll offset stay in memory while the chat remains mounted.
+- UI-16 added Russian labels, localized dynamic actions, focus rings and accessible selection and status feedback. UI-17 added elapsed-time Markdown reveal independent of chunk delivery, reply fade-in, reduced-motion handling and phone selection feedback.
+- UI-18 created 34 macOS Chrome reference images for desktop and mobile web. After the sandbox blocked localhost, ran the synthetic Expo server with local port access. Passed 16 tests with `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=3 --fully-parallel --output=/tmp/ui18pw -g 'UI-18|authenticated user creates|agent question shows|draft format' --update-snapshots=missing`.
+- The concurrent e42ad21 release picked up early shared component edits. Later changes are local. No new credentials. Next T13 — verify the complete web suite and physical devices.
+
+### T13 — UI-09 through UI-18 verification
+
+- Node 26.13.0 and pnpm 12.18.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (260) and `git diff --check`. The client export passed from apps/client with `CI=1 EXPO_OFFLINE=1 EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL=http://127.0.0.1:3001 node node_modules/expo/bin/cli export --platform ios --platform android --platform web --max-workers 2 --output-dir /private/tmp/ai-ui18-final`.
+- Ran `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=3 --fully-parallel --output=/tmp/ui18pw --update-snapshots=none` on macOS Chrome. 176 passed, the desktop pull gesture case was skipped and the synthetic desktop sign-in timed out. All reference images matched.
+- Blocked chat submission when the browser reports offline. Added checks for recovery, tablet dismissal and focus, and restored draft scroll. Passed 30 cases including the previous timeout and all 34 images with `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=3 --fully-parallel --output=/tmp/ui18pw --update-snapshots=none -g 'Google sign-in|UI-11|UI-13|UI-15|UI-18|authenticated user creates|agent question shows|draft format|reasoning effort is chosen|first send keeps|summarize sends'`.
+- Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts --workers=3 --fully-parallel --output=/tmp/ui18pw --update-snapshots=none -g 'UI-17|reasoning effort is chosen'` (6). Observed intermediate text with regular motion, immediate display with reduced motion and well-formed Unicode throughout. Kept extra touch padding on the effort trigger only.
+- No new credentials. Next T13 — physical iOS and Android checks for keyboard, haptics, screen readers and nested sheet dismissal. Browser offline events are supplemented by API transport failure reporting on native. No live OAuth or release of the remaining changes.

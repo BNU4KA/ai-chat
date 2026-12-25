@@ -11,6 +11,9 @@ export function detectLanguage(
 export function translate(message: string, language: 'en' | 'ru'): string {
   if (language === 'en') return message;
   if (russian[message]) return russian[message];
+  if (message.startsWith('Open draft ')) return message.replace('Open draft ', 'Открыть черновик «') + '»';
+  if (message.startsWith('Open file ')) return message.replace('Open file ', 'Открыть файл «') + '»';
+  if (message.startsWith('Your own answer to ')) return message.replace('Your own answer to ', 'Ваш ответ на вопрос «') + '»';
   const trimmed = message.trim();
   if (russian[trimmed]) return message.replace(trimmed, russian[trimmed]!);
   if (message.startsWith('Account settings for '))

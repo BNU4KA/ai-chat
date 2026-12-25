@@ -3,7 +3,7 @@ import { BRAND_NAME } from './brand';
 import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { AnsweringSpark, FoolSpinner } from './fool-spinner';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -201,6 +201,71 @@ function ConversationSidebarView(props: SidebarProps) {
     top: number;
   } | null>(null);
   const [profileMenu, setProfileMenu] = useState(false);
+  const pendingAction = useRef<(() => void) | undefined>(undefined);
+  function finishProfileAction() {
+    const action = pendingAction.current;
+    pendingAction.current = undefined;
+    action?.();
+  }
+  function chooseProfileAction(action?: () => void) {
+    setProfileMenu(false);
+    if (winWidth < ui.desktop) pendingAction.current = action;
+    else action?.();
+  }
+  const profileActions = (
+    <>
+      {props.onSettings && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+          onPress={() => chooseProfileAction(props.onSettings)}
+          style={({ hovered }) => [
+            styles.menuItem,
+            {
+              minHeight: winWidth < ui.desktop ? 48 : undefined,
+              backgroundColor: hovered ? c.hover : 'transparent',
+            },
+          ]}
+        >
+          <ChatGptIcon name="settings" size={15} color={c.text} />
+          <Text style={{ fontSize: ui.type.caption, color: c.text }}>Settings</Text>
+        </Pressable>
+      )}
+      {props.onConnections && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Connections"
+          onPress={() => chooseProfileAction(props.onConnections)}
+          style={({ hovered }) => [
+            styles.menuItem,
+            {
+              minHeight: winWidth < ui.desktop ? 48 : undefined,
+              backgroundColor: hovered ? c.hover : 'transparent',
+            },
+          ]}
+        >
+          <ChatGptIcon name="globe" size={15} color={c.text} />
+          <Text style={{ fontSize: ui.type.caption, color: c.text }}>Connections</Text>
+        </Pressable>
+      )}
+      {props.onSignOut && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Sign out"
+          onPress={() => chooseProfileAction(props.onSignOut)}
+          style={({ hovered }) => [
+            styles.menuItem,
+            {
+              minHeight: winWidth < ui.desktop ? 48 : undefined,
+              backgroundColor: hovered ? c.hover : 'transparent',
+            },
+          ]}
+        >
+          <Text style={{ fontSize: ui.type.caption, color: c.danger }}>Sign out</Text>
+        </Pressable>
+      )}
+    </>
+  );
   const [kawasakiParty, setKawasakiParty] = useState(0);
   const [partyActive, setPartyActive] = useState(false);
 
@@ -564,77 +629,24 @@ function ConversationSidebarView(props: SidebarProps) {
 
       <View style={{ position: 'relative', gap: 6 }}>
         <View style={[styles.divider, { backgroundColor: c.sidebarDivider }]} />
-        {props.expanded && profileMenu && (
-          <View
+        {winWidth < ui.desktop ? (
+          <ModalPanel
+            visible={props.expanded && profileMenu}
+            close={() => setProfileMenu(false)}
+            closeLabel="Close menu"
+            onDismiss={Platform.OS === 'ios' ? finishProfileAction : undefined}
+            onHidden={Platform.OS === 'ios' ? undefined : finishProfileAction}
             testID="popover-menu"
-            style={{
-              padding: 6,
-              borderRadius: 14,
-              backgroundColor: c.raised,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: c.border,
-              gap: 2,
-            }}
+            padding={ui.gap.medium}
           >
-            {props.onSettings && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Settings"
-                onPress={() => {
-                  setProfileMenu(false);
-                  props.onSettings?.();
-                }}
-                style={({ hovered }) => [
-                  styles.menuItem,
-                  {
-                    minHeight: winWidth < ui.desktop ? 48 : undefined,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  },
-                ]}
-              >
-                <ChatGptIcon name="settings" size={15} color={c.text} />
-                <Text style={{ fontSize: ui.type.caption, color: c.text }}>Settings</Text>
-              </Pressable>
-            )}
-            {props.onConnections && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Connections"
-                onPress={() => {
-                  setProfileMenu(false);
-                  props.onConnections?.();
-                }}
-                style={({ hovered }) => [
-                  styles.menuItem,
-                  {
-                    minHeight: winWidth < ui.desktop ? 48 : undefined,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  },
-                ]}
-              >
-                <ChatGptIcon name="globe" size={15} color={c.text} />
-                <Text style={{ fontSize: ui.type.caption, color: c.text }}>Connections</Text>
-              </Pressable>
-            )}
-            {props.onSignOut && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Sign out"
-                onPress={() => {
-                  setProfileMenu(false);
-                  props.onSignOut?.();
-                }}
-                style={({ hovered }) => [
-                  styles.menuItem,
-                  {
-                    minHeight: winWidth < ui.desktop ? 48 : undefined,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: ui.type.caption, color: c.danger }}>Sign out</Text>
-              </Pressable>
-            )}
+            {profileActions}
+          </ModalPanel>
+        ) : props.expanded && profileMenu && (
+          <View testID="popover-menu" style={{
+            padding: 6, borderRadius: ui.radius.row, backgroundColor: c.raised,
+            borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, gap: 2,
+          }}>
+            {profileActions}
           </View>
         )}
         <Pressable

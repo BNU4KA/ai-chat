@@ -52,7 +52,7 @@ const css = `
   100% { background-position: -200% 0; }
 }
 @keyframes chatgpt-tail-in {
-  from { opacity: 0.35; }
+  from { opacity: 0.56; }
   to { opacity: 1; }
 }
 @keyframes kawasaki-go {
@@ -152,11 +152,17 @@ body {
   -webkit-touch-callout: none;
   cursor: pointer;
 }
-button, [role="button"], [role="menuitem"] {
+[role="button"]:focus-visible, [role="radio"]:focus-visible, [role="switch"]:focus-visible, [role="menuitem"]:focus-visible {
+  outline: 2px solid #0285ff;
+  outline-offset: -2px;
+}
+button, [role="button"], [role="menuitem"], [role="radio"], [role="switch"] {
   transition: opacity 140ms ease, transform 120ms ease, background-color 140ms ease;
 }
-button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active {
-  transform: scale(0.97);
+@media (prefers-reduced-motion:no-preference) {
+  button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active {
+    transform: scale(0.97);
+  }
 }
 
 [data-testid="effort-hold"] {
@@ -203,7 +209,7 @@ button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active
   animation: chatgpt-skeleton-sweep 1.6s ease-in-out infinite;
 }
 [data-testid="streaming-tail"] {
-  animation: chatgpt-tail-in 180ms ease-out;
+  animation: chatgpt-tail-in 145ms ease-out;
 }
 [data-testid="kawasaki-party"] {
   animation: kawasaki-go 950ms cubic-bezier(0.22, 1, 0.36, 1);

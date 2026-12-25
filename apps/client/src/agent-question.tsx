@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, json } from './api';
+import { useLocale } from './locale';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
 import type { AgentQuestionItem } from './types';
@@ -16,6 +17,7 @@ function customText(choice: Choice | undefined): string {
 
 // Shown above the composer. Questions are asked one at a time; the answers are sent together at the end.
 export function AgentQuestionDock({ question }: { question: AgentQuestionItem }) {
+  const { t } = useLocale();
   const cache = useQueryClient();
   const { colors: c } = useTheme();
   const [step, setStep] = useState(0);
@@ -54,7 +56,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
   }
 
   return (
-    <Panel testID="agent-question-dock">
+    <Panel testID="agent-question-dock" accessibilityLabel={t('Question from the assistant')}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Copy small muted>
           {item.options.length ? 'The assistant needs your choice' : 'The assistant needs your input'}
@@ -63,7 +65,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
           {Math.min(step + 1, total)} / {total}
         </Text>
       </View>
-      <Text style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{item.text}</Text>
+      <Text translate={false} style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{item.text}</Text>
       {item.options.map((option, index) => {
         const selected = choice?.kind === 'option' && choice.index === index;
         return (
@@ -86,9 +88,9 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
               justifyContent: 'center',
             })}
           >
-            <Text style={{ fontSize: ui.type.action, color: c.text }}>{option.label}</Text>
+            <Text translate={false} style={{ fontSize: ui.type.action, color: c.text }}>{option.label}</Text>
             {option.description ? (
-              <Text style={{ fontSize: ui.type.caption, color: c.muted }}>{option.description}</Text>
+              <Text translate={false} style={{ fontSize: ui.type.caption, color: c.muted }}>{option.description}</Text>
             ) : null}
           </Pressable>
         );

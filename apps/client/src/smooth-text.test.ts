@@ -1,11 +1,15 @@
 import { expect, it } from 'vitest';
-import { revealStep, splitStreamTail } from './smooth-text';
+import { revealFrame, splitStreamTail } from './smooth-text';
 
-it('eases a burst and then advances a couple of characters at a time', () => {
-  expect(revealStep(0, 100)).toBe(17);
-  expect(revealStep(90, 100)).toBe(92);
-  expect(revealStep(40, 40)).toBe(40);
-  expect(revealStep(80, 12)).toBe(12);
+it('paces bursts, accelerates on completion and never splits an emoji pair', () => {
+  const text = 'a😀b';
+  expect(revealFrame(1, text, 16, true)).toBe(3);
+  expect(revealFrame(100, text, 16, false)).toBe(text.length);
+  const burst = 'x'.repeat(1000);
+  expect(revealFrame(0, burst, 16, true)).toBeLessThan(revealFrame(0, burst, 16, false));
+  let shown = 0;
+  for (let frame = 0; frame < 20; frame++) shown = revealFrame(shown, burst, 16, false);
+  expect(shown).toBe(burst.length);
 });
 
 it('isolates the newest word without changing the streamed text', () => {

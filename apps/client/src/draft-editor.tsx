@@ -22,6 +22,8 @@ import { translate } from './locale-core';
 
 interface Props {
   dom?: DOMProps;
+  initialPosition: { head: number; top: number } | null;
+  onPosition: (head: number, top: number) => Promise<void>;
   title: string;
   blocks: DocumentBlock[];
   revision: number;
@@ -64,9 +66,12 @@ export default function DraftDocument(props: Props) {
       if (!latest.current.locked) void latest.current.onHistory(type);
       return true;
     }
+    const doc = toCanvas(latest.current.blocks);
+    const saved = latest.current.initialPosition;
     const view = new EditorView(host.current!, {
       state: EditorState.create({
-        doc: toCanvas(latest.current.blocks),
+        doc,
+        selection: saved ? Selection.near(doc.resolve(Math.min(saved.head, doc.content.size))) : undefined,
         plugins: [
           keymap({
             Enter: canvasEnter,
@@ -99,16 +104,30 @@ export default function DraftDocument(props: Props) {
           if (!valid) return;
         }
         this.updateState(next);
+        remember(this);
         setActive(currentKind(next));
         if (blocks) void latest.current.onChange(blocks);
       },
     });
+    const scroll = host.current!.closest<HTMLElement>('.canvas-scroll')!;
+    let frame = 0;
+    function remember(current: EditorView) {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        void latest.current.onPosition(current.state.selection.head, scroll.scrollTop);
+      });
+    }
+    const moved = () => remember(view);
+    scroll.addEventListener('scroll', moved);
     editor.current = view;
     setActive(currentKind(view.state));
     fitTitle();
+    if (saved) scroll.scrollTop = saved.top;
     window.addEventListener('resize', fitTitle);
     return () => {
       window.removeEventListener('resize', fitTitle);
+      cancelAnimationFrame(frame);
+      scroll.removeEventListener('scroll', moved);
       view.destroy();
       editor.current = null;
     };
@@ -267,12 +286,16 @@ body:has(> #root > .draft-canvas) {margin:0;overflow:hidden}
 .canvas-scroll {overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
 .canvas-page {width:100%;max-width:760px;margin:auto;padding:28px 6% 80px}
 .canvas-tools,.canvas-add {display:flex;align-items:center;gap:3px;flex-shrink:0}
-.canvas-tools {justify-content:center;padding:5px;border-bottom:1px solid}
+.canvas-tools {overflow-x:auto;justify-content:safe center;padding:5px;border-bottom:1px solid}
 .canvas-tools span {height:18px;border-left:1px solid;opacity:.2;margin:0 3px}
-.draft-canvas button {cursor:pointer;background:none;color:inherit;border:0;border-radius:9px;min-height:40px;font:inherit}
-.canvas-tools button {display:grid;place-items:center;min-width:0;width:42px}
+.draft-canvas button {cursor:pointer;background:none;color:inherit;border:0;border-radius:9px;min-height:44px;font:inherit}
+.canvas-tools button {display:grid;place-items:center;flex:0 0 44px;width:44px}
 .draft-canvas button:hover,.draft-canvas button[aria-pressed=true] {background:color-mix(in srgb,currentColor 10%,transparent)}
 .draft-canvas button[aria-pressed=true] {color:#479cf7}
+.draft-canvas button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+@media (prefers-reduced-motion:no-preference) {
+  .draft-canvas button {transition:background-color 150ms ease,color 150ms ease}
+}
 .draft-canvas button:disabled {opacity:.3;cursor:default}
 .canvas-add {font-size:14px;gap:8px;flex-wrap:wrap;border-top:1px solid;margin-top:18px;padding-top:8px}
 .canvas-page textarea {display:block;width:100%;font:inherit;font-weight:700;font-size:28px;line-height:1.28;letter-spacing:-.6px;color:inherit;background:transparent;border:0;resize:none;overflow:hidden;padding:0;margin:0 0 18px;outline:0}

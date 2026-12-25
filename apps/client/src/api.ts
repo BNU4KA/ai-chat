@@ -1,3 +1,4 @@
+import { reportConnection } from './connection';
 import { fetch as streamingFetch } from 'expo/fetch';
 import { supabase } from './supabase';
 export const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -17,7 +18,11 @@ export async function authorizedFetch(
   const headers = new Headers(init.headers);
   headers.set('authorization', `Bearer ${data.session.access_token}`);
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const response = await streamingFetch(`${apiUrl}${path}`, { ...init, headers });
+  const response = await streamingFetch(`${apiUrl}${path}`, { ...init, headers }).catch((error: unknown) => {
+    if (!init.signal?.aborted && error instanceof TypeError) reportConnection(true);
+    throw error;
+  });
+  reportConnection(false);
   if (response.status === 401) {
     const current = (await supabase.auth.getSession()).data.session;
     if (current?.user.id !== owner) throw changed();

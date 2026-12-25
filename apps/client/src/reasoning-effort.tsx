@@ -137,6 +137,7 @@ export function ReasoningEffortButton({
         <Pressable
           testID="reasoning-effort-button"
           accessibilityRole="button"
+          hitSlop={5}
           accessibilityLabel={t('Reasoning effort') + ' · ' + t(label(value))}
           aria-expanded={bottom !== null}
           accessibilityState={{ expanded: bottom !== null }}

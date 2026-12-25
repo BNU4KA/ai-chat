@@ -37,8 +37,8 @@ function IconButton({
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
         style={({ pressed }) => ({
-          width: 32,
-          height: 32,
+          width: ui.target,
+          height: ui.target,
           borderRadius: 8,
           alignItems: 'center',
           justifyContent: 'center',
@@ -47,7 +47,7 @@ function IconButton({
         })}
       >
         <Animated.View key={icon} entering={ICON_ENTERING}>
-          <ChatGptIcon name={icon} size={16} color={hovered ? c.text : c.muted} />
+          <ChatGptIcon name={icon} size={ui.icon.secondary} color={hovered ? c.text : c.muted} />
         </Animated.View>
       </Pressable>
       {hovered && Platform.OS === 'web' && (

@@ -1,5 +1,7 @@
 import { ModalBackground } from '../src/modal-panel';
-import { useEffect, useState } from 'react';
+import { disconnected, watchConnection } from '../src/connection';
+import { Text } from '../src/locale-ui';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { Stack, usePathname, useRouter, useRootNavigationState, type Href } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -25,6 +27,7 @@ if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync();
 
 function Navigation() {
   const { session, ready } = useAuth();
+  const offline = useSyncExternalStore(watchConnection, disconnected, () => false);
   const path = usePathname();
   const { colors, isDark, ready: themeReady, setChoice } = useTheme();
   const router = useRouter();
@@ -79,6 +82,9 @@ function Navigation() {
             />
           </Stack>
         </ModalBackground>
+        {offline && <Text accessibilityRole="alert" style={{
+          backgroundColor: colors.raised, color: colors.text, padding: 8, textAlign: 'center',
+        }}>Connection unavailable. Check your network.</Text>}
         <ToastHost />
         {themeReady && (!ready || (!session && !isPublic)) && (
           <View style={StyleSheet.absoluteFill}>

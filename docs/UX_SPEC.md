@@ -41,7 +41,7 @@ The sidebar has a menu toggle, compact New chat action,
 search, recent conversations, and bottom-anchored settings/account controls.
 Below 1024 px: history in a full-height left drawer up to 320 px wide, with a dimmed backdrop
 and no centered dialog or duplicate heading. Close with its menu button, backdrop, Escape on
-web, or the native back action. Keep the top bar in the chat. Settings becomes full-screen
+web, or the native back action. Keep the top bar in the chat. Settings opens in a tall bottom sheet
 on narrow layouts. Composer stays above native keyboard and safe area; code blocks scroll
 horizontally without overflowing the page. Respect reduced motion and focus visibility.
 
@@ -281,10 +281,10 @@ Show saved projects and documents as selectable rows with a short preview or ver
 Phone settings show general preferences first. The remaining sections are full-width rows
 with a back button in each detail view. Keep the two-column navigation on larger screens.
 
-On phones, app dialogs and action menus open as full-width bottom sheets with rounded top
+Below 1024 px, app dialogs and action menus open as full-width bottom sheets with rounded top
 corners. The surface reaches the bottom edge and the controls respect the safe area. Dim and
 blur the background where supported. Show the attachment source choices in the same sheet
-before launching the device picker. On larger displays keep dialogs centered and menus anchored.
+before launching the device picker. At 1024 px and above keep dialogs centered and menus anchored.
 Only primary save/create/confirm actions use filled accents. Secondary response/editor actions
 use subdued compact controls. Scheduled model selection reuses the chat's searchable catalog
 inside the same dialog; it never renders the full catalog as a long stack of primary buttons.
@@ -311,3 +311,24 @@ Animation on the Expo loading view after the static OS launch screen. The stars 
 turn in opposite directions during JavaScript initialization. Fade as soon as the screen
 is ready without waiting for a full cycle. On older Android versions the static system
 image hands off to the animated overlay. Respect reduced motion. Do not replay on navigation or resume. Web uses the same favicon.
+
+### UI-09 through UI-18 — consistency and motion
+
+Use the shared type, spacing, control, motion and card values in ui-tokens. Main touch
+actions target 44 logical pixels, with extra touch padding for compact composer icons.
+Keep the history drawer at the left. The account menu, settings, model picker, search,
+draft editor and confirmations use the same compact-screen bottom sheet. Drag from the
+grip to dismiss. Keep editor validation and autosave active on every dismissal path.
+
+On small screens, keep history, the model, progress and the conversation menu in the header.
+Move Summarize chat into that menu. Use the same card frame for assistant questions, reviews
+and interactive content, with a compact horizontal variant for downloadable files and drafts.
+Keep the document status in a stable row when space runs out. Remember the most recent body
+cursor and scroll offset for the same draft while the chat stays mounted.
+
+Show an empty result only after the relevant reads succeed. Keep partial search results
+usable on failure, offer retry and show a connection notice on transport loss. Preserve
+user text when translating controls. Stream Markdown at a frame-paced rate, accelerating
+on large bursts and completion. Skip progressive reveal for history, hidden windows and
+reduced motion. Verify desktop and mobile web in both themes and languages with synthetic
+Playwright fixtures. Review visual changes before updating screenshot baselines.

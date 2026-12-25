@@ -1,3 +1,4 @@
+import { haptic } from './motion';
 import { ui, fileRow } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
 import {
@@ -50,12 +51,16 @@ const statusText: Record<SaveState, string> = {
   created: 'File created',
 };
 
+export type DraftPosition = { id: string; head: number; top: number };
+
 export function DraftPanel({
+  position,
   draftId,
   width,
   onWidthChange,
   onClose,
 }: {
+  position: RefObject<DraftPosition | null>;
   draftId: string;
   width: number;
   onWidthChange: (width: number) => void;
@@ -163,6 +168,7 @@ export function DraftPanel({
       {query.data ? (
         <DraftEditor
           key={query.data.id}
+          position={position}
           draft={query.data}
           onClose={dismiss}
           editorClose={editorClose}
@@ -217,10 +223,12 @@ export function DraftPanel({
 }
 
 function DraftEditor({
+  position,
   draft,
   onClose,
   editorClose,
 }: {
+  position: RefObject<DraftPosition | null>;
   draft: DocumentDraft;
   onClose: () => void;
   editorClose: RefObject<(() => Promise<void>) | null>;
@@ -228,13 +236,14 @@ function DraftEditor({
   const cache = useQueryClient();
   const { colors: c } = useTheme();
   const { language } = useLocale();
+  const [initialPosition] = useState(() => position.current?.id === draft.id ? position.current : null);
   const [revision, resetEditor] = useReducer((value: number) => value + 1, 0);
   const [history, dispatch] = useReducer(draftHistory, {
     past: [], page: { title: draft.title, blocks: draft.content.blocks }, future: [],
   });
   const { title, blocks } = history.page;
   const [format, setFormat] = useState(draft.format);
-  const [compact, setCompact] = useState(false);
+  const [compact, setCompact] = useState(true);
   const [state, setState] = useState<SaveState>(draft.status === 'created' ? 'created' : 'saved');
   const [error, setError] = useState<unknown>(null);
   const conflict = useRef(false);
@@ -403,7 +412,7 @@ function DraftEditor({
   const status = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
       {(state === 'saved' || locked) && <DraftIcon icon="check" color={c.success} size={16} />}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: ui.type.caption, color: state === 'error' ? c.danger : c.muted }}>
+      <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{ flexShrink: 1, fontSize: ui.type.caption, color: state === 'error' ? c.danger : c.muted }}>
         {statusText[state]}
       </Text>
     </View>
@@ -420,7 +429,7 @@ function DraftEditor({
             {format.toUpperCase()}
           </Text>
         ) : (
-          <View style={[styles.formats, { backgroundColor: c.raised, borderColor: c.border }]}>
+          <View accessibilityRole="radiogroup" accessibilityLabel="File format" style={[styles.formats, { backgroundColor: c.raised, borderColor: c.border }]}>
             {DOCUMENT_FORMATS.map((option) => {
               const selected = format === option;
               return (
@@ -430,7 +439,7 @@ function DraftEditor({
                   accessibilityLabel={option.toUpperCase()}
                   aria-checked={selected}
                   disabled={creating || reloading || conflict.current}
-                  onPress={() => setFormat(option)}
+                  onPress={() => { if (!selected) haptic(); setFormat(option); }}
                   style={({ pressed, hovered }) => [styles.format, {
                     backgroundColor: selected ? c.accent : pressed || hovered ? c.hover : 'transparent',
                   }]}
@@ -443,7 +452,7 @@ function DraftEditor({
             })}
           </View>
         )}
-        <View style={{ flex: 1 }}>{(!compact || locked) && status}</View>
+        <View style={{ flex: 1 }}>{!compact && status}</View>
         {!locked && (
           <Pressable
             accessibilityRole="button"
@@ -461,7 +470,7 @@ function DraftEditor({
           </Pressable>
         )}
       </View>
-      {compact && !locked && <View style={{ alignItems: 'center', paddingTop: 4 }}>{status}</View>}
+      {compact && <View style={{ alignItems: 'center', paddingTop: 4 }}>{status}</View>}
       {error != null && (
         <View style={{ paddingHorizontal: 18 }}>
           {conflict.current && <Copy>This draft changed elsewhere. Reload replaces your edits.</Copy>}
@@ -476,6 +485,10 @@ function DraftEditor({
         </View>
       )}
       <DraftDocument
+        initialPosition={initialPosition}
+        onPosition={async (head, top) => {
+          position.current = { id: draft.id, head, top };
+        }}
         title={title}
         dom={{ style: { flex: 1, backgroundColor: c.surface } }}
         revision={revision}
@@ -523,7 +536,7 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
         </Text>
       </View>
       <View style={styles.linkText}>
-        <Text numberOfLines={1} style={[styles.linkTitle, { color: c.text }]}>
+        <Text translate={false} numberOfLines={1} style={[styles.linkTitle, { color: c.text }]}>
           {title}
         </Text>
         <Text style={[styles.linkMeta, { color: c.muted }]}>
@@ -542,12 +555,12 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
 const styles = StyleSheet.create({
   grip: { width: 2, flex: 1 },
   bar: {
-    flexDirection: 'row', alignItems: 'center', minHeight: 58, gap: 10,
-    paddingLeft: 6, paddingRight: 16, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', alignItems: 'center', minHeight: 62, gap: ui.gap.tiny, flexWrap: 'wrap',
+    paddingLeft: 4, paddingRight: 8, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth,
   },
   formats: { flexDirection: 'row', borderWidth: 1, borderRadius: 10, padding: 2 },
-  format: { minHeight: 32, minWidth: 48, borderRadius: 8, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 7 },
-  create: { borderRadius: 22, paddingHorizontal: 17, minHeight: 38, justifyContent: 'center' },
+  format: { minHeight: ui.target, minWidth: 48, borderRadius: 8, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 7 },
+  create: { borderRadius: ui.radius.pill, paddingHorizontal: 12, minHeight: ui.target, justifyContent: 'center' },
   link: fileRow,
   page: {
     width: ui.target,

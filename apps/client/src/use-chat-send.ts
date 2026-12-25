@@ -1,3 +1,4 @@
+import { offline } from './connection';
 import { useRef, type RefObject, type Dispatch, type SetStateAction } from 'react';
 import { Platform } from 'react-native';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
@@ -79,6 +80,7 @@ export function useChatSend(
     const outgoingFiles = overridden ? [] : selectedFiles;
     const outgoingLocal = overridden ? [] : localFiles;
     if (
+      offline() ||
       pendingSettings.current ||
       sending.current ||
       running ||

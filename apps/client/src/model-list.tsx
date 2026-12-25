@@ -1,3 +1,4 @@
+import { haptic } from './motion';
 import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { StyleSheet, View } from 'react-native';
@@ -20,7 +21,11 @@ function ModelRow({
   return (
     <Pressable
       accessibilityRole="button"
-      onPress={() => onSelect(model)}
+      accessibilityState={{ selected }}
+      onPress={() => {
+        if (!selected) haptic();
+        onSelect(model);
+      }}
       style={({ hovered, pressed }) => ({
         paddingHorizontal: 12,
         paddingVertical: 10,

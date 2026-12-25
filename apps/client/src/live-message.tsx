@@ -1,3 +1,5 @@
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
+import { ui as tokens } from './ui-tokens';
 import { StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -65,6 +67,7 @@ export function LiveMessageContent({
   const document = pending ? (live?.ui ?? ui) : ui;
 
   // Only a reply mounted in flight should animate. History uses normal attachments.
+  const reduced = useReducedMotion();
   const [startedPending] = useState(pending);
   const images = startedPending ? (live?.images ?? []) : [];
   const attachments = fileIds.map(
@@ -80,14 +83,16 @@ export function LiveMessageContent({
   return (
     <View style={styles.content}>
       {hasBody && (
-        <GenerativeResponse
-          text={content}
-          ui={document}
-          pending={pending}
-          scope={scope}
-          actionsEnabled={actionsEnabled}
-          onCitation={onCitation}
-        />
+        <Animated.View entering={startedPending && !reduced ? FadeIn.duration(tokens.motion.feedback) : undefined}>
+          <GenerativeResponse
+            text={content}
+            ui={document}
+            pending={pending}
+            scope={scope}
+            actionsEnabled={actionsEnabled}
+            onCitation={onCitation}
+          />
+        </Animated.View>
       )}
       {showLabel && (
         <ActivityLabel label={live?.writingDocument ? 'Preparing document…' : 'Thinking'} />

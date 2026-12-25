@@ -36,3 +36,25 @@ it('allows a single retry with the same account', async () => {
   expect((await authorizedFetch('/v1/profile')).status).toBe(200);
   expect(fetcher.mock.calls[1]?.[1].headers.get('authorization')).toBe('Bearer new');
 });
+
+it('reports transport loss, ignores cancellation and clears the banner on recovery', async () => {
+  const { disconnected, watchConnection } = await import('./connection');
+  const notify = vi.fn();
+  const unsubscribe = watchConnection(notify);
+  auth.getSession.mockResolvedValue(session('first'));
+  fetcher.mockReset()
+    .mockRejectedValueOnce(new TypeError('cancelled'))
+    .mockRejectedValueOnce(new TypeError('network unavailable'))
+    .mockResolvedValueOnce(new Response('ok'));
+  try {
+    await expect(authorizedFetch('/v1/profile', { signal: AbortSignal.abort() })).rejects.toThrow();
+    expect(disconnected()).toBe(false);
+    await expect(authorizedFetch('/v1/profile')).rejects.toThrow();
+    expect(disconnected()).toBe(true);
+    await authorizedFetch('/v1/profile');
+    expect(disconnected()).toBe(false);
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+  }
+});

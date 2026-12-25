@@ -1,3 +1,4 @@
+import { offline, watchConnection } from './connection';
 import { ModalPanel } from './modal-panel';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { PullPreview, useNewChatPull } from './new-chat-pull';
@@ -18,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentRef,
 } from 'react';
 import {
@@ -76,7 +78,7 @@ import { clearWidgetState } from './generative-ui/persistence';
 import { WidgetActions } from './generative-ui/widget-action';
 import { ApprovalCard } from './approval';
 import { AgentQuestionDock } from './agent-question';
-import { DraftLink, DraftPanel } from './draft-panel';
+import { DraftLink, DraftPanel, type DraftPosition } from './draft-panel';
 import { PREP_PANEL_WIDTH, PrepPanel } from './prep-panel';
 import { PrepSteps } from './prep-steps';
 import { Attachment } from './attachment';
@@ -754,7 +756,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
 
   const attachmentCount = selectedFiles.length + localFiles.length;
+  const isOffline = useSyncExternalStore(watchConnection, offline, () => false);
   const canSendReply =
+    !isOffline &&
     !savingSettings &&
     !busy &&
     !uploading &&
@@ -775,6 +779,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Attach photos or files"
+      hitSlop={4}
       disabled={
         uploading ||
         running ||
@@ -810,6 +815,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Choose tools"
+      hitSlop={5}
       onPress={() => setDialog('tools')}
       style={({ hovered, pressed }) => ({
         height: 34,
@@ -851,6 +857,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Stop"
+      hitSlop={5}
       onPress={() => void stop()}
       style={({ pressed }) => ({
         width: 34,
@@ -868,6 +875,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Send ↑"
+      hitSlop={5}
       disabled={!canSend}
       onPress={() => void send()}
       style={({ pressed }) => ({
@@ -1152,6 +1160,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     '',
   );
 
+  const draftPosition = useRef<DraftPosition | null>(null);
   const prepBlocked = Boolean(openDraftId) || workToolsOpen;
   const showPrepColumn = wide && !prepCollapsed && !prepBlocked;
   const showPrepSheet = !wide && prepSheet && !prepBlocked;
@@ -1237,23 +1246,24 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 accessibilityLabel="Open conversation history"
                 onPress={() => setDrawer(true)}
                 style={({ hovered, pressed }) => ({
-                  width: 36,
-                  height: 36,
+                  width: ui.target,
+                  height: ui.target,
                   borderRadius: ui.radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
                   backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
-                <ChatGptIcon name="sidebarHidden" size={ui.icon.secondary} color={c.muted} />
+                <ChatGptIcon name="sidebarHidden" size={ui.icon.primary} color={c.muted} />
               </Pressable>
             )}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Choose model"
+              aria-expanded={dialog === 'models'}
               onPress={() => setDialog(dialog === 'models' ? null : 'models')}
               style={({ hovered, pressed }) => ({
-                height: 38,
+                height: ui.target,
                 flexGrow: wide ? 0 : 1,
                 flexShrink: 1,
                 minWidth: 0,
@@ -1291,14 +1301,15 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Progress"
+              disabled={prepBlocked}
               onPress={() => {
                 if (prepBlocked) return;
                 if (wide) setPrepCollapsed((value) => !value);
                 else setPrepSheet((value) => !value);
               }}
               style={({ hovered, pressed }) => ({
-                height: 36,
-                paddingHorizontal: wide ? 10 : 9,
+                height: ui.target,
+                paddingHorizontal: wide ? 10 : 12,
                 borderRadius: ui.radius.pill,
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -1309,18 +1320,18 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               {wide ? (
                 <Text style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}>Progress</Text>
               ) : (
-                <ChatGptIcon name="progress" size={ui.icon.secondary} color={c.text} />
+                <ChatGptIcon name="progress" size={ui.icon.primary} color={c.text} />
               )}
             </Pressable>
-            {!!id && visibleMessages.length > 0 && (
+            {wide && !!id && visibleMessages.length > 0 && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Summarize chat"
                 disabled={running || busy}
                 onPress={summarize}
                 style={({ hovered, pressed }) => ({
-                  height: 36,
-                  paddingHorizontal: wide ? 10 : 9,
+                  height: ui.target,
+                  paddingHorizontal: wide ? 10 : 12,
                   borderRadius: ui.radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -1328,11 +1339,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
-                {wide ? (
-                  <Text style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}>Summarize</Text>
-                ) : (
-                  <ChatGptIcon name="summary" size={ui.icon.secondary} color={c.text} />
-                )}
+                <Text style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}>Summarize</Text>
               </Pressable>
             )}
             {!!id && (
@@ -1344,15 +1351,15 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   setDialog('tools');
                 }}
                 style={({ hovered, pressed }) => ({
-                  width: 36,
-                  height: 36,
+                  width: ui.target,
+                  height: ui.target,
                   borderRadius: ui.radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
                   backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
-                <ChatGptIcon name="dots" size={17} color={c.muted} />
+                <ChatGptIcon name="dots" size={ui.icon.primary} color={c.muted} />
               </Pressable>
             )}
           </View>
@@ -1469,6 +1476,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         {openDraftId && (
           <DraftPanel
             draftId={openDraftId}
+            position={draftPosition}
             width={openDraftWidth}
             onWidthChange={setDraftWidth}
             onClose={() => setOpenDraftId(null)}
@@ -1914,6 +1922,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 aria-checked={enabled}
                 disabled={disabled}
                 onPress={() => {
+                  haptic();
                   if (short) return void patch({ short_replies: !enabled });
                   void patch({
                     enabled_tools: enabled
@@ -1988,6 +1997,25 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               marginTop: 4,
             }}
           >
+            {!wide && visibleMessages.length > 0 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Summarize chat"
+                disabled={running || busy}
+                onPress={() => {
+                  setDialog(null);
+                  summarize();
+                }}
+                style={({ hovered, pressed }) => ({
+                  flexDirection: 'row', alignItems: 'center', gap: ui.gap.medium,
+                  paddingHorizontal: 14, minHeight: ui.target, opacity: running || busy ? 0.45 : 1,
+                  backgroundColor: hovered || pressed ? c.hover : 'transparent',
+                })}
+              >
+                <ChatGptIcon name="summary" size={ui.icon.secondary} color={c.muted} />
+                <Text style={{ color: c.text, fontSize: ui.type.action }}>Summarize chat</Text>
+              </Pressable>
+            )}
             <Pressable
               accessibilityRole="button"
               onPress={() => setDialog('files')}
