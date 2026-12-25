@@ -66,7 +66,16 @@ export function GenerativeResponse({
             />
           );
         }
-        if (block.type === 'map') return <WidgetMap key={block.id} spec={block.props} />;
+        if (block.type === 'map') {
+          const prior = blocks[index - 1];
+          return (
+            <WidgetMap
+              key={block.id}
+              spec={block.props}
+              priorText={prior?.type === 'markdown' ? prior.props.text : ''}
+            />
+          );
+        }
         if (block.type === 'diagram') return <WidgetDiagram key={block.id} spec={block.props} />;
         if (block.type === 'image_gallery') {
           return (

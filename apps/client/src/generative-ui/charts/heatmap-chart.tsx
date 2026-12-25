@@ -1,4 +1,5 @@
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { useTheme } from '../../theme';
 import type { ChartPoint } from './chart';
 

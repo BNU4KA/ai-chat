@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ui } from '../../ui-tokens';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { Circle, Path, Rect, Svg } from 'react-native-svg';
 import { useTheme } from '../../theme';
 import { WidgetHeatmapChart } from './heatmap-chart';

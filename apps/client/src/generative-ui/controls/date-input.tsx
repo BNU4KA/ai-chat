@@ -4,10 +4,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   type ViewProps,
 } from 'react-native';
+import { Text } from '../../typography';
 import { useTheme } from '../../theme';
 import { Button } from '../../ui';
 import { useWidgetInputFocus } from '../input-focus';

@@ -1,6 +1,7 @@
 import { WidgetCard } from '../card';
 import { Fragment, useCallback, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { Circle, Path, Svg, Text as SvgText } from 'react-native-svg';
 import { validateDiagram, type UiDiagram } from '@ai-chat/contracts';
 import { useLocale } from '../../locale';

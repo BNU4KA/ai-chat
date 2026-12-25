@@ -1,5 +1,6 @@
 import { Children, useCallback, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Text } from '../typography';
 import { ui } from '../ui-tokens';
 import { useTheme } from '../theme';
 

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import { useQuery } from '@tanstack/react-query';
 import { galleryStatusSchema } from '@ai-chat/contracts';
 import { api, ApiError } from '../api';

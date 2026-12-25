@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState, useCallback, useLayoutEffect } from 'react';
-import { type ViewProps, Platform, PanResponder, Pressable, Text, View } from 'react-native';
+import { type ViewProps, Platform, PanResponder, Pressable, View } from 'react-native';
+import { Text } from '../typography';
 import { Path, Svg } from 'react-native-svg';
 import type { UiWidget } from '@ai-chat/contracts';
 import { useLocale } from '../locale';
 import { useTheme } from '../theme';
 import { WidgetCard } from './card';
+import { previousRoute } from './map-routes';
 import atlas from './atlas.json';
 
 type Spec = Extract<UiWidget, { type: 'map' }>['props'];
@@ -38,7 +40,7 @@ function fit(bounds: number[][], width: number, height: number) {
   };
 }
 
-export function WidgetMap({ spec }: { spec: Spec }) {
+export function WidgetMap({ spec, priorText = '' }: { spec: Spec; priorText?: string }) {
   const { colors: c, isDark } = useTheme();
   const { t } = useLocale();
   const [width, setWidth] = useState(300);
@@ -57,11 +59,24 @@ export function WidgetMap({ spec }: { spec: Spec }) {
       ...spec.markers.map(({ label, lon, lat }, i) => {
         const x = lon * 100;
         const y = (-Math.asinh(Math.tan((lat * Math.PI) / 180)) * 18000) / Math.PI;
-        return { label, code: '', bounds: [x, y, x, y], color: c.text, pin: i + 1 };
+        const name = label.replace(new RegExp(`^${i + 1}[.)]\\s+`), '') || label;
+        return { label: name, code: '', bounds: [x, y, x, y], color: c.text, pin: i + 1 };
       }),
     ],
     [spec, c.text],
   );
+  const routes = useMemo(() => {
+    const pins = entries.filter((entry) => entry.pin);
+    const lines = spec.routes ?? previousRoute(spec.markers, priorText);
+    return lines.map((route) =>
+      route
+        .map((pin, i) => {
+          const [x, y] = pins[pin - 1]!.bounds;
+          return `${i ? 'L' : 'M'}${x} ${y}`;
+        })
+        .join(' '),
+    );
+  }, [entries, spec, priorText]);
   const home = useMemo(
     () =>
       fit(
@@ -188,6 +203,22 @@ export function WidgetMap({ spec }: { spec: Spec }) {
             viewBox={`${left} ${top} ${width * scale} ${height * scale}`}
           >
             {paths}
+            {routes.map((d, i) => (
+              <Path
+                key={i}
+                d={d}
+                fill="none"
+                stroke={
+                  (isDark ? ['#67b7ff', '#ffbc68', '#82dfc4'] : ['#1265c5', '#b35406', '#007661'])[
+                    i
+                  ]
+                }
+                strokeWidth={3.5 * scale}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
+            ))}
           </Svg>
           {entries.map(({ pin, bounds, label }, i) =>
             pin ? (
@@ -239,7 +270,7 @@ export function WidgetMap({ spec }: { spec: Spec }) {
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Text style={{ flex: 1, color: c.muted, fontSize: 12 }}>
-          {t('Reference map')} · Natural Earth
+          {t(routes.length ? 'Schematic route' : 'Reference map')} · Natural Earth
         </Text>
         {controls.map(({ label, icon, action }) => (
           <Pressable

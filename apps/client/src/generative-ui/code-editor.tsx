@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import * as Clipboard from 'expo-clipboard';
 import { MAX_DEVELOPER_SOURCE_CHARS } from '@ai-chat/contracts';
 import { useTheme } from '../theme';

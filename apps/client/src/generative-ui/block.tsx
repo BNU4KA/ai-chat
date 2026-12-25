@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, View } from 'react-native';
+import { Text } from '../typography';
 import {
   evaluateWidget,
   markdownTable,

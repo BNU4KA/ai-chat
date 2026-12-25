@@ -68,7 +68,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Copy small muted>
-          The assistant needs your choice
+          {item.options.length ? 'The assistant needs your choice' : 'The assistant needs your input'}
         </Copy>
         <Text style={{ fontSize: 12, color: c.muted }}>
           {Math.min(step + 1, total)} / {total}
@@ -107,7 +107,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
       {item.allow_custom && (
         <Field
           accessibilityLabel={`Your own answer to ${item.text}`}
-          placeholder="Or write your own answer"
+          placeholder={item.options.length ? 'Or write your own answer' : 'Your answer'}
           value={customText(choice)}
           onChangeText={(text) => setChoices((old) => ({ ...old, [item.id]: { kind: 'custom', text } }))}
           editable={!busy}

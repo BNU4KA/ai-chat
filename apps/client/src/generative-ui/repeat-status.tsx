@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef } from 'react';
-import { AccessibilityInfo, Platform, StyleSheet, Text } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet } from 'react-native';
+import { Text } from '../typography';
 import { useTheme } from '../theme';
 import { WidgetPanelVisibility } from './panel-visibility';
 

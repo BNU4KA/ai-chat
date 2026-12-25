@@ -1,4 +1,5 @@
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import { useTheme } from '../theme';
 
 interface KeyValueProps {

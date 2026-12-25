@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { Circle, Path, Svg } from 'react-native-svg';
 import { useTheme } from '../../theme';
 import type { ChartPoint } from './chart';

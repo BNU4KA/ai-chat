@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import { fileTreeRows, type UiWidget } from '@ai-chat/contracts';
 import { useTheme } from '../theme';
 

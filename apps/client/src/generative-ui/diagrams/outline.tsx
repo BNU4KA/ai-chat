@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { useTheme } from '../../theme';
 import { ui } from '../../ui-tokens';
 import type { diagramOutline } from './layout';

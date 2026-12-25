@@ -1,5 +1,6 @@
 import { WidgetCard } from '../card';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { Circle, Path, Rect, Svg } from 'react-native-svg';
 import type { UiDiagram } from '@ai-chat/contracts';
 import { useTheme } from '../../theme';

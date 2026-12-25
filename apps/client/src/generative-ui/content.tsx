@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import type { WidgetNode } from '@ai-chat/contracts';
 import { useTheme } from '../theme';
 

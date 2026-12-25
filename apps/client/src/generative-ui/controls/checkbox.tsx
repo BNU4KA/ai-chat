@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../../typography';
 import { useTheme } from '../../theme';
 
 export interface CheckboxProps {

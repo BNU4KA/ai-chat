@@ -1,7 +1,8 @@
 import { ChatGptIcon } from '../chatgpt-icons';
 import { ui } from '../ui-tokens';
 import { useCallback, useContext, useId, useMemo, useState, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import { useTheme } from '../theme';
 import { WidgetPanelVisibility } from './panel-visibility';
 import { WidgetTabNavigation } from './tab-navigation';

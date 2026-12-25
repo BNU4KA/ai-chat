@@ -1,6 +1,7 @@
 import { ui } from '../ui-tokens';
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../typography';
 import { useTheme } from '../theme';
 
 export interface TabNavigationProps {
