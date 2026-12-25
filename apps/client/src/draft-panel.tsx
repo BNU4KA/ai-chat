@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ModalPanel } from './modal-panel';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type RefObject,
+  type ComponentRef,
+} from 'react';
 import { PanResponder, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,7 +19,9 @@ import { DraftDocument } from './draft-editor';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
 import type { DocumentDraft } from './types';
-import { Button, Copy, ErrorNotice, Field } from './ui';
+import { Copy, ErrorNotice } from './ui';
+import { DraftControl, DraftIcon } from './draft-controls';
+import { draftHistory } from './draft-history';
 
 export const DRAFT_PANEL_WIDTH = 440;
 const DRAFT_PANEL_MIN_WIDTH = 360;
@@ -121,6 +134,9 @@ export function DraftPanel({
       stop?.();
     };
   }, [wide]);
+  const [leaving, setLeaving] = useState(false);
+  const dismiss = wide ? onClose : () => setLeaving(true);
+  const editorClose = useRef<(() => Promise<void>) | null>(null);
   const shell = wide
     ? {
         position: 'absolute' as const,
@@ -131,17 +147,28 @@ export function DraftPanel({
         borderLeftWidth: 1,
         borderColor: c.border,
       }
-    : { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0 };
-  return (
+    : { flex: 1 };
+  const content = (
     <View
       testID="draft-panel"
       accessibilityLabel="Document draft"
-      style={[shell, { zIndex: 45, backgroundColor: c.background, paddingTop: topOffset }]}
+      style={[
+        shell,
+        { zIndex: 45, backgroundColor: c.surface, paddingTop: wide ? topOffset : 0 },
+      ]}
     >
       {query.data ? (
-        <DraftEditor key={query.data.id} draft={query.data} onClose={onClose} />
+        <DraftEditor
+          key={query.data.id}
+          draft={query.data}
+          onClose={dismiss}
+          editorClose={editorClose}
+        />
       ) : (
-        <Copy muted>{query.error ? String(query.error) : 'Loading draft…'}</Copy>
+        <View style={styles.bar}>
+          <DraftControl icon="back" label="Back" onPress={dismiss} />
+          <Copy muted>{query.error ? String(query.error) : 'Loading draft…'}</Copy>
+        </View>
       )}
       {wide && (
         <View
@@ -161,7 +188,9 @@ export function DraftPanel({
               alignItems: 'center',
               justifyContent: 'center',
             },
-            Platform.OS === 'web' ? ({ cursor: 'col-resize', touchAction: 'none' } as object) : null,
+            Platform.OS === 'web'
+              ? ({ cursor: 'col-resize', touchAction: 'none' } as object)
+              : null,
           ]}
         >
           <View style={[styles.grip, { backgroundColor: resizing ? c.info : 'transparent' }]} />
@@ -169,28 +198,53 @@ export function DraftPanel({
       )}
     </View>
   );
+  return wide ? (
+    content
+  ) : (
+    <ModalPanel
+      visible={!leaving}
+      onHidden={onClose}
+      tall
+      desktopStyle={{ maxWidth: 820, height: '88%' }}
+      close={() => (editorClose.current ? void editorClose.current() : dismiss())}
+    >
+      {content}
+    </ModalPanel>
+  );
 }
 
-function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => void }) {
+function DraftEditor({
+  draft,
+  onClose,
+  editorClose,
+}: {
+  draft: DocumentDraft;
+  onClose: () => void;
+  editorClose: RefObject<(() => Promise<void>) | null>;
+}) {
   const cache = useQueryClient();
   const { colors: c } = useTheme();
-  const [title, setTitle] = useState(draft.title);
-  const [blocks, setBlocks] = useState(draft.content.blocks);
+  const [history, dispatch] = useReducer(draftHistory, {
+    past: [], page: { title: draft.title, blocks: draft.content.blocks }, future: [],
+  });
+  const { title, blocks } = history.page;
   const [state, setState] = useState<SaveState>(draft.status === 'created' ? 'created' : 'saved');
-  const [version, setVersion] = useState(draft.version);
   const [error, setError] = useState<unknown>(null);
   const versionRef = useRef(draft.version);
   const saved = useRef({ title: draft.title, blocks: JSON.stringify(draft.content.blocks) });
+  const pending = useRef(0);
   const chain = useRef<Promise<boolean>>(Promise.resolve(true));
   const [creating, setCreating] = useState(false);
   const locked = state === 'created';
-  const dirty = title.trim() !== saved.current.title || JSON.stringify(blocks) !== saved.current.blocks;
+  const dirty =
+    title.trim() !== saved.current.title || JSON.stringify(blocks) !== saved.current.blocks;
   const editBlocks = useCallback((recipe: (current: DocumentBlock[]) => DocumentBlock[]) => {
-    setBlocks(recipe);
+    dispatch({ type: 'blocks', update: recipe });
   }, []);
 
   function save(nextTitle: string, nextBlocks: DocumentBlock[]): Promise<boolean> {
     const serialized = JSON.stringify(nextBlocks);
+    pending.current++;
     chain.current = chain.current.then(async () => {
       const body = {
         title: nextTitle.trim(),
@@ -210,7 +264,6 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
         );
         cache.setQueryData(['document-draft', draft.id], next);
         versionRef.current = next.version;
-        setVersion(next.version);
         saved.current = { title: next.title, blocks: serialized };
         setError(null);
         setState('saved');
@@ -221,28 +274,45 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
         setState('error');
         return false;
       }
-    });
+    }).finally(() => { pending.current--; });
     return chain.current;
   }
 
   useEffect(() => {
-    if (locked || !dirty) return;
+    if (locked || creating) return;
+    if (!dirty) {
+      setState((current) => current === 'unsaved' ? 'saved' : current);
+      return;
+    }
     setState('unsaved');
     const timer = setTimeout(() => void save(title, blocks), 800);
     return () => clearTimeout(timer);
-  }, [title, blocks, locked]);
+  }, [title, blocks, locked, dirty, creating]);
 
   // The sidebar and chat gestures can unmount the panel before the debounce fires.
   const flush = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
-    flush.current = dirty && !locked && !creating ? () => { void save(title, blocks); } : null;
+    flush.current =
+      (dirty || pending.current > 0) && !locked && !creating
+        ? () => {
+            void save(title, blocks);
+          }
+        : null;
   });
   useLayoutEffect(() => () => flush.current?.(), []);
 
   async function close() {
-    if (dirty && !(await save(title, blocks))) return;
+    if ((dirty || pending.current > 0) && !(await save(title, blocks))) return;
     onClose();
   }
+
+  // Backdrop taps must await the same save as the editor's Back button.
+  useLayoutEffect(() => {
+    editorClose.current = close;
+    return () => {
+      editorClose.current = null;
+    };
+  });
 
   async function createFile() {
     if (creating) return;
@@ -253,9 +323,11 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
     }
     setState('saving');
     try {
-      const created = await api<DocumentDraft>(`/v1/document-drafts/${draft.id}/create`, json('POST', undefined, versionRef.current));
+      const created = await api<DocumentDraft>(
+        `/v1/document-drafts/${draft.id}/create`,
+        json('POST', undefined, versionRef.current),
+      );
       cache.setQueryData(['document-draft', draft.id], created);
-      setVersion(created.version);
       setError(null);
       setState('created');
       void cache.invalidateQueries({ queryKey: ['document-drafts', draft.conversation_id] });
@@ -271,51 +343,46 @@ function DraftEditor({ draft, onClose }: { draft: DocumentDraft; onClose: () => 
 
   return (
     <View style={{ flex: 1 }}>
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 8,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          borderBottomWidth: 1,
-          borderColor: c.border,
-        }}
-      >
-        <Button secondary onPress={() => void close()}>
-          Back
-        </Button>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 12, color: c.muted }}>
-            {draft.format.toUpperCase()} · version {version} · {statusText[state]}
+      <View style={[styles.bar, { borderColor: c.border }]}>
+        <DraftControl icon="back" label="Back" onPress={() => void close()} />
+        <View style={[styles.format, { backgroundColor: c.raised, borderColor: c.border }]}>
+          <Text translate={false} style={{ color: c.text, fontSize: 12, fontWeight: '700' }}>
+            {draft.format.toUpperCase()}
+          </Text>
+        </View>
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {(state === 'saved' || locked) && <DraftIcon icon="check" color={c.success} size={16} />}
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, color: state === 'error' ? c.danger : c.muted }}>
+            {statusText[state]}
           </Text>
         </View>
         {!locked && (
-          <Button disabled={creating || state === 'saving'} onPress={() => void createFile()}>
-            Create file
-          </Button>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create file"
+            disabled={creating || state === 'saving'}
+            onPress={() => void createFile()}
+            style={({ pressed, hovered }) => [styles.create, {
+              backgroundColor: c.accent,
+              opacity: creating || state === 'saving' ? 0.55 : pressed || hovered ? 0.85 : 1,
+            }]}
+          >
+            <Text style={{ color: c.accentText, fontSize: 14, fontWeight: '600' }}>
+              {creating ? 'Creating…' : 'Create file'}
+            </Text>
+          </Pressable>
         )}
       </View>
-      <View style={styles.editor}>
-        <ErrorNotice error={error} />
-        <Field
-          accessibilityLabel="Draft title"
-          value={title}
-          onChangeText={setTitle}
-          editable={!locked && !creating}
-          maxLength={200}
-        />
-        <DraftDocument blocks={blocks} locked={locked || creating} onChange={editBlocks} />
-        {locked ? (
-          <Copy small muted>
-            The file was created from this draft. Ask the assistant for a revised copy to change it.
-          </Copy>
-        ) : (
-          <Copy small muted>
-            Edits save automatically. Create file when the document is ready.
-          </Copy>
-        )}
-      </View>
+      {error != null && <View style={{ paddingHorizontal: 18 }}><ErrorNotice error={error} /></View>}
+      <DraftDocument
+        title={title}
+        onTitle={(value) => dispatch({ type: 'title', value })}
+        undo={history.past.length ? () => dispatch({ type: 'undo' }) : undefined}
+        redo={history.future.length ? () => dispatch({ type: 'redo' }) : undefined}
+        blocks={blocks}
+        locked={locked || creating}
+        onChange={editBlocks}
+      />
     </View>
   );
 }
@@ -353,15 +420,14 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
         <Text numberOfLines={1} style={[styles.linkTitle, { color: c.text }]}>
           {title}
         </Text>
-        <Text style={[styles.linkMeta, { color: c.muted }]}>{created ? 'File ready' : 'Draft'}</Text>
+        <Text style={[styles.linkMeta, { color: c.muted }]}>
+          {created ? 'File ready' : 'Draft'}
+        </Text>
       </View>
-      <View
-        style={[
-          styles.action,
-          { backgroundColor: created ? c.accent : c.infoSoft },
-        ]}
-      >
-        <Text style={[styles.actionLabel, { color: created ? c.accentText : c.info }]}>{action}</Text>
+      <View style={[styles.action, { backgroundColor: created ? c.accent : c.infoSoft }]}>
+        <Text style={[styles.actionLabel, { color: created ? c.accentText : c.info }]}>
+          {action}
+        </Text>
       </View>
     </Pressable>
   );
@@ -369,7 +435,12 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
 
 const styles = StyleSheet.create({
   grip: { width: 2, flex: 1 },
-  editor: { flex: 1, paddingTop: 14, paddingBottom: 14, paddingHorizontal: 14, gap: 12 },
+  bar: {
+    flexDirection: 'row', alignItems: 'center', minHeight: 58, gap: 10,
+    paddingLeft: 6, paddingRight: 16, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  format: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 4 },
+  create: { borderRadius: 22, paddingHorizontal: 17, minHeight: 38, justifyContent: 'center' },
   link: {
     alignSelf: 'flex-start',
     maxWidth: 420,
