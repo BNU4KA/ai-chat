@@ -3217,3 +3217,51 @@ model calls, schema migration or deployment.
 - Owner authorized the master push and web publication. The remote branch and public revision both started at 2634b5a. No runtime, schema or environment changes.
 - Node 26.13.0 and pnpm 12.18.0 passed `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 on a temporary local PostgreSQL instance, stopped), `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|photo attachment opens|a user attaches a photo|first send keeps' --workers=2 --fully-parallel --output=/tmp/photo-release-pw` (8 synthetic Chrome cases) and `git diff --check`.
 - Verify CI, Deploy web, revision and public health in the release report. Next T13 — physical device checks for photo viewing and motion.
+
+### T13 — Curved image generation wave
+
+- Replaced the straight highlight with an animated curve. Varying width, reflected light and shifting colors add depth beneath the cached dot texture. The frame test counts one texture draw per frame.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (262), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|photo attachment opens|a user attaches a photo|first send keeps' --workers=2 --fully-parallel --output=/tmp/waves-pw` (8 desktop/mobile web cases, 45 desktop texture draws in 45 callbacks over 749 ms).
+- From apps/client, `EXPO_PUBLIC_API_URL=http://127.0.0.1:8137 EXPO_NO_DOTENV=1 EXPO_OFFLINE=1 CI=1 node node_modules/expo/bin/cli export --platform web --output-dir /tmp/ai-wave/site` succeeded. Started `node /tmp/ai-wave/server.cjs` with a temporary synthetic profile and pending image tool. Inspected four Chrome frames. No live model calls, deployment or new configuration. Next T13 — check motion on physical devices.
+
+### T13 — Local wave comparison
+
+- Added a temporary local-only WebGL comparison to the synthetic web export. The current wave, fabric, pulse and vortex can be previewed with a sample coast photo. The baseline uses a simple preview wipe. No production controls or service changes.
+- Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Local Chrome via Playwright exercised all four choices at 1080×770 and confirmed replay completion at 390×740. No live generation or native device checks. Next T13 — integrate the selected variant after visual review.
+
+### T13 — Single-wave preview refinement
+
+- Replaced the local comparison with narrow, wide (default), mist and relief versions of one wave. All use the same dot-to-photo reveal. Local preview only.
+- Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Inspected all four Chrome previews and the intermediate photo frame, and verified automatic replay at 390×740. No configuration changes. Next T13 — apply the chosen motion to the client after review.
+
+### T13 — Cool mist preview
+
+- Made mist the local preview default with dark-theme info blue (#63a8f8), cyan and violet. Motion and photo colors are unchanged. Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Checked the palette, photo transition and replay in local Chrome. No configuration or production changes. Next T13 — client integration after preview review.
+- T13 local follow-up — increased minimum mist width from 0.29 to 0.36. Verified maximum remains 0.42. Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Next T13 remains client integration.
+
+### T13 — Local motion comparison
+
+- Added silk (default), aurora and liquid light alongside the current mist reference in the local preview. Kept the cool palette and photo reveal. No production changes or configuration.
+- Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Local Chrome via Playwright exercised each mode at 1080×770 and verified replay at 390×740. Next T13 — integrate selected motion after review.
+
+### T13 — Aurora preview variations
+
+- Local preview keeps the original aurora and adds a moving glint, soft veil and stronger rays on the same timeline. Photo reveal unchanged. No production or configuration changes.
+- Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Local Chrome via Playwright exercised all four modes at 1080×770 and glint replay at 390×740. Next T13 — integrate the chosen variant following review.
+
+### T13 — Local veil comparison
+
+- Kept the original veil alongside deeper folds, a pearl highlight and softer focus. Motion timing, palette and reveal remain shared. No production or configuration changes.
+- Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Local Chrome via Playwright exercised all four modes at 1080×770 and verified replay at 390×740. Next T13 — integrate selected motion after review.
+
+### T13 — Silver fog preview
+
+- Local comparison now defaults to silver highlights over blue shadows alongside the original fog. Geometry, timing and photo colors are unchanged. No production changes.
+- Passed `node --check .local/wave-preview/demo.js`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262) and `git diff --check`. Local Chrome via Playwright exercised both palettes at 1080×770 and verified replay at 390×740. Next T13 — integrate selected motion after review.
+- T13 local preview recovery — `lsof -nP -iTCP:8137` showed six established browser connections while `curl -sSIL --max-time 4 http://127.0.0.1:8137/` returned 302 then 200. Moved the synthetic run stream into the preview page. Passed `node --check server.cjs` and `node --check site/preview-stream.js` in the temporary preview directory. Restarted `node /tmp/ai-wave/server.cjs`. Eight simultaneous tabs in one Playwright Chrome context loaded silver fog with zero network event streams. No client or production changes. Next T13 remains visual review.
+
+### T13 / T14 — Silver fog integration and authorized web release
+
+- Replaced the generated image cover with the selected WebGL silver fog. A 54 by 54 sample of the decoded photo colors the dots before the 1.65 s reveal exposes the original underneath. Without pixel access, the dots reveal the photo via transparency. Without WebGL, a gradient fades out. Reduced motion skips the transition. Preview controls and synthetic data stay outside the release.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (262), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 on isolated PostgreSQL, stopped), `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|photo attachment opens|a user attaches a photo|first send keeps' --workers=2 --fully-parallel --output=/tmp/silverClient-pw` (8 synthetic desktop/mobile Chrome cases) and `git diff --check`. Inspected the silver cover and sampled landscape reveal. Desktop rendered 45 draws in 45 animation callbacks over 764 ms.
+- Owner requested push and deployment. Master and the public revision matched 1c3a6a4 before release. No new configuration, runtime or schema changes. Verify publication and public health in the release report. Next T13 — check on physical devices. No live model calls.

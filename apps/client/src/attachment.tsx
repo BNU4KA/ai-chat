@@ -139,7 +139,7 @@ export function Attachment({
   large?: boolean;
   generated?: boolean;
 }) {
-  const { colors: c, isDark } = useTheme();
+  const { colors: c } = useTheme();
   const [revealed, setRevealed] = useState(false);
   const [decodeFailed, setDecodeFailed] = useState(false);
   const reduced = useMotionPaused();
@@ -302,7 +302,7 @@ export function Attachment({
             {covering && (
               <View testID="image-generation" pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <ImageGeneration
-                  dark={isDark}
+                  photoUrl={preview.data?.url}
                   paused={reduced}
                   ready={loaded}
                   dom={{ style: { flex: 1, backgroundColor: 'transparent' } }}

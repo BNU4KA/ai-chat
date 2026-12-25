@@ -4141,6 +4141,7 @@ test('image generation replaces thinking lines through photo decode and reveal',
   await page.route('https://synthetic.supabase.co/preview.png', async (route) => {
     await decode.promise;
     await route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
       contentType: 'image/svg+xml',
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect width="300" height="180" fill="#709bbd"/><circle cx="200" cy="90" r="44" fill="#ffd791"/><path d="M0 250L140 107L300 240V300H0Z" fill="#215574"/></svg>',
     });
@@ -4176,13 +4177,13 @@ test('image generation replaces thinking lines through photo decode and reveal',
     await expect(preview.locator('canvas')).toBeVisible();
     if (info.project.name === 'desktop') {
       const frames = await preview.locator('canvas').evaluate(async (canvas) => {
-        const ctx = (canvas as HTMLCanvasElement).getContext('2d')!;
-        const draw = ctx.drawImage.bind(ctx);
+        const ctx = (canvas as HTMLCanvasElement).getContext('webgl')!;
+        const draw = ctx.drawArrays.bind(ctx);
         let draws = 0;
-        ctx.drawImage = (...args: Parameters<typeof draw>) => { draws++; draw(...args); };
+        ctx.drawArrays = (...args: Parameters<typeof draw>) => { draws++; draw(...args); };
         const start = performance.now();
         for (let i = 0; i < 45; i++) await new Promise(requestAnimationFrame);
-        ctx.drawImage = draw;
+        ctx.drawArrays = draw;
         return { draws, elapsed: performance.now() - start };
       });
       await info.attach('generation-frames', {body: JSON.stringify(frames), contentType:'application/json'});
@@ -4204,6 +4205,12 @@ test('image generation replaces thinking lines through photo decode and reveal',
   if (info.project.name === 'desktop') {
     await expect(preview).toBeVisible();
     await expect(preview).toHaveCSS('height', '168px');
+    await expect.poll(() => preview.locator('canvas').evaluate((canvas) => {
+      const gl = (canvas as HTMLCanvasElement).getContext('webgl')!;
+      const program = gl.getParameter(gl.CURRENT_PROGRAM);
+      return gl.getUniform(program, gl.getUniformLocation(program, 'sampled')) &&
+        gl.getUniform(program, gl.getUniformLocation(program, 'progress')) > 0.35;
+    }), {intervals: [50]}).toBe(true);
     await page.screenshot({ path: info.outputPath('reveal.png') });
   }
   await expect(preview).toHaveCount(0);
