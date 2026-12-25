@@ -3129,3 +3129,8 @@ model calls, schema migration or deployment.
 - Current domain and pinned Actions host verified. Direct personal SSH was unavailable. Added an explicit master tip subject for full releases through the existing deploy job. Reviewed migrations 0020 and 0021. The updater checks the ledger, backs up PostgreSQL and objects, and retains both previous symlinks. See AGENT_DEPLOY.md.
 - Addressed the previous Linux CI map style type error with web-specific styles. Passed Node 26.13.0 `pnpm typecheck`, `pnpm lint`, `pnpm test` (252), `bash -n deploy/update-runtime.sh`, workflow YAML and shell parsing, and an isolated runtime archive install with `pnpm install --offline --prod --frozen-lockfile --ignore-scripts` using the local store. Runtime import passed.
 - Next T14 — check the matching CI and Deploy web jobs, revision, readiness and anonymous access. Existing Actions secrets only. Native releases remain separate.
+
+### T14 — clean checkout type declarations
+
+- CI 51798175687 stopped on the web backdropFilter style before deployment. Reference Expo types from the tracked declaration so CI does not depend on generated expo-env.d.ts.
+- Passed `pnpm exec tsc --noEmit -p "$check/apps/client/tsconfig.json"` on an isolated client archive with linked dependencies and no generated Expo files, `pnpm typecheck`, `pnpm lint`, `pnpm test` (252). Next T14 — verify replacement push CI and release.
