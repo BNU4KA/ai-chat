@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
 import { Pressable, Text } from './locale-ui';
 import { useEffect, useState } from 'react';
@@ -228,13 +229,13 @@ export function MessageActions({
               gap: 8,
               paddingHorizontal: 10,
               paddingVertical: 8,
-              minHeight: winWidth < 720 ? 48 : undefined,
+              minHeight: winWidth < ui.desktop ? 48 : undefined,
               borderRadius: 8,
               backgroundColor: hovered ? c.hover : 'transparent',
             })}
           >
             <ChatGptIcon name="sliders" size={14} color={c.text} />
-            <Text style={{ fontSize: 13, color: c.text }}>Work with response</Text>
+            <Text style={{ fontSize: ui.type.caption, color: c.text }}>Work with response</Text>
           </Pressable>
         )}
         {onSaveDocument && (
@@ -250,13 +251,13 @@ export function MessageActions({
               gap: 8,
               paddingHorizontal: 10,
               paddingVertical: 8,
-              minHeight: winWidth < 720 ? 48 : undefined,
+              minHeight: winWidth < ui.desktop ? 48 : undefined,
               borderRadius: 8,
               backgroundColor: hovered ? c.hover : 'transparent',
             })}
           >
             <ChatGptIcon name="library" size={14} color={c.text} />
-            <Text style={{ fontSize: 13, color: c.text }}>Save as document</Text>
+            <Text style={{ fontSize: ui.type.caption, color: c.text }}>Save as document</Text>
           </Pressable>
         )}
       </ModalPanel>

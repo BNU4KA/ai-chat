@@ -1,16 +1,20 @@
 import { StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
-import { ImageGeneration } from './image-generation';
-import { ThinkingSkeleton } from './fool-spinner';
+import { useState } from 'react';
+import { Attachment } from './attachment';
+import { ActivityLabel } from './fool-spinner';
 import { GenerativeResponse } from './generative-ui/response';
 import { useTheme } from './theme';
 import { runQuery } from './use-run';
-import type { Snapshot } from './types';
+import type { FileRecord, Snapshot } from './types';
 import type { UiDocument } from '@ai-chat/contracts';
 
 export interface LiveMessageContentProps {
   runId: string | null;
   scope: string;
+  fileIds: string[];
+  files?: FileRecord[];
+  onOpenFile: (id: string) => void;
   text: string;
   ui?: UiDocument;
   pending: boolean;
@@ -20,14 +24,29 @@ export interface LiveMessageContentProps {
 
 const selectMessage = (snapshot: Snapshot) => ({
   ...snapshot.assistant_message,
-  generating:
+  writingDocument:
     snapshot.run.status === 'running' &&
     snapshot.tool_calls.some(
-      (tool) => tool.name === 'generate_image' && ['pending', 'executing'].includes(tool.status),
+      (tool) =>
+        ['draft_document', 'create_document', 'edit_document'].includes(tool.name) &&
+        ['pending', 'executing'].includes(tool.status),
     ),
+  images: snapshot.tool_calls.flatMap((tool) => {
+    if (tool.name !== 'generate_image' && tool.name !== 'edit_image') return [];
+    if (snapshot.run.status === 'running' && ['pending', 'executing'].includes(tool.status))
+      return [{ key: tool.id, id: '', generated: true }];
+    const result = tool.safe_result as { data?: { file_id?: unknown } } | undefined;
+    const id = result?.data?.file_id;
+    return tool.status === 'succeeded' && typeof id === 'string'
+      ? [{ key: tool.id, id, generated: true }]
+      : [];
+  }),
 });
 
 export function LiveMessageContent({
+  files,
+  fileIds,
+  onOpenFile,
   runId,
   scope,
   text,
@@ -45,26 +64,47 @@ export function LiveMessageContent({
   const content = pending ? live?.content || text : text;
   const document = pending ? (live?.ui ?? ui) : ui;
 
-  const generating = pending && live?.generating;
-  if (!content && !document && generating) return <ImageGeneration />;
-  if (!content && !document) return pending ? <ThinkingSkeleton /> : null;
+  // Only a reply mounted in flight should animate. History uses normal attachments.
+  const [startedPending] = useState(pending);
+  const images = startedPending ? (live?.images ?? []) : [];
+  const attachments = fileIds.map(
+    (id) => images.find((image) => image.id === id) ?? { key: id, id, generated: false },
+  );
+  for (const image of images) {
+    if (!image.id || !fileIds.includes(image.id)) attachments.push(image);
+  }
+  const hasBody = !!content || !!document;
+  const thinking = pending && !attachments.length;
+  if (!hasBody && !attachments.length && !pending) return null;
+  const showLabel = thinking && (!hasBody || live?.writingDocument);
   return (
     <View style={styles.content}>
-      <GenerativeResponse
-        text={content}
-        ui={document}
-        pending={pending}
-        scope={scope}
-        actionsEnabled={actionsEnabled}
-        onCitation={onCitation}
-      />
-      {generating ? (
-        <ImageGeneration />
-      ) : (
-        pending && (
-          <View testID="streaming-cursor" style={[styles.cursor, { backgroundColor: c.text }]} />
-        )
+      {hasBody && (
+        <GenerativeResponse
+          text={content}
+          ui={document}
+          pending={pending}
+          scope={scope}
+          actionsEnabled={actionsEnabled}
+          onCitation={onCitation}
+        />
       )}
+      {showLabel && (
+        <ActivityLabel label={live?.writingDocument ? 'Preparing document…' : 'Thinking'} />
+      )}
+      {thinking && !showLabel && (
+        <View testID="streaming-cursor" style={[styles.cursor, { backgroundColor: c.text }]} />
+      )}
+      {attachments.map(({ id, key, generated }) => (
+        <Attachment
+          key={key}
+          id={id}
+          large
+          generated={generated}
+          file={files?.find((file) => file.id === id)}
+          onOpen={() => onOpenFile(id)}
+        />
+      ))}
     </View>
   );
 }

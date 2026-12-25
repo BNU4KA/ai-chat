@@ -3142,3 +3142,34 @@ model calls, schema migration or deployment.
 - Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `git diff --check` and `DATABASE_URL=postgres://postgres@127.0.0.1:55439/postgres pnpm test:integration` (94, disposable local PostgreSQL). The initial integration run hit the shared test account's rate limit. Isolated the two new cases with synthetic profiles and reran without changing production limits.
 - Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'draft canvas|drafted document|draft conflict|draft debounce|new document draft|explainer opens|canvas selection|legacy unavailable' --workers=2 --fully-parallel --output=/tmp/ai-canvas-web` (16 desktop and mobile web tests). From apps/client, `CI=1 EXPO_OFFLINE=1 EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL=http://127.0.0.1:3001 node node_modules/expo/bin/cli export --platform ios --platform android --platform web --max-workers 3 --output-dir /private/tmp/ai-canvas-export` exported all three platforms including the DOM bundle.
 - No new credentials. Next T13 — rebuild the native client with the DOM dependency and check keyboards, selection and file creation on devices. GUI-04 — verify against a live provider separately. No production changes.
+
+### T13 — draft file format selection
+
+- The editor offers DOCX and PDF until creation. Selection follows the existing versioned draft save queue, survives closing, resets on conflict reload and is flushed before creation. The created file shows a fixed format. No schema or configuration changes.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `DATABASE_URL=postgres://postgres@127.0.0.1:55439/postgres pnpm test:integration` (94 on isolated PostgreSQL) and `git diff --check`.
+- Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'draft canvas|drafted document|draft conflict|draft debounce|new document draft|canvas selection|draft format' --workers=2 --fully-parallel --output=/tmp/ai-canvas-web` (14 desktop and mobile web cases with synthetic API data) after fixing the radio checked state on web. Next T13 — verify format selection and file opening on physical devices.
+
+### T13 — Halftone image generation and reveal
+
+- Compared both owner recordings. Replaced the star card with a moving RGB halftone cover for generate_image and edit_image. Keep the tool-keyed attachment through tool completion and image decode. Resize to a bounded photo aspect ratio and uncover the photo from right to left over 820 ms. History skips the effect. Reduced motion uses a static cover. The DOM canvas only draws the overlay and receives no file URL.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'image generation replaces|first send keeps|drafted document|sidebar row menu|a user attaches a photo|photo attachment' --workers=2 --fully-parallel --output=/tmp/dotPW` (12 desktop/mobile Chrome tests). Inspected desktop loading and mid-reveal screenshots. The fixture delays a synthetic landscape image and exercises reduced motion on mobile web.
+- No new configuration. Next T13 — verify transparent DOM overlay, motion and decode on native devices with the existing Expo DOM dependency. Live provider generation and deployment were not performed.
+
+### T13 — Inline reply activity
+
+- Reserved reply skeleton lines for history loading. Added localized thinking, document and image labels with a 1.8 s highlight sweep, static reduced-motion text and a single accessible phrase. Streaming content replaces the thinking label.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'first send keeps|document tool shows|image generation replaces|switching chats keeps|sidebar row menu' --workers=2 --fully-parallel --output=/tmp/replyPW` (10 desktop and mobile Chrome fixture tests).
+- No external configuration. Next T13 — check native motion and screen reader behavior on physical devices.
+
+### T13 — Thinking icon
+
+- Replaced the thinking ellipsis with an outline brain. Its pulse follows the label highlight and stops for reduced motion. Image and document labels stay unchanged.
+- Passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'first send keeps|document tool shows|image generation replaces|switching chats keeps|sidebar row menu' --workers=2 --fully-parallel --output=/tmp/replyPW` (10 Chrome desktop/mobile web tests after removing an unsupported SVG accessibility attribute that triggered a warning overlay).
+- No configuration changes. Next T13 — native motion and screen reader checks.
+
+### T14 — Web release from 5c78e15
+
+- Prepared the shared UI changes, image transitions, reply activity and document format selector for the owner's master push. The API change is a test only. Web deployment leaves the runtime, database and native builds untouched.
+- Node 26.13.0 and pnpm 12.18.0 passed `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (258), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 on a temporary local cluster, stopped) and `git diff --cached --check`.
+- Passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'first send keeps|document tool shows|image generation replaces|switching chats keeps|sidebar row menu|draft format|drafted document|photo attachment' --workers=2 --fully-parallel --output=/tmp/chat-release-pw` (16) and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'settings keeps|nested modal dismissal|conversation sidebar collapses|workspace matches' --workers=2 --fully-parallel --output=/tmp/chat-release-panels` (10 after aligning the workspace assertion with the shared pill radius).
+- Next T14 — verify both GitHub jobs and public revision, readiness, sign-in and anonymous profile for this release. No new configuration.

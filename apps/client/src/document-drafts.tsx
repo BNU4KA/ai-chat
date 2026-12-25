@@ -1,9 +1,10 @@
+import { ui, cardFrame } from './ui-tokens';
 import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
-import { Copy } from './ui';
+import { Button, Copy, ErrorNotice } from './ui';
 import type { DocumentDraft } from './types';
 
 export function DocumentDrafts({
@@ -21,9 +22,14 @@ export function DocumentDrafts({
   const drafts = list.data ?? [];
   return (
     <View style={{ gap: 10 }}>
-      {!drafts.length && !list.isPending && (
+      {!drafts.length && list.isSuccess && (
         <Copy muted>When the assistant drafts a Word or PDF file, it appears here for review.</Copy>
       )}
+      {list.isPending && <Copy muted>Loading…</Copy>}
+      {list.isError && <>
+        <ErrorNotice error={list.error} />
+        <Button secondary disabled={list.isFetching} onPress={() => void list.refetch()}>Try again</Button>
+      </>}
       {drafts.map((item) => (
         <Pressable
           key={item.id}
@@ -31,17 +37,15 @@ export function DocumentDrafts({
           accessibilityLabel={`Open draft ${item.title}`}
           onPress={() => onOpen(item.id)}
           style={({ hovered, pressed }) => ({
-            minHeight: 44,
-            padding: 12,
-            borderRadius: 12,
-            borderWidth: 1,
+            ...cardFrame,
+            minHeight: ui.target,
             borderColor: c.border,
             backgroundColor: pressed || hovered ? c.hover : c.raised,
             gap: 4,
           })}
         >
-          <Text style={{ fontSize: 14, fontWeight: '600', color: c.text }}>{item.title}</Text>
-          <Text style={{ fontSize: 12, color: c.muted }}>
+          <Text translate={false} style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{item.title}</Text>
+          <Text style={{ fontSize: ui.type.caption, color: c.muted }}>
             {item.format.toUpperCase()} · {item.status === 'created' ? 'File created' : 'Draft'}
           </Text>
         </Pressable>

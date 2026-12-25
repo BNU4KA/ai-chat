@@ -1,131 +1,139 @@
-import { useEffect, useId, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
-import { LARGE_PHOTO } from './attachment';
-import { Text } from './locale-ui';
-import { useMotionPaused } from './motion';
+'use dom';
 
-const lights = [
-  { x: 95, y: 121, color: '#417fff' },
-  { x: 304, y: 141, color: '#9154ff' },
-  { x: 261, y: 339, color: '#eb65b5' },
-  { x: 116, y: 302, color: '#24c5dd' },
-];
-const stars = [
-  [28, 72],
-  [44, 131],
-  [82, 43],
-  [108, 78],
-  [148, 32],
-  [190, 62],
-  [237, 49],
-  [253, 113],
-  [204, 129],
-  [71, 108],
-  [127, 52],
-  [219, 94],
-] as const;
+import type { DOMProps } from 'expo/dom';
+import { useEffect, useRef } from 'react';
 
-export function ImageGeneration() {
-  const paused = useMotionPaused();
-  const id = useId().replace(/:/g, '');
-  const phase = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (paused) return;
-    const loop = Animated.loop(
-      Animated.timing(phase, {
-        toValue: 1,
-        duration: 12000,
-        easing: Easing.linear,
-        useNativeDriver: true,
-        isInteraction: false,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [paused, phase]);
-
-  return (
-    <View testID="image-generation" style={styles.frame} pointerEvents="none">
-      <Animated.View
-        style={[
-          styles.sky,
-          {
-            transform: [
-              {
-                rotate: phase.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }),
-              },
-            ],
-          },
-        ]}
-      >
-        <Svg width="100%" height="100%" viewBox="0 0 400 400">
-          <Defs>
-            {lights.map(({ color }, i) => (
-              <RadialGradient key={color} id={id + i} cx="50%" cy="50%" r="50%">
-                <Stop offset="0" stopColor={color} stopOpacity={0.88} />
-                <Stop offset="1" stopColor={color} stopOpacity={0} />
-              </RadialGradient>
-            ))}
-          </Defs>
-          {lights.map(({ x, y, color }, i) => (
-            <Circle key={color} cx={x} cy={y} r={142} fill={`url(#${id}${i})`} />
-          ))}
-        </Svg>
-      </Animated.View>
-      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" viewBox="0 0 280 280">
-        <Defs>
-          <LinearGradient id={id + 'mist'} x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0" stopColor="#ffffff" stopOpacity={0.36} />
-            <Stop offset="1" stopColor="#d5ddff" stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-        {stars.map(([x, y], i) => (
-          <Circle key={x} cx={x} cy={y} r={i % 3 === 0 ? 1.4 : 0.8} fill="white" opacity={0.65} />
-        ))}
-        <Path d="M0 176 C88 282 171 163 280 215 V280 H0Z" fill={`url(#${id}mist)`} />
-        <Path d="M0 224 C100 144 169 292 280 164 V280 H0Z" fill={`url(#${id}mist)`} />
-        <Path d="M0 253 C126 176 199 284 280 214 V280 H0Z" fill={`url(#${id}mist)`} />
-      </Svg>
-      <Animated.View
-        style={{
-          transform: [
-            {
-              scale: phase.interpolate({
-                inputRange: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1],
-                outputRange: [1, 0.8, 1, 0.8, 1, 0.8, 1, 0.8, 1],
-              }),
-            },
-          ],
-        }}
-      >
-        <Svg width={52} height={52} viewBox="0 0 52 52">
-          <Path
-            fill="white"
-            d="M22 6 Q24 25 43 27 Q24 29 22 48 Q20 29 1 27 Q20 25 22 6 M42 1 Q43 9 51 10 Q43 11 42 19 Q41 11 33 10 Q41 9 42 1"
-          />
-        </Svg>
-      </Animated.View>
-      <Text accessibilityLiveRegion="polite" style={styles.label}>
-        Creating image…
-      </Text>
-    </View>
-  );
+interface Props {
+  dom?: DOMProps;
+  dark: boolean;
+  paused: boolean;
+  ready: boolean;
+  onRevealed: () => Promise<void>;
 }
 
-const styles = StyleSheet.create({
-  frame: {
-    width: LARGE_PHOTO,
-    maxWidth: '100%',
-    aspectRatio: 1,
-    borderRadius: 16,
-    backgroundColor: '#111431',
-    overflow: 'hidden',
-    alignSelf: 'flex-start',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  sky: { position: 'absolute', width: '144%', height: '144%', top: '-22%', left: '-22%' },
-  label: { color: '#ffffff', fontSize: 15, fontWeight: '500' },
-});
+const size = 560;
+const clamp = (x: number) => Math.min(1, Math.max(0, x));
+
+// A moving band lights three slightly offset halftone screens. The canvas
+// only paints the cover. The attachment and its signed URL stay in React Native.
+function paint(ctx: CanvasRenderingContext2D, time: number, reveal: number, dark: boolean) {
+  const phase = (time * Math.PI) / 2.8;
+  const dx = Math.cos(phase);
+  const dy = Math.sin(phase);
+  const offset = 0.46 * Math.sin(2 * phase);
+  const base = dark ? '#181818' : '#f0f0f2';
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+  const band = ctx.createLinearGradient(
+    size * (0.5 - dx),
+    size * (0.5 - dy),
+    size * (0.5 + dx),
+    size * (0.5 + dy),
+  );
+  const glow = dark ? '177,187,209' : '104,111,147';
+  band.addColorStop(0.31 + offset / 2, `rgba(${glow},0)`);
+  band.addColorStop(0.5 + offset / 2, `rgba(${glow},0.35)`);
+  band.addColorStop(0.69 + offset / 2, `rgba(${glow},0)`);
+  const fade = clamp(1 - reveal * 6);
+  ctx.globalAlpha = fade;
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 0, size, size);
+
+  const edge = (y: number) =>
+    1.24 -
+    1.5 * reveal +
+    0.09 * Math.sin(13 * y + 5 * reveal) +
+    0.045 * Math.cos(21 * y - 7 * reveal) +
+    0.025 * Math.sin(34 * y);
+  ctx.globalCompositeOperation = dark ? 'lighter' : 'multiply';
+  const inks = dark ? ['#a22234', '#1d993b', '#273ca7'] : ['#ef8a91', '#86daae', '#8e9df7'];
+  for (let channel = 0; channel < 3; channel++) {
+    ctx.fillStyle = inks[channel]!;
+    for (let row = -4; row < 70; row++) {
+      const v = row / 66;
+      const boundary = edge(v);
+      const shift = 0.021 * Math.sin(8 * v + phase) + (channel - 1) * 0.004;
+      for (let col = -4; col < 70; col++) {
+        const u = col / 66;
+        const x = u + shift + 0.014 * Math.cos(9 * u - 5 * v + phase);
+        const y =
+          v +
+          0.026 * Math.sin(9 * u + phase + channel * 0.12) +
+          0.013 * Math.sin(11 * v - 4 * u - phase);
+        const distance =
+          (x - 0.5) * dx + (y - 0.5) * dy - offset + 0.045 * Math.sin(7 * y + 6 * x + phase);
+        const intensity = Math.max(
+          fade * (1 - Math.abs(distance) * 2.65),
+          (1 - fade) * (1 - Math.abs(x - boundary) * 6),
+        );
+        if (intensity <= 0) continue;
+        ctx.globalAlpha = 0.68 * intensity * intensity;
+        ctx.beginPath();
+        ctx.arc(x * size, y * size, 2.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  if (!reveal) return;
+
+  // Clear a feathered, irregular front from right to left over the decoded photo.
+  for (let y = 0; y < size; y += 2) {
+    const x = edge(y / size) * size;
+    const mask = ctx.createLinearGradient(x - 36, 0, x + 46, 0);
+    mask.addColorStop(0, 'transparent');
+    mask.addColorStop(1, 'white');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = mask;
+    ctx.fillRect(0, y, size, 2);
+    const rim = ctx.createLinearGradient(x - 24, 0, x + 54, 0);
+    rim.addColorStop(0, 'rgba(255,255,255,0)');
+    rim.addColorStop(0.45, 'rgba(255,255,255,.55)');
+    rim.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, y, size, 2);
+  }
+}
+
+export default function ImageGeneration({ dark, paused, ready, onRevealed }: Props) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const start = useRef(0);
+  const finish = useRef(onRevealed);
+  finish.current = onRevealed;
+  useEffect(() => {
+    const ctx = canvas.current?.getContext('2d');
+    if (!ctx || (ready && paused)) {
+      if (ready) void finish.current();
+      return;
+    }
+    const now = performance.now();
+    if (!start.current) start.current = now;
+    let frame = 0;
+    let previous = -Infinity;
+    function tick(t: number) {
+      const progress = ready ? clamp((t - now) / 820) : 0;
+      if (progress === 1) {
+        void finish.current();
+        return;
+      }
+      if (t - previous >= (ready ? 15 : 31)) {
+        paint(ctx!, (t - start.current) / 1000, progress, dark);
+        previous = t;
+      }
+      if (!paused) frame = requestAnimationFrame(tick);
+    }
+    tick(now);
+    return () => cancelAnimationFrame(frame);
+  }, [dark, paused, ready]);
+  return (
+    <canvas
+      ref={canvas}
+      width={size}
+      height={size}
+      style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%' }}
+    />
+  );
+}

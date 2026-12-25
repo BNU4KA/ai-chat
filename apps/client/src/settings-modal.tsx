@@ -69,7 +69,7 @@ function SettingRow({
       <View style={{ gap: 4, flexShrink: 1, flexGrow: inline ? 1 : 0 }}>
         <Text style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{label}</Text>
         {description && (
-          <Text nativeID={descriptionId} style={{ fontSize: 13, color: c.muted, lineHeight: 18 }}>
+          <Text nativeID={descriptionId} style={{ fontSize: ui.type.caption, color: c.muted, lineHeight: 18 }}>
             {description}
           </Text>
         )}
@@ -105,7 +105,7 @@ export function SettingsContent({
   );
   const saved = useCredential();
   const { setChoice, colors: c, isDark } = useTheme();
-  const wide = useWindowDimensions().width >= 720;
+  const wide = useWindowDimensions().width >= ui.desktop;
 
   const [key, setKey] = useState('');
   const [show, setShow] = useState(false);
@@ -246,7 +246,7 @@ export function SettingsContent({
       >
         {!wide &&
           (tab === 'general' ? (
-            <View style={{ width: 44 }} />
+            <View style={{ width: ui.target }} />
           ) : (
             <Pressable
               accessibilityRole="button"
@@ -259,7 +259,7 @@ export function SettingsContent({
               ]}
             >
               <View style={{ transform: [{ rotate: '180deg' }] }}>
-                <ChatGptIcon name="chevronRight" size={18} color={c.text} />
+                <ChatGptIcon name="chevronRight" size={ui.icon.secondary} color={c.text} />
               </View>
             </Pressable>
           ))}
@@ -285,7 +285,7 @@ export function SettingsContent({
             { backgroundColor: pressed || hovered ? c.hover : c.control },
           ]}
         >
-          <ChatGptIcon name="close" size={18} color={c.text} />
+          <ChatGptIcon name="close" size={ui.icon.secondary} color={c.text} />
         </Pressable>
       </View>
 
@@ -324,7 +324,7 @@ export function SettingsContent({
                   <ChatGptIcon name={item.icon} size={16} color={active ? c.text : c.muted} />
                   <Text
                     style={{
-                      fontSize: 14,
+                      fontSize: ui.type.action,
                       fontWeight: active ? '500' : '400',
                       color: active ? c.text : c.muted,
                     }}
@@ -361,7 +361,7 @@ export function SettingsContent({
                 backgroundColor: isDark ? 'rgba(16, 163, 127, 0.16)' : 'rgba(16, 163, 127, 0.1)',
               }}
             >
-              <Text style={{ fontSize: 13, color: c.success }}>{notice}</Text>
+              <Text style={{ fontSize: ui.type.caption, color: c.success }}>{notice}</Text>
             </View>
           )}
 
@@ -424,13 +424,13 @@ export function SettingsContent({
                       style={{
                         paddingHorizontal: 14,
                         paddingVertical: 9,
-                        borderRadius: 9999,
+                        borderRadius: ui.radius.pill,
                         borderWidth: 1,
                         borderColor: choice === value ? c.text : c.border,
                         backgroundColor: choice === value ? c.selected : 'transparent',
                       }}
                     >
-                      <Text style={{ fontSize: 14, color: c.text }}>
+                      <Text style={{ fontSize: ui.type.action, color: c.text }}>
                         {value === 'auto' ? 'Automatic' : value === 'ru' ? 'Русский' : 'English'}
                       </Text>
                     </Pressable>
@@ -454,7 +454,7 @@ export function SettingsContent({
                     backgroundColor: pressed || hovered ? c.hover : 'transparent',
                   })}
                 >
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: c.muted }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: ui.type.action, color: c.muted }}>
                     {timezone || deviceTimezone()}
                   </Text>
                   <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
@@ -488,7 +488,7 @@ export function SettingsContent({
                       })}
                     >
                       <ChatGptIcon name={item.icon} size={19} color={c.muted} />
-                      <Text style={{ flex: 1, fontSize: 15, color: c.text }}>{item.label}</Text>
+                      <Text style={{ flex: 1, fontSize: ui.type.label, color: c.text }}>{item.label}</Text>
                       <ChatGptIcon name="chevronRight" size={16} color={c.muted} />
                     </Pressable>
                   ))}
@@ -688,8 +688,8 @@ export function SettingsContent({
 
 const styles = StyleSheet.create({
   headerButton: {
-    width: 44,
-    height: 44,
+    width: ui.target,
+    height: ui.target,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',

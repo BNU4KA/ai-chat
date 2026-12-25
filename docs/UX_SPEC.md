@@ -224,6 +224,10 @@ preferences by disabling shimmer and motion while preserving a visible static fo
 
 ### Language and loading motion
 
+Reserve reply-line skeletons for history loading. After sending, show a compact localized
+thinking label until streaming begins or an image or document tool takes over. A soft highlight
+sweeps across the label every 1.8 seconds. Keep the text static with reduced motion.
+
 Profile settings expose Region → Language → Automatic / Русский / English. New profiles use
 Automatic; preserve existing saved values. Supported preferred device languages take priority;
 if none is supported, a Russian region selects Russian and all other regions fall back to

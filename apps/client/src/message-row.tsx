@@ -236,6 +236,9 @@ function MessageRowView({
             )
           ) : (
             <LiveMessageContent
+              fileIds={message.file_ids}
+              files={files}
+              onOpenFile={onOpenFile}
               runId={runId}
               scope={`${message.conversation_id}:${message.id}`}
               text={message.content}
@@ -245,11 +248,10 @@ function MessageRowView({
               onCitation={runId ? citation : undefined}
             />
           )}
-          {message.file_ids.map((fileId) => (
+          {isUser && message.file_ids.map((fileId) => (
             <Attachment
               key={fileId}
               id={fileId}
-              large={!isUser}
               file={files?.find((file) => file.id === fileId)}
               onOpen={() => onOpenFile(fileId)}
             />

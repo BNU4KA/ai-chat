@@ -19,10 +19,13 @@ const css = `
   0%, 100% { transform: scale(1); opacity: 0.85; }
   50% { transform: scale(1.28); opacity: 1; }
 }
-@keyframes chatgpt-shimmer {
-  0% { opacity: 0.45; }
-  50% { opacity: 0.95; }
-  100% { opacity: 0.45; }
+@keyframes brain-pulse {
+  0%, 35%, 87%, 100% { transform: scale(1); opacity: 0.7; }
+  59% { transform: scale(1.12); opacity: 1; }
+}
+@keyframes reply-sweep {
+  from { background-position: 100% 0; }
+  85%, to { background-position: 0% 0; }
 }
 @keyframes chatgpt-panel-enter {
   from { opacity: 0; transform: translateY(6px) scale(0.982); }
@@ -170,8 +173,19 @@ button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active
 [data-testid="streaming-cursor"] {
   animation: chatgpt-dot-pulse 1.2s ease-in-out infinite;
 }
-[data-testid="chatgpt-thinking-text"] {
-  animation: chatgpt-shimmer 1.6s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-testid="thinking-brain"] {
+    animation: brain-pulse 1.8s ease-in-out infinite;
+  }
+  @supports (background-clip: text) {
+    [data-testid="reply-activity"] {
+      background-image: linear-gradient(105deg, currentColor 38%, var(--activity-ink, currentColor) 50%, currentColor 62%);
+      background-size: 300% 100%;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: reply-sweep 1.8s linear infinite;
+    }
+  }
 }
 [data-testid="chatgpt-spinner-ring"] {
   animation: chatgpt-spin 0.8s linear infinite;

@@ -6,7 +6,7 @@ import { api, json } from './api';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
 import type { AgentQuestionItem } from './types';
-import { Button, Copy, ErrorNotice, Field } from './ui';
+import { Panel, Button, Copy, ErrorNotice, Field } from './ui';
 
 type Choice = { kind: 'option'; index: number } | { kind: 'custom'; text: string };
 
@@ -54,27 +54,16 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
   }
 
   return (
-    <View
-      testID="agent-question-dock"
-      accessibilityLabel="Question from the assistant"
-      style={{
-        gap: 10,
-        padding: ui.gap.large,
-        borderRadius: ui.radius.card,
-        borderWidth: 1,
-        borderColor: c.border,
-        backgroundColor: c.raised,
-      }}
-    >
+    <Panel testID="agent-question-dock">
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Copy small muted>
           {item.options.length ? 'The assistant needs your choice' : 'The assistant needs your input'}
         </Copy>
-        <Text style={{ fontSize: 12, color: c.muted }}>
+        <Text style={{ fontSize: ui.type.caption, color: c.muted }}>
           {Math.min(step + 1, total)} / {total}
         </Text>
       </View>
-      <Text style={{ fontSize: 15, fontWeight: '600', color: c.text }}>{item.text}</Text>
+      <Text style={{ fontSize: ui.type.label, fontWeight: '600', color: c.text }}>{item.text}</Text>
       {item.options.map((option, index) => {
         const selected = choice?.kind === 'option' && choice.index === index;
         return (
@@ -88,7 +77,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
             disabled={busy}
             onPress={() => setChoices((old) => ({ ...old, [item.id]: { kind: 'option', index } }))}
             style={({ hovered, pressed }) => ({
-              minHeight: 44,
+              minHeight: ui.target,
               paddingHorizontal: 12,
               borderRadius: ui.radius.row,
               borderWidth: 1,
@@ -97,9 +86,9 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
               justifyContent: 'center',
             })}
           >
-            <Text style={{ fontSize: 14, color: c.text }}>{option.label}</Text>
+            <Text style={{ fontSize: ui.type.action, color: c.text }}>{option.label}</Text>
             {option.description ? (
-              <Text style={{ fontSize: 12, color: c.muted }}>{option.description}</Text>
+              <Text style={{ fontSize: ui.type.caption, color: c.muted }}>{option.description}</Text>
             ) : null}
           </Pressable>
         );
@@ -132,7 +121,7 @@ export function AgentQuestionDock({ question }: { question: AgentQuestionItem })
           </Button>
         )}
       </View>
-    </View>
+    </Panel>
   );
 }
 

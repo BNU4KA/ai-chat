@@ -159,7 +159,7 @@ export function ReasoningEffortButton({
         >
           <ChatGptIcon name="sliders" size={17} color={value ? c.info : c.muted} />
           {wide && (
-            <Text style={{ fontSize: 13, fontWeight: '500', color: value ? c.info : c.muted }}>
+            <Text style={{ fontSize: ui.type.caption, fontWeight: '500', color: value ? c.info : c.muted }}>
               {value ? labels[value] : 'Effort'}
             </Text>
           )}
@@ -250,7 +250,7 @@ export function ReasoningEffortButton({
             finish(x === null ? null : effortAt(x, width - 36, options.length));
           }}
           onResponderTerminate={() => finish()}
-          style={{ height: 44, justifyContent: 'center' }}
+          style={{ height: ui.target, justifyContent: 'center' }}
         >
           <View
             pointerEvents="none"
@@ -319,7 +319,7 @@ export function ReasoningEffortButton({
               onPress={() => finish(i)}
               style={{
                 flexGrow: 1,
-                minHeight: 44,
+                minHeight: ui.target,
                 paddingHorizontal: 6,
                 borderRadius: 22,
                 justifyContent: 'center',
@@ -329,7 +329,7 @@ export function ReasoningEffortButton({
             >
               <Text
                 style={{
-                  fontSize: 13,
+                  fontSize: ui.type.caption,
                   color: index === i ? c.text : c.muted,
                   fontWeight: index === i ? '600' : '400',
                 }}

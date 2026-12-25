@@ -8,7 +8,7 @@ import {
   type DimensionValue,
   type ViewStyle,
 } from 'react-native';
-import Reanimated, { FadeIn } from 'react-native-reanimated';
+import { androidType } from './typography';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Text } from './locale-ui';
 import { useMotionPaused } from './motion';
@@ -53,10 +53,7 @@ export function FoolSpinner({
       testID="fool-spinner"
       accessibilityRole="progressbar"
       accessibilityLabel={t(label)}
-      style={[
-        { width: size, height: size, alignItems: 'center', justifyContent: 'center' },
-        style,
-      ]}
+      style={[{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }, style]}
     >
       <Animated.View
         testID="chatgpt-spinner-ring"
@@ -77,56 +74,10 @@ export function FoolSpinner({
       >
         <Svg width={spinnerSize} height={spinnerSize} viewBox="0 0 24 24" fill="none">
           <Circle cx={12} cy={12} r={9} stroke={c.border} strokeWidth={2.2} />
-          <Path
-            d="M12 3a9 9 0 0 1 9 9"
-            stroke={c.text}
-            strokeWidth={2.2}
-            strokeLinecap="round"
-          />
+          <Path d="M12 3a9 9 0 0 1 9 9" stroke={c.text} strokeWidth={2.2} strokeLinecap="round" />
         </Svg>
       </Animated.View>
     </View>
-  );
-}
-
-export function ThinkingDot() {
-  const reduced = useMotionPaused();
-  const { colors: c } = useTheme();
-  const scale = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (Platform.OS === 'web' || reduced) return;
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(scale, {
-          toValue: 1.28,
-          duration: 600,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(scale, {
-          toValue: 1,
-          duration: 600,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [reduced, scale]);
-
-  return (
-    <Animated.View
-      testID="chatgpt-thinking-dot"
-      style={{
-        width: 12,
-        height: 12,
-        borderRadius: 6,
-        backgroundColor: c.text,
-        transform: Platform.OS === 'web' ? undefined : [{ scale }],
-      }}
-    />
   );
 }
 
@@ -222,70 +173,127 @@ const sparkStyles = StyleSheet.create({
   },
 });
 
-const SKELETON_WIDTHS: DimensionValue[] = ['88%', '96%', '62%'];
-const SKELETON_ENTERING = FadeIn.duration(240);
+const brainPath =
+  'M12 5a3 3 0 0 0-5.9-.7A4 4 0 0 0 3.5 10a4.5 4.5 0 0 0 .7 7.6A4 4 0 0 0 12 18V5a3 3 0 0 1 5.9-.7 4 4 0 0 1 2.6 5.7 4.5 4.5 0 0 1-.7 7.6A4 4 0 0 1 12 18M6.1 4.3Q6 6.6 8 7M17.9 4.3Q18 6.6 16 7M3.5 10Q5 9 6.5 10M20.5 10Q19 9 17.5 10M4.2 17.6Q4 15 7 15M19.8 17.6Q20 15 17 15M12 9Q12 12 9.5 12.5M12 9Q12 12 14.5 12.5';
 
-export function ThinkingSkeleton() {
-  const reduced = useMotionPaused();
-  const { colors: c, isDark } = useTheme();
-  const pulse = useRef(new Animated.Value(0.55)).current;
+export function ActivityLabel({ label }: { label: string }) {
+  const paused = useMotionPaused();
+  const { colors: c } = useTheme();
+  const { t } = useLocale();
+  const text = t(label);
+  const phase = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (Platform.OS === 'web' || reduced) return;
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 0.95,
-          duration: 750,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 0.45,
-          duration: 750,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ]),
+    if (Platform.OS === 'web' || paused) return;
+    const sweep = Animated.loop(
+      Animated.timing(phase, {
+        toValue: 1,
+        duration: 1800,
+        easing: Easing.linear,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
     );
-    animation.start();
-    return () => animation.stop();
-  }, [pulse, reduced]);
+    sweep.start();
+    return () => sweep.stop();
+  }, [paused, phase]);
 
-  const webGradient = isDark
-    ? 'linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.06) 75%)'
-    : 'linear-gradient(90deg, rgba(13,13,13,0.06) 25%, rgba(13,13,13,0.12) 50%, rgba(13,13,13,0.06) 75%)';
-
-  return (
-    <Reanimated.View
-      entering={SKELETON_ENTERING}
-      style={{ gap: 10, paddingVertical: 4, maxWidth: 520, width: '100%' }}
+  const nativeMotion = Platform.OS !== 'web' && !paused;
+  const brain = label === 'Thinking' && (
+    <Animated.View
+      testID="thinking-brain"
+      aria-hidden
+      style={{
+        marginLeft: 6,
+        opacity: nativeMotion
+          ? phase.interpolate({
+              inputRange: [0, 0.35, 0.59, 0.87, 1],
+              outputRange: [0.7, 0.7, 1, 0.7, 0.7],
+            })
+          : 0.7,
+        transform: nativeMotion
+          ? [
+              {
+                scale: phase.interpolate({
+                  inputRange: [0, 0.35, 0.59, 0.87, 1],
+                  outputRange: [1, 1, 1.12, 1, 1],
+                }),
+              },
+            ]
+          : undefined,
+      }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <ThinkingDot />
-        <Text testID="chatgpt-thinking-text" style={{ fontSize: 14, color: c.muted }}>
-          Thinking…
+      <Svg width={18} height={18} viewBox="0 0 24 24">
+        <Path
+          d={brainPath}
+          stroke={c.text}
+          strokeWidth={1.7}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </Svg>
+    </Animated.View>
+  );
+
+  if (!nativeMotion) {
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start' }}>
+        <Text
+          testID="reply-activity"
+          accessibilityLiveRegion="polite"
+          translate={false}
+          style={{
+            alignSelf: 'flex-start',
+            fontSize: 14,
+            lineHeight: 22,
+            color: c.muted,
+            ...(Platform.OS === 'web' && !paused ? { '--activity-ink': c.text } : {}),
+          }}
+        >
+          {text}
         </Text>
+        {brain}
       </View>
-      <View style={{ gap: 8 }}>
-        {SKELETON_WIDTHS.map((width, index) => (
-          <Animated.View
+    );
+  }
+
+  // Animate opacity on separate native views while announcing the phrase only once.
+  const letters = Array.from(text);
+  return (
+    <View
+      testID="reply-activity"
+      accessible
+      accessibilityLabel={text}
+      accessibilityLiveRegion="polite"
+      style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}
+    >
+      {letters.map((letter, index) => {
+        const peak = 0.18 + (index / letters.length) * 0.56;
+        return (
+          <Animated.Text
             key={index}
-            testID="thinking-skeleton-line"
-            style={{
-              height: 12,
-              width,
-              borderRadius: 6,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(13,13,13,0.07)',
-              opacity: Platform.OS === 'web' ? 1 : pulse,
-              ...(Platform.OS === 'web'
-                ? ({ backgroundImage: webGradient } as Record<string, unknown>)
-                : {}),
-            }}
-          />
-        ))}
-      </View>
-    </Reanimated.View>
+            accessible={false}
+            style={[
+              androidType,
+              {
+                fontSize: 14,
+                lineHeight: 22,
+                color: c.text,
+                opacity: phase.interpolate({
+                  inputRange: [peak - 0.18, peak, peak + 0.18],
+                  outputRange: [0.68, 1, 0.68],
+                  extrapolate: 'clamp',
+                }),
+              },
+            ]}
+          >
+            {letter}
+          </Animated.Text>
+        );
+      })}
+      {brain}
+    </View>
   );
 }
 

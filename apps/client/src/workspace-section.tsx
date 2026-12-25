@@ -28,7 +28,7 @@ export function SectionAction({ label, onPress }: Action) {
       })}
     >
       <ChatGptIcon name="plus" color={c.accentText} size={17} />
-      <Text style={{ color: c.accentText, fontSize: 15, fontWeight: '600', flexShrink: 1 }}>
+      <Text style={{ color: c.accentText, fontSize: ui.type.label, fontWeight: '600', flexShrink: 1 }}>
         {label}
       </Text>
     </Pressable>
@@ -77,7 +77,7 @@ export function EmptySection({
           maxWidth: 280,
           marginTop: 8,
           color: c.muted,
-          fontSize: 15,
+          fontSize: ui.type.label,
           lineHeight: 22,
           textAlign: 'center',
         }}
@@ -126,17 +126,17 @@ export function SectionItem({
         backgroundColor: selected ? c.selected : pressed || hovered ? c.hover : c.raised,
       })}
     >
-      <ChatGptIcon name={icon} size={20} color={c.muted} />
+      <ChatGptIcon name={icon} size={ui.icon.primary} color={c.muted} />
       <View style={{ flex: 1, gap: 4 }}>
         <Text
           translate={false}
           numberOfLines={2}
-          style={{ fontWeight: '600', fontSize: 16, color: c.text }}
+          style={{ fontWeight: '600', fontSize: ui.type.body, color: c.text }}
         >
           {title}
         </Text>
         {!!detail && (
-          <Text translate={false} numberOfLines={1} style={{ fontSize: 14, color: c.muted }}>
+          <Text translate={false} numberOfLines={1} style={{ fontSize: ui.type.action, color: c.muted }}>
             {detail}
           </Text>
         )}
@@ -161,7 +161,7 @@ export function SectionFormHeader({
       <Text
         translate={!!cancel}
         accessibilityRole="header"
-        style={{ flex: 1, fontSize: 18, fontWeight: '600', color: c.text }}
+        style={{ flex: 1, fontSize: ui.type.title, fontWeight: '600', color: c.text }}
       >
         {title}
       </Text>

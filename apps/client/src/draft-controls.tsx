@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import Svg, { Path } from 'react-native-svg';
 import { Pressable } from './locale-ui';
 import { useTheme } from './theme';
@@ -6,7 +7,7 @@ import { paths, type Icon } from './draft-icons';
 export function DraftIcon({
   icon,
   color,
-  size = 19,
+  size = ui.icon.primary,
 }: {
   icon: Icon;
   color: string;
@@ -46,8 +47,8 @@ export function DraftControl({
       onPress={onPress}
       style={({ hovered, pressed }) => ({
         flexShrink: 1,
-        width: 44,
-        height: 40,
+        width: ui.target,
+        height: ui.target,
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 10,

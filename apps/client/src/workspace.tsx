@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { transferDraft } from './draft-transfer';
 import { useEffect, useState } from 'react';
@@ -220,7 +221,7 @@ export default function WorkspacePage() {
     auth = useAuth(),
     { colors: c } = useTheme(),
     { language } = useLocale();
-  const wide = useWindowDimensions().width >= 1024;
+  const wide = useWindowDimensions().width >= ui.desktop;
   const sidebarTransition = useSidebarTransition();
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [drawer, setDrawer] = useState(false);
@@ -468,7 +469,7 @@ export default function WorkspacePage() {
                 backgroundColor: hovered || pressed ? c.hover : c.control,
               })}
             >
-              <ChatGptIcon name="sidebarHidden" size={18} color={c.text} />
+              <ChatGptIcon name="sidebarHidden" size={ui.icon.secondary} color={c.text} />
             </Pressable>
           )}
           <Text
@@ -511,7 +512,7 @@ export default function WorkspacePage() {
                 backgroundColor: hovered || pressed ? c.hover : c.control,
               })}
             >
-              <ChatGptIcon name="close" size={18} color={c.text} />
+              <ChatGptIcon name="close" size={ui.icon.secondary} color={c.text} />
             </Pressable>
           )}
         </View>
@@ -1045,7 +1046,7 @@ export default function WorkspacePage() {
               <ErrorNotice error={schedules.error} />
               {schedules.data?.map((s) => (
                 <Panel key={s.id}>
-                  <Text style={{ fontWeight: '600', fontSize: 16, color: c.text }}>
+                  <Text style={{ fontWeight: '600', fontSize: ui.type.body, color: c.text }}>
                     {s.title} ·{' '}
                     {s.paused
                       ? 'Paused'

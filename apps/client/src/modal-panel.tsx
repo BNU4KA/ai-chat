@@ -71,7 +71,7 @@ export function ModalPanel({
   const { colors: c, isDark } = useTheme();
   const target = useContext(Target);
   const inset = useSafeAreaInsets();
-  const sheet = useWindowDimensions().width < 720;
+  const sheet = useWindowDimensions().width < ui.desktop;
   const reduced = useReducedMotion();
   const progress = useRef(new Animated.Value(0)).current;
   const drag = useRef(new Animated.Value(0)).current;
@@ -104,7 +104,7 @@ export function ModalPanel({
     }
     const animation = Animated.timing(progress, {
       toValue: visible ? 1 : 0,
-      duration: visible ? 210 : 170,
+      duration: visible ? ui.motion.enter : ui.motion.exit,
       easing: visible ? Easing.out(Easing.cubic) : Easing.in(Easing.quad),
       useNativeDriver: true,
     });
@@ -117,7 +117,7 @@ export function ModalPanel({
   const translateY = useMemo(() => {
     const offset = progress.interpolate({
       inputRange: [0, 1],
-      outputRange: [sheet ? 60 : 10, 0],
+      outputRange: [sheet ? 96 : 10, 0],
     });
     return sheet ? Animated.add(offset, drag) : offset;
   }, [sheet, drag, progress]);
@@ -178,6 +178,8 @@ export function ModalPanel({
         >
           <Animated.View
             testID={testID}
+            accessibilityViewIsModal
+            onAccessibilityEscape={close}
             style={[
               {
                 width: '100%',
@@ -196,7 +198,7 @@ export function ModalPanel({
                     borderTopLeftRadius: ui.radius.sheet,
                     borderTopRightRadius: ui.radius.sheet,
                     borderTopWidth: StyleSheet.hairlineWidth,
-                    paddingTop: 32,
+                    paddingTop: ui.gap.page,
                     paddingBottom: Math.max(inset.bottom, padding, 16),
                     paddingLeft: padding + inset.left,
                     paddingRight: padding + inset.right,
@@ -249,7 +251,7 @@ function SheetGrip({
       if (!reduced)
         Animated.timing(drag, {
           toValue: 0,
-          duration: 150,
+          duration: ui.motion.feedback,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }).start();

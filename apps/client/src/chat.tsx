@@ -158,7 +158,7 @@ function LocalFileChip({ name, onRemove }: { name: string; onRemove: () => void 
         backgroundColor: c.raised,
       }}
     >
-      <Text style={{ flex: 1, fontSize: 13, color: c.text }} numberOfLines={1} translate={false}>
+      <Text style={{ flex: 1, fontSize: ui.type.caption, color: c.text }} numberOfLines={1} translate={false}>
         {name}
       </Text>
       <Pressable
@@ -189,7 +189,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const { colors: c, isDark } = useTheme();
   const { language, t } = useLocale();
   const width = useWindowDimensions().width;
-  const wide = width >= 1024;
+  const wide = width >= ui.desktop;
   const [actionWidth, setActionWidth] = useState(wide ? 134 : 74);
   const inset = useSafeAreaInsets();
   const sidebarTransition = useSidebarTransition();
@@ -799,9 +799,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       })}
     >
       {uploading ? (
-        <FoolSpinner size={20} label="Uploading attachment" />
+        <FoolSpinner size={ui.icon.primary} label="Uploading attachment" />
       ) : (
-        <ChatGptIcon name="plus" size={20} color={c.text} />
+        <ChatGptIcon name="plus" size={ui.icon.primary} color={c.text} />
       )}
     </Pressable>
   );
@@ -836,7 +836,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       {wide && (
         <Text
           style={{
-            fontSize: 13,
+            fontSize: ui.type.caption,
             fontWeight: '500',
             color: webEnabled && webAvailable ? c.info : c.muted,
           }}
@@ -972,7 +972,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 opacity: canSendReply ? 1 : 0.5,
               })}
             >
-              <Text translate={false} numberOfLines={1} style={{ fontSize: 14, color: c.text }}>
+              <Text translate={false} numberOfLines={1} style={{ fontSize: ui.type.action, color: c.text }}>
                 {text}
               </Text>
             </Pressable>
@@ -1245,7 +1245,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
                 })}
               >
-                <ChatGptIcon name="sidebarHidden" size={18} color={c.muted} />
+                <ChatGptIcon name="sidebarHidden" size={ui.icon.secondary} color={c.muted} />
               </Pressable>
             )}
             <Pressable
@@ -1307,9 +1307,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               })}
             >
               {wide ? (
-                <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Progress</Text>
+                <Text style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}>Progress</Text>
               ) : (
-                <ChatGptIcon name="progress" size={18} color={c.text} />
+                <ChatGptIcon name="progress" size={ui.icon.secondary} color={c.text} />
               )}
             </Pressable>
             {!!id && visibleMessages.length > 0 && (
@@ -1329,9 +1329,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 })}
               >
                 {wide ? (
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: c.text }}>Summarize</Text>
+                  <Text style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}>Summarize</Text>
                 ) : (
-                  <ChatGptIcon name="summary" size={18} color={c.text} />
+                  <ChatGptIcon name="summary" size={ui.icon.secondary} color={c.text} />
                 )}
               </Pressable>
             )}
@@ -1421,7 +1421,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                     minHeight: 38,
                     borderRadius: ui.radius.card,
                     backgroundColor: c.raised,
-                    fontSize: 14,
+                    fontSize: ui.type.action,
                     paddingVertical: 6,
                   }}
                 />
@@ -1653,6 +1653,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 .filter(
                   (tool) =>
                     KNOWN_TOOLS.has(tool.name) &&
+                    // The image preview already shows progress. Keep failures visible.
+                    !(['generate_image', 'edit_image'].includes(tool.name) &&
+                      ['pending', 'executing', 'succeeded'].includes(tool.status)) &&
                     (running || tool.status === 'unknown' || tool.status === 'failed'),
                 )
                 .map((tool) => {
@@ -1669,7 +1672,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                         gap: 8,
                         paddingHorizontal: 12,
                         paddingVertical: 6,
-                        borderRadius: 9999,
+                        borderRadius: ui.radius.pill,
                         backgroundColor: c.raised,
                         borderWidth: 1,
                         borderColor: failed ? c.danger : c.borderSubtle,
@@ -1840,7 +1843,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               })}
             >
               <ChatGptIcon name={icon} color={c.text} size={21} />
-              <Text style={{ fontSize: 16, color: c.text }}>{label}</Text>
+              <Text style={{ fontSize: ui.type.body, color: c.text }}>{label}</Text>
             </Pressable>
           ))}
         </Dialog>
@@ -1879,7 +1882,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         visible={dialog === 'tools'}
         close={() => setDialog(null)}
       >
-        <Text style={{ fontSize: 13, color: c.muted, lineHeight: 19, marginBottom: 4 }}>
+        <Text style={{ fontSize: ui.type.caption, color: c.muted, lineHeight: 19, marginBottom: 4 }}>
           Changes apply to the next run. Connect Google services in Settings.
         </Text>
 
@@ -1934,7 +1937,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                   <ChatGptIcon name={icon} size={16} color={c.text} />
                   <View style={{ flex: 1, gap: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>{label}</Text>
+                    <Text style={{ fontSize: ui.type.action, fontWeight: '500', color: c.text }}>{label}</Text>
                     {short && (
                       <Text style={{ fontSize: 12, color: c.muted }}>
                         Ask for details when you need them.
@@ -1999,7 +2002,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <ChatGptIcon name="library" size={16} color={c.text} />
-                <Text style={{ fontSize: 14, color: c.text }}>Conversation files</Text>
+                <Text style={{ fontSize: ui.type.action, color: c.text }}>Conversation files</Text>
               </View>
               <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
             </Pressable>
@@ -2023,7 +2026,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <ChatGptIcon name="sliders" size={16} color={c.text} />
-                <Text style={{ fontSize: 14, color: c.text }}>Work tools</Text>
+                <Text style={{ fontSize: ui.type.action, color: c.text }}>Work tools</Text>
               </View>
               <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
             </Pressable>
@@ -2048,7 +2051,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 })}
               >
                 <ChatGptIcon name="pin" size={16} color={c.text} />
-                <Text style={{ fontSize: 14, color: c.text }}>
+                <Text style={{ fontSize: ui.type.action, color: c.text }}>
                   {pinnedIds.includes((targetChat ?? chat.data)!.id)
                     ? 'Unpin conversation'
                     : 'Pin conversation'}
@@ -2075,7 +2078,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               })}
             >
               <ChatGptIcon name="edit" size={16} color={c.text} />
-              <Text style={{ fontSize: 14, color: c.text }}>Rename conversation</Text>
+              <Text style={{ fontSize: ui.type.action, color: c.text }}>Rename conversation</Text>
             </Pressable>
 
             <Pressable
@@ -2093,7 +2096,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               })}
             >
               <ChatGptIcon name="trash" size={16} color={c.danger} />
-              <Text style={{ fontSize: 14, color: c.danger, fontWeight: '500' }}>
+              <Text style={{ fontSize: ui.type.action, color: c.danger, fontWeight: '500' }}>
                 Delete conversation
               </Text>
             </Pressable>

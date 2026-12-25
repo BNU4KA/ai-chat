@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -92,7 +93,7 @@ export function TimezonePickerModal({
       padding={16}
       gap={10}
     >
-      <Text style={{ fontSize: 16, fontWeight: '600', color: c.text }}>Calendar timezone</Text>
+      <Text style={{ fontSize: ui.type.body, fontWeight: '600', color: c.text }}>Calendar timezone</Text>
       {bodyReady ? (
         <>
           <Field
@@ -123,7 +124,7 @@ export function TimezonePickerModal({
                   })}
                 >
                   <Text
-                    style={{ fontSize: 14, color: c.text, fontWeight: selected ? '600' : '400' }}
+                    style={{ fontSize: ui.type.action, color: c.text, fontWeight: selected ? '600' : '400' }}
                   >
                     {zone}
                     {zone === deviceZone() ? ' · Device' : ''}

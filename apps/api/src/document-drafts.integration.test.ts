@@ -59,12 +59,15 @@ it('keeps a draft editable with version checks until its file is created', async
       url: `/v1/document-drafts/${draft.id}`,
       headers: { ...headers, 'if-match': `"${draft.version}"` },
       payload: {
+        format: 'pdf',
         title: 'Edited report',
         content: { blocks: [{ type: 'heading', level: 1, text: 'Edited' }] },
       },
     });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json().data).toMatchObject({ title: 'Edited report', version: draft.version + 1 });
+    expect(saved.json().data).toMatchObject({
+      title: 'Edited report', format: 'pdf', status: 'draft', version: draft.version + 1,
+    });
 
     const stale = await app.inject({
       method: 'PATCH',
@@ -96,7 +99,7 @@ it('keeps a draft editable with version checks until its file is created', async
       method: 'PATCH',
       url: `/v1/document-drafts/${draft.id}`,
       headers: { ...headers, 'if-match': `"${saved.json().data.version + 1}"` },
-      payload: { title: 'After file' },
+      payload: { title: 'After file', format: 'docx' },
     });
     expect(locked.statusCode).toBe(409);
     expect(locked.json().error.code).toBe('DRAFT_CREATED');

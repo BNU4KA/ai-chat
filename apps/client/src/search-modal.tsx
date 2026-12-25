@@ -7,7 +7,7 @@ import { Pressable, Text } from './locale-ui';
 import { api } from './api';
 import { ChatGptIcon } from './chatgpt-icons';
 import { useTheme } from './theme';
-import { Field } from './ui';
+import { Button, Copy, Field } from './ui';
 import type { Conversation } from './types';
 
 function dateBucket(iso: string): string {
@@ -76,6 +76,10 @@ export function SearchModal({
     retry: false,
   });
 
+  const withMessages = debounced.length >= 2;
+  const searching = query.trim() !== debounced || (!!debounced &&
+    (titleMatches.isPending || (withMessages && messageMatches.isPending)));
+  const failed = !!debounced && (titleMatches.isError || (withMessages && messageMatches.isError));
   const items = debounced ? (titleMatches.data ?? []) : conversations.slice(0, 20);
   const order = ['Today', 'Yesterday', 'Previous 7 Days', 'Previous 30 Days', 'Older'];
   const grouped = order
@@ -119,7 +123,7 @@ export function SearchModal({
             minHeight: 36,
             paddingHorizontal: 0,
             paddingVertical: 0,
-            fontSize: 15,
+            fontSize: ui.type.label,
             outlineWidth: 0,
           }}
         />
@@ -128,8 +132,8 @@ export function SearchModal({
           accessibilityLabel="Close dialog"
           onPress={close}
           style={({ hovered }) => ({
-            width: 44,
-            height: 44,
+            width: ui.target,
+            height: ui.target,
             borderRadius: 22,
             alignItems: 'center',
             justifyContent: 'center',
@@ -162,7 +166,7 @@ export function SearchModal({
             })}
           >
             <ChatGptIcon name="newChat" size={16} color={c.text} />
-            <Text style={{ fontSize: 14, fontWeight: '500', color: c.text }}>New chat</Text>
+            <Text style={{ fontSize: ui.type.action, fontWeight: '500', color: c.text }}>New chat</Text>
           </Pressable>
         )}
 
@@ -200,7 +204,7 @@ export function SearchModal({
                 <Text
                   translate={false}
                   numberOfLines={1}
-                  style={{ flex: 1, fontSize: 14, color: c.text }}
+                  style={{ flex: 1, fontSize: ui.type.action, color: c.text }}
                 >
                   {item.title}
                 </Text>
@@ -241,7 +245,7 @@ export function SearchModal({
                 <Text
                   translate={false}
                   numberOfLines={1}
-                  style={{ fontSize: 13, fontWeight: '600', color: c.text }}
+                  style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}
                 >
                   {hit.title}
                 </Text>
@@ -257,8 +261,18 @@ export function SearchModal({
           </View>
         )}
 
-        {!!debounced && !items.length && !messageMatches.data?.length && (
-          <Text style={{ fontSize: 13, color: c.subtle, padding: 14, textAlign: 'center' }}>
+        {searching && <Copy muted centered>Searching…</Copy>}
+        {!searching && failed && (
+          <View style={{ gap: ui.gap.small }}>
+            <Text accessibilityRole="alert" style={{ color: c.danger }}>Some results could not be loaded.</Text>
+            <Button secondary disabled={titleMatches.isFetching || messageMatches.isFetching} onPress={() => {
+              if (titleMatches.isError) void titleMatches.refetch();
+              if (withMessages && messageMatches.isError) void messageMatches.refetch();
+            }}>Try again</Button>
+          </View>
+        )}
+        {!!debounced && !searching && !failed && !items.length && !messageMatches.data?.length && (
+          <Text style={{ fontSize: ui.type.caption, color: c.subtle, padding: 14, textAlign: 'center' }}>
             No matching chats.
           </Text>
         )}

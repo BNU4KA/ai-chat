@@ -1,3 +1,4 @@
+import { ui as uiTokens } from '../apps/client/src/ui-tokens';
 import { randomUUID } from 'node:crypto';
 import { parseModelUiBlock } from '../packages/contracts/src/generative-ui';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -56,7 +57,7 @@ async function fixture(
   answer = 'Synthetic answer with **Markdown** and a safe result.',
   initialLocale: 'auto' | 'en' | 'ru' = 'en',
   evidenceSources: Record<string, unknown>[] = [],
-  generatesFile = false,
+  generatesFile: boolean | 'image' = false,
   suggestedPractice = false,
 ) {
   let supportsTools = true;
@@ -285,6 +286,7 @@ async function fixture(
             headers: { 'access-control-allow-origin': 'http://localhost:8092' },
           });
         Object.assign(draft, {
+          format: body.format ?? draft.format,
           title: body.title ?? draft.title,
           content: body.content ?? draft.content,
           version: Number(draft.version) + 1,
@@ -320,14 +322,18 @@ async function fixture(
       if (generatesFile) attachments.push({
         id: generatedFileId,
         conversation_id: chatId,
-        filename: 'Synthetic-report.docx',
+        filename: generatesFile === 'image' ? 'coast.png' : 'Synthetic-report.docx',
         byte_size: 4096,
-        detected_mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        detected_mime: generatesFile === 'image' ? 'image/png' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         status: 'ready',
         error_code: null,
         version: 1,
         created_at: time,
       });
+      if (generatesFile === 'image') toolCalls = [{
+        id: 'tool-1', name: 'generate_image', status: 'succeeded', arguments: {},
+        safe_result: { ok: true, data: { file_id: generatedFileId } },
+      }];
       const events = [
         {
           seq: '1',
@@ -345,7 +351,7 @@ async function fixture(
         {
           seq: '3',
           type: 'tool.started',
-          payload: { tool_call_id: 'tool-1', name: 'create_document' },
+          payload: { tool_call_id: 'tool-1', name: generatesFile === 'image' ? 'generate_image' : 'create_document' },
         },
         {
           seq: '4',
@@ -580,8 +586,17 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   if (keyboardSend) await composer.press('Enter');
   else await send.click();
   const bubble = page.getByTestId('user-message-bubble');
-  const indicator = page.getByTestId('thinking-skeleton-line').first();
+  const indicator = page.getByTestId('reply-activity');
   await expect(bubble).toHaveText('A message visible before chat creation');
+  await expect(indicator).toHaveText('Thinking');
+  await expect(indicator).toHaveCSS('animation-name', 'reply-sweep');
+  const brain = page.getByTestId('thinking-brain');
+  await expect(brain.locator('svg')).toBeVisible();
+  await expect(brain).toHaveCSS('animation-name', 'brain-pulse');
+  await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(indicator).toHaveCSS('animation-name', 'none');
+  await expect(brain).toHaveCSS('animation-name', 'none');
   await expect(indicator).toBeVisible();
   await expect(greeting).toHaveCount(0);
   const originalBubble = await bubble.elementHandle();
@@ -598,6 +613,8 @@ test('the first send keeps the bubble, thinking indicator, and composer mounted 
   else await expect(composer).not.toBeFocused();
   snapshot.resolve();
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  await expect(indicator).toHaveCount(0);
+  await expect(brain).toHaveCount(0);
 });
 
 test('new chat focuses the composer', async ({ context, page }) => {
@@ -2702,7 +2719,7 @@ for (const scheme of ['light', 'dark'] as const) {
     );
     await expect(page.getByRole('button', { name: 'Save version', exact: true })).toHaveCSS(
       'border-radius',
-      '9999px',
+      `${uiTokens.radius.pill}px`,
     );
     await page.screenshot({
       animations: 'disabled',
@@ -2938,7 +2955,7 @@ test('a document citation opens its owned document editor', async ({ context, pa
   );
 });
 
-test('sidebar row menu opens beside the list, tools dialog uses clean rows, and thinking skeleton + transient tool pills behave properly', async ({
+test('sidebar row menu opens beside the list, tools dialog uses clean rows, and activity label + transient tool pills behave properly', async ({
   context,
   page,
 }, info) => {
@@ -3144,10 +3161,11 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
     .toBeGreaterThan(48);
   await msgInput.fill('Read my file');
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
-  await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(3);
+  await expect(page.getByTestId('reply-activity')).toHaveText('Thinking');
+  await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
   await expect(page.getByTestId('tool-activity-pill')).toBeVisible();
   await page.screenshot({
-    path: `/tmp/ai-chat-thinking-skeleton-${info.project.name}.png`,
+    path: `/tmp/ai-chat-activity-label-${info.project.name}.png`,
     animations: 'disabled',
   });
   streamDelayResolve();
@@ -3320,6 +3338,7 @@ test('switching chats keeps sidebar mounted and shows chat skeleton while loadin
     await expect(page.getByTestId('conversation-sidebar')).toBeVisible();
   }
   await expect(page.getByTestId('chat-thread-skeleton')).toBeVisible();
+  await expect(page.getByTestId('thinking-skeleton-line').first()).toBeVisible();
   releaseChat();
   await expect(page.getByTestId('chat-thread-skeleton')).toHaveCount(0);
 });
@@ -4074,9 +4093,9 @@ test('reduced motion keeps settings and confirmation toast static', async ({ con
   await expect(toast).toHaveCount(0);
 });
 
-test('image generation replaces thinking lines until the run completes', async ({ context, page }, info) => {
+test('a document tool shows a localized activity label without text skeletons', async ({ context, page }) => {
   await seed(context);
-  const f = await fixture(page);
+  const f = await fixture(page, 'Synthetic result', 'ru');
   const finish = Promise.withResolvers<void>();
   await page.route(`http://localhost:3001/v1/runs/${runId}/events**`, async (route) => {
     await finish.promise;
@@ -4088,8 +4107,60 @@ test('image generation replaces thinking lines until the run completes', async (
     return route.fulfill({ json: { data: {
       ...snapshot,
       run: { ...snapshot.run, status: 'running' },
-      tool_calls: [{ id: 'tc-image', name: 'generate_image', status: 'executing', arguments: {} }],
+      tool_calls: [{ id: 'tool-1', name: 'draft_document', status: 'executing', arguments: {} }],
     } } });
+  });
+  await page.goto('/');
+  const input = page.getByRole('textbox').first();
+  await input.fill('Create a document');
+  await page.getByRole('button', { name: /Send ↑|Отправить/ }).last().click();
+  try {
+    await expect(page.getByTestId('reply-activity')).toHaveText('Готовлю документ…');
+    await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
+  } finally {
+    finish.resolve();
+  }
+  await expect(page.getByText('Synthetic result')).toBeVisible();
+  await expect(page.getByTestId('reply-activity')).toHaveCount(0);
+});
+
+test('image generation replaces thinking lines through photo decode and reveal', async ({
+  context,
+  page,
+}, info) => {
+  await seed(context);
+  await page.emulateMedia({
+    colorScheme: 'dark',
+    reducedMotion: info.project.name === 'desktop' ? 'no-preference' : 'reduce',
+  });
+  const f = await fixture(page, 'Synthetic answer with a photo', 'en', [], 'image');
+  const decode = Promise.withResolvers<void>();
+  await page.route('https://synthetic.supabase.co/preview.png', async (route) => {
+    await decode.promise;
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect width="300" height="180" fill="#709bbd"/><circle cx="200" cy="90" r="44" fill="#ffd791"/><path d="M0 250L140 107L300 240V300H0Z" fill="#215574"/></svg>',
+    });
+  });
+  const finish = Promise.withResolvers<void>();
+  await page.route(`http://localhost:3001/v1/runs/${runId}/events**`, async (route) => {
+    await finish.promise;
+    await route.fallback();
+  });
+  await page.route(`http://localhost:3001/v1/runs/${runId}`, async (route) => {
+    const snapshot = f.snapshot();
+    if (snapshot.run?.status === 'completed') return route.fallback();
+    return route.fulfill({
+      json: {
+        data: {
+          ...snapshot,
+          run: { ...snapshot.run, status: 'running' },
+          tool_calls: [
+            { id: 'tool-1', name: 'generate_image', status: 'executing', arguments: {} },
+          ],
+        },
+      },
+    });
   });
   await page.goto('/');
   await page.getByLabel('Message', { exact: true }).fill('Create a photo of a seaside cottage');
@@ -4097,17 +4168,33 @@ test('image generation replaces thinking lines until the run completes', async (
   const preview = page.getByTestId('image-generation');
   try {
     await expect(preview).toBeInViewport();
-    await expect(preview).toHaveText('Creating image…');
+    await expect(page.getByText('Creating image…')).toBeVisible();
+    await expect(page.getByTestId('thinking-brain')).toHaveCount(0);
+    await expect(preview.locator('canvas')).toBeVisible();
     await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('image-preview.png') });
   } finally {
     finish.resolve();
   }
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  await expect(preview).toBeVisible();
+  await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
+  await expect(page.getByTestId('attachment-photo-skeleton')).toHaveCount(0);
+  decode.resolve();
+  await expect(page.getByText('Creating image…')).toHaveCount(0);
+  if (info.project.name === 'desktop') {
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveCSS('height', '168px');
+    await page.screenshot({ path: info.outputPath('reveal.png') });
+  }
   await expect(preview).toHaveCount(0);
+  await expect(page.getByTestId('attachment-card')).toHaveCount(1);
 });
 
-test('draft conflict allows copy, reload, another save and discard without retry', async ({ context, page }) => {
+test('draft conflict allows copy, reload, another save and discard without retry', async ({
+  context,
+  page,
+}) => {
   await seed(context);
   const f = await fixture(page);
   await page.goto('/');
@@ -4115,7 +4202,9 @@ test('draft conflict allows copy, reload, another save and discard without retry
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
   await page.getByLabel('Message', { exact: true }).fill('Create a PDF');
   f.addDraft({
-    id: 'conflict', title: 'Original', format: 'pdf',
+    id: 'conflict',
+    title: 'Original',
+    format: 'pdf',
     blocks: [{ type: 'paragraph', text: 'Synthetic text' }],
   });
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
@@ -4123,15 +4212,19 @@ test('draft conflict allows copy, reload, another save and discard without retry
   const title = page.getByLabel('Draft title');
   await expect(title).toHaveValue('Original');
   f.updateDraftElsewhere('conflict');
+  await panel.getByRole('radio', { name: 'DOCX' }).click();
   await title.fill('Local title');
   await panel.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(panel.getByText('Draft was updated')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Create file' })).toBeDisabled();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await panel.getByText('Copy local text').click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Local title');
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('Local title');
   await panel.getByText('Reload draft').click();
   await expect(title).toHaveValue('Remote title');
+  await expect(panel.getByRole('radio', { name: 'PDF' })).toBeChecked();
   await title.fill('Saved after reload');
   await expect.poll(() => f.draftPatches.length).toBe(2);
   await expect(panel.getByText('Saved', { exact: true })).toBeVisible();
@@ -4143,21 +4236,31 @@ test('draft conflict allows copy, reload, another save and discard without retry
   expect(f.draftCreates).toHaveLength(0);
 });
 
-test('canvas selection spans paragraphs and Enter exits a list without a blank bullet', async ({ context, page }) => {
+test('canvas selection spans paragraphs and Enter exits a list without a blank bullet', async ({
+  context,
+  page,
+}) => {
   await seed(context);
   const f = await fixture(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Choose model' }).click();
   await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
-  await page.getByLabel('Message', { exact: true }).fill('Create a Word document about ancient history');
+  await page
+    .getByLabel('Message', { exact: true })
+    .fill('Create a Word document about ancient history');
   f.addDraft({
-    id: 'draft-selection', title: 'History', format: 'docx',
-    blocks: [{ type: 'paragraph', text: 'Egypt' }, { type: 'paragraph', text: 'Rome' }],
+    id: 'draft-selection',
+    title: 'History',
+    format: 'docx',
+    blocks: [
+      { type: 'paragraph', text: 'Egypt' },
+      { type: 'paragraph', text: 'Rome' },
+    ],
   });
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   const canvas = page.getByRole('textbox', { name: 'Document body' });
   await canvas.focus();
-  await canvas.evaluate(node => {
+  await canvas.evaluate((node) => {
     const ps = node.querySelectorAll('p');
     window.getSelection()!.setBaseAndExtent(ps[0]!.firstChild!, 0, ps[1]!.firstChild!, 4);
   });
@@ -4187,4 +4290,38 @@ test('legacy unavailable widgets leave saved text readable', async ({ context, p
   await page.reload();
   await expect(page.getByText('Surviving explanation')).toBeVisible();
   await expect(page.getByText('Interactive block unavailable.')).toHaveCount(0);
+});
+
+test('draft format persists without creating a file and applies the last choice on create', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  await page.getByLabel('Message', { exact: true }).fill('Create a Word report');
+  f.addDraft({
+    id: 'format-choice', title: 'History', format: 'docx',
+    blocks: [{ type: 'paragraph', text: 'Nile Valley' }],
+  });
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  const panel = page.getByTestId('draft-panel');
+  const docx = panel.getByRole('radio', { name: 'DOCX' });
+  const pdf = panel.getByRole('radio', { name: 'PDF' });
+  await expect(docx).toBeChecked();
+  await pdf.click();
+  await expect(pdf).toBeChecked();
+  await panel.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  expect(f.draftPatches.at(-1)).toMatchObject({ format: 'pdf' });
+  expect(f.draftCreates).toHaveLength(0);
+  await page.getByTestId('draft-link').click();
+  await expect(pdf).toBeChecked();
+  await expect(panel.getByText('Nile Valley')).toBeVisible();
+  await docx.click();
+  await panel.getByRole('button', { name: 'Create file' }).click();
+  await expect(panel.getByText('File created')).toBeVisible();
+  await expect(panel.getByRole('radio')).toHaveCount(0);
+  await expect(panel.getByText('DOCX', { exact: true })).toBeVisible();
+  expect(f.draftPatches.at(-1)).toMatchObject({ format: 'docx' });
+  expect(f.draftCreates).toEqual(['format-choice']);
 });

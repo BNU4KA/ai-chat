@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
 import { useEffect, useState, useRef } from 'react';
 import { BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -36,7 +37,7 @@ export function ChatExtras({
   onOpenDraft?: (draftId: string) => void;
 }) {
   const dimensions = useWindowDimensions(),
-    wide = dimensions.width >= 1024,
+    wide = dimensions.width >= ui.desktop,
     { colors: c } = useTheme();
   const cache = useQueryClient(),
     projects = useProjects(),

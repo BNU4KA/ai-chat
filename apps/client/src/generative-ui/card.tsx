@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { Text } from '../typography';
 import { useTheme } from '../theme';
-import { ui } from '../ui-tokens';
+import { ui, cardFrame } from '../ui-tokens';
 
 interface CardProps {
   title: string;
@@ -36,11 +36,7 @@ export function WidgetCard({ title, summary, testID, children }: CardProps) {
 const styles = StyleSheet.create({
   card: {
     width: '100%',
-    minWidth: 0,
-    padding: ui.gap.large,
-    gap: ui.gap.large,
-    borderWidth: 1,
-    borderRadius: ui.radius.card,
+    ...cardFrame,
   },
   heading: { gap: 4 },
   title: { fontSize: ui.type.title, lineHeight: 24, fontWeight: '600', letterSpacing: -0.3 },

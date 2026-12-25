@@ -1,3 +1,4 @@
+import { ui } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
 import { Pressable, Text } from './locale-ui';
 import { type ReactNode } from 'react';
@@ -23,7 +24,7 @@ export function Dialog({
   loading?: boolean;
 }) {
   const { colors: c, isDark } = useTheme();
-  const sheet = useWindowDimensions().width < 720;
+  const sheet = useWindowDimensions().width < ui.desktop;
   return (
     <ModalPanel
       visible={visible}
@@ -31,7 +32,7 @@ export function Dialog({
       testID="dialog-panel"
       onDismiss={onDismiss}
       padding={sheet ? 16 : 20}
-      gap={14}
+      gap={ui.gap.medium}
     >
       <View
         style={{
@@ -44,7 +45,7 @@ export function Dialog({
       >
         <Text
           accessibilityRole="header"
-          style={{ fontSize: 18, fontWeight: '600', color: c.text, flex: 1 }}
+          style={{ fontSize: ui.type.title, fontWeight: '600', color: c.text, flex: 1 }}
         >
           {title}
         </Text>
@@ -53,15 +54,15 @@ export function Dialog({
           accessibilityLabel="Close dialog"
           onPress={close}
           style={({ hovered, pressed }) => ({
-            width: 44,
-            height: 44,
+            width: ui.target,
+            height: ui.target,
             borderRadius: 22,
             alignItems: 'center',
             justifyContent: 'center',
             backgroundColor: hovered || pressed ? c.hover : 'transparent',
           })}
         >
-          <ChatGptIcon name="close" size={16} color={c.muted} />
+          <ChatGptIcon name="close" size={ui.icon.secondary} color={c.muted} />
         </Pressable>
       </View>
       {header ? <View testID="dialog-header">{header}</View> : null}

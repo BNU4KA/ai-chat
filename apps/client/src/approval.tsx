@@ -71,7 +71,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
     }
   }
   return (
-    <Panel style={{ backgroundColor: c.raised }}>
+    <Panel>
       <Text style={{ color: c.text, fontWeight: '600', fontSize: 16 }}>
         Review {approval.tool_name.replaceAll('_', ' ')}
       </Text>

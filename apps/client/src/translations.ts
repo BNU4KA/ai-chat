@@ -477,7 +477,8 @@ export const russian: Record<string, string> = {
   'This model cannot see photos. Choose a model with photo support.':
     'Эта модель не распознаёт фото. Выберите модель с поддержкой изображений.',
   'Creating image…': 'Создаю изображение…',
-  'Thinking…': 'Думаю…',
+  'Preparing document…': 'Готовлю документ…',
+  'Thinking': 'Думаю',
   'Generating response': 'Подготовка ответа',
   Stop: 'Остановить',
   'Conversation not found or temporarily unavailable.':

@@ -1,5 +1,5 @@
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ui } from './ui-tokens';
+import { ui, cardFrame } from './ui-tokens';
 import { Pressable, Text, TextInput } from './locale-ui';
 import { FoolSpinner } from './fool-spinner';
 import { Children, useEffect, useRef, type ReactNode, type Ref, type ComponentRef } from 'react';
@@ -39,10 +39,10 @@ export function Button({
       disabled={disabled}
       onPress={onPress}
       style={({ pressed, hovered }) => ({
-        minHeight: quiet ? 36 : 44,
+        minHeight: ui.target,
         paddingHorizontal: quiet ? 10 : 16,
         paddingVertical: quiet ? 6 : 10,
-        borderRadius: 9999,
+        borderRadius: ui.radius.pill,
         alignItems: 'center',
         justifyContent: 'center',
         flexDirection: 'row',
@@ -69,7 +69,7 @@ export function Button({
         <Text
           style={{
             fontWeight: '500',
-            fontSize: quiet ? 13 : 14,
+            fontSize: quiet ? ui.type.caption : ui.type.action,
             color: quiet
               ? danger
                 ? c.danger
@@ -98,7 +98,7 @@ export function Field(props: TextInputProps & { ref?: Ref<ComponentRef<typeof Te
       placeholderTextColor={c.subtle}
       style={[
         {
-          minHeight: 42,
+          minHeight: ui.target,
           borderWidth: 1,
           borderColor: c.border,
           borderRadius: ui.radius.row,
@@ -106,7 +106,7 @@ export function Field(props: TextInputProps & { ref?: Ref<ComponentRef<typeof Te
           paddingVertical: 10,
           color: c.text,
           backgroundColor: c.surface,
-          fontSize: 15,
+          fontSize: ui.type.label,
         },
         props.style,
       ]}
@@ -146,7 +146,7 @@ export function Copy({
 export function ErrorNotice({ error, centered }: { error: unknown; centered?: boolean }) {
   const { colors: c } = useTheme();
   return error ? (
-    <Text accessibilityRole="alert" style={{ color: c.danger, fontSize: 13, lineHeight: 20, textAlign: centered ? 'center' : undefined }}>
+    <Text accessibilityRole="alert" style={{ color: c.danger, fontSize: ui.type.caption, lineHeight: 20, textAlign: centered ? 'center' : undefined }}>
       {error instanceof Error ? error.message : String(error)}
     </Text>
   ) : null;
@@ -207,7 +207,7 @@ export function Loading() {
       <Animated.View style={{ opacity, transform: [{ scale }], alignItems: 'center', gap: 16 }}>
         <Text
           translate={false}
-          style={{ fontSize: 18, fontWeight: '600', color: c.text, letterSpacing: -0.2 }}
+          style={{ fontSize: ui.type.title, fontWeight: '600', color: c.text, letterSpacing: -0.2 }}
         >
           {BRAND_NAME}
         </Text>
@@ -218,25 +218,25 @@ export function Loading() {
 }
 
 export function Panel({
+  accessibilityLabel,
   children,
   style,
   testID,
 }: {
   children: ReactNode;
   style?: ViewStyle;
+  accessibilityLabel?: string;
   testID?: string;
 }) {
   const { colors: c } = useTheme();
   return (
     <View
       testID={testID}
+      accessibilityLabel={accessibilityLabel}
       style={[
         {
-          padding: 18,
-          gap: 12,
-          borderWidth: 1,
+          ...cardFrame,
           borderColor: c.border,
-          borderRadius: ui.radius.card,
           backgroundColor: c.raised,
         },
         style,
@@ -306,17 +306,17 @@ export function Choice({
       disabled={disabled}
       onPress={onPress}
       style={({ hovered, pressed }) => ({
-        minHeight: 40,
+        minHeight: ui.target,
         paddingHorizontal: 14,
         paddingVertical: 9,
-        borderRadius: 9999,
+        borderRadius: ui.radius.pill,
         borderWidth: 1,
         borderColor: selected ? c.text : c.border,
         backgroundColor: selected ? c.selected : hovered ? c.hover : 'transparent',
         opacity: disabled ? 0.45 : pressed ? 0.78 : 1,
       })}
     >
-      <Text style={{ fontSize: 14, color: c.text, fontWeight: selected ? '600' : '500' }}>
+      <Text style={{ fontSize: ui.type.action, color: c.text, fontWeight: selected ? '600' : '500' }}>
         {children}
       </Text>
     </Pressable>

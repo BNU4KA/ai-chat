@@ -300,7 +300,7 @@ function ConversationSidebarView(props: SidebarProps) {
                 testID={partyActive ? 'kawasaki-party' : undefined}
                 translate={false}
                 numberOfLines={1}
-                style={{ fontSize: 13, fontWeight: '600', color: c.text }}
+                style={{ fontSize: ui.type.caption, fontWeight: '600', color: c.text }}
               >
                 {BRAND_NAME}
               </Text>
@@ -532,7 +532,7 @@ function ConversationSidebarView(props: SidebarProps) {
             <ErrorNotice error={props.error} />
             {!props.loading && !props.error && !props.conversations.length && (
               <Text
-                style={{ color: c.subtle, fontSize: 13, lineHeight: 20, paddingHorizontal: 10 }}
+                style={{ color: c.subtle, fontSize: ui.type.caption, lineHeight: 20, paddingHorizontal: 10 }}
               >
                 Your conversations will appear here.
               </Text>
@@ -551,7 +551,7 @@ function ConversationSidebarView(props: SidebarProps) {
                   backgroundColor: hovered ? c.sidebarHover : 'transparent',
                 })}
               >
-                <Text style={{ color: c.muted, fontSize: 13 }}>
+                <Text style={{ color: c.muted, fontSize: ui.type.caption }}>
                   {props.loadingMore ? 'Loading…' : 'Show more'}
                 </Text>
               </Pressable>
@@ -587,13 +587,13 @@ function ConversationSidebarView(props: SidebarProps) {
                 style={({ hovered }) => [
                   styles.menuItem,
                   {
-                    minHeight: winWidth < 720 ? 48 : undefined,
+                    minHeight: winWidth < ui.desktop ? 48 : undefined,
                     backgroundColor: hovered ? c.hover : 'transparent',
                   },
                 ]}
               >
                 <ChatGptIcon name="settings" size={15} color={c.text} />
-                <Text style={{ fontSize: 13, color: c.text }}>Settings</Text>
+                <Text style={{ fontSize: ui.type.caption, color: c.text }}>Settings</Text>
               </Pressable>
             )}
             {props.onConnections && (
@@ -607,13 +607,13 @@ function ConversationSidebarView(props: SidebarProps) {
                 style={({ hovered }) => [
                   styles.menuItem,
                   {
-                    minHeight: winWidth < 720 ? 48 : undefined,
+                    minHeight: winWidth < ui.desktop ? 48 : undefined,
                     backgroundColor: hovered ? c.hover : 'transparent',
                   },
                 ]}
               >
                 <ChatGptIcon name="globe" size={15} color={c.text} />
-                <Text style={{ fontSize: 13, color: c.text }}>Connections</Text>
+                <Text style={{ fontSize: ui.type.caption, color: c.text }}>Connections</Text>
               </Pressable>
             )}
             {props.onSignOut && (
@@ -627,12 +627,12 @@ function ConversationSidebarView(props: SidebarProps) {
                 style={({ hovered }) => [
                   styles.menuItem,
                   {
-                    minHeight: winWidth < 720 ? 48 : undefined,
+                    minHeight: winWidth < ui.desktop ? 48 : undefined,
                     backgroundColor: hovered ? c.hover : 'transparent',
                   },
                 ]}
               >
-                <Text style={{ fontSize: 13, color: c.danger }}>Sign out</Text>
+                <Text style={{ fontSize: ui.type.caption, color: c.danger }}>Sign out</Text>
               </Pressable>
             )}
           </View>
@@ -669,7 +669,7 @@ function ConversationSidebarView(props: SidebarProps) {
             <Text
               translate={false}
               numberOfLines={1}
-              style={{ flex: 1, fontSize: 13, color: c.text }}
+              style={{ flex: 1, fontSize: ui.type.caption, color: c.text }}
             >
               {props.displayName ?? 'Account'}
             </Text>
@@ -704,13 +704,13 @@ function ConversationSidebarView(props: SidebarProps) {
                 style={({ hovered }) => [
                   styles.menuItem,
                   {
-                    minHeight: winWidth < 720 ? 48 : undefined,
+                    minHeight: winWidth < ui.desktop ? 48 : undefined,
                     backgroundColor: hovered ? c.hover : 'transparent',
                   },
                 ]}
               >
                 <ChatGptIcon name="pin" size={14} color={c.text} />
-                <Text style={{ fontSize: 13, color: c.text }}>
+                <Text style={{ fontSize: ui.type.caption, color: c.text }}>
                   {pinnedSet.has(menuTarget.item.id) ? 'Unpin' : 'Pin'}
                 </Text>
               </Pressable>
@@ -725,13 +725,13 @@ function ConversationSidebarView(props: SidebarProps) {
                 style={({ hovered }) => [
                   styles.menuItem,
                   {
-                    minHeight: winWidth < 720 ? 48 : undefined,
+                    minHeight: winWidth < ui.desktop ? 48 : undefined,
                     backgroundColor: hovered ? c.hover : 'transparent',
                   },
                 ]}
               >
                 <ChatGptIcon name="edit" size={14} color={c.text} />
-                <Text style={{ fontSize: 13, color: c.text }}>Rename</Text>
+                <Text style={{ fontSize: ui.type.caption, color: c.text }}>Rename</Text>
               </Pressable>
             )}
             {props.onDelete && (
@@ -744,13 +744,13 @@ function ConversationSidebarView(props: SidebarProps) {
                 style={({ hovered }) => [
                   styles.menuItem,
                   {
-                    minHeight: winWidth < 720 ? 48 : undefined,
+                    minHeight: winWidth < ui.desktop ? 48 : undefined,
                     backgroundColor: hovered ? c.hover : 'transparent',
                   },
                 ]}
               >
                 <ChatGptIcon name="trash" size={14} color={c.danger} />
-                <Text style={{ fontSize: 13, color: c.danger }}>Delete</Text>
+                <Text style={{ fontSize: ui.type.caption, color: c.danger }}>Delete</Text>
               </Pressable>
             )}
           </View>
@@ -766,7 +766,7 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 44,
+    height: ui.target,
     marginBottom: 8,
   },
   iconButton: {
@@ -777,7 +777,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   footerRow: {
-    height: 44,
+    height: ui.target,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
