@@ -4136,7 +4136,7 @@ test('image generation replaces thinking lines through photo decode and reveal',
     colorScheme: 'dark',
     reducedMotion: info.project.name === 'desktop' ? 'no-preference' : 'reduce',
   });
-  const f = await fixture(page, 'Synthetic answer with a photo', 'en', [], 'image');
+  const f = await fixture(page, 'Synthetic answer with a photo\n\nФайл: generated-123123123123.png', 'en', [], 'image');
   const decode = Promise.withResolvers<void>();
   await page.route('https://synthetic.supabase.co/preview.png', async (route) => {
     await decode.promise;
@@ -4174,6 +4174,21 @@ test('image generation replaces thinking lines through photo decode and reveal',
     await expect(page.getByText('Creating image…')).toBeVisible();
     await expect(page.getByTestId('thinking-brain')).toHaveCount(0);
     await expect(preview.locator('canvas')).toBeVisible();
+    if (info.project.name === 'desktop') {
+      const frames = await preview.locator('canvas').evaluate(async (canvas) => {
+        const ctx = (canvas as HTMLCanvasElement).getContext('2d')!;
+        const draw = ctx.drawImage.bind(ctx);
+        let draws = 0;
+        ctx.drawImage = (...args: Parameters<typeof draw>) => { draws++; draw(...args); };
+        const start = performance.now();
+        for (let i = 0; i < 45; i++) await new Promise(requestAnimationFrame);
+        ctx.drawImage = draw;
+        return { draws, elapsed: performance.now() - start };
+      });
+      await info.attach('generation-frames', {body: JSON.stringify(frames), contentType:'application/json'});
+      console.log('generation frames',frames);
+      expect(frames.draws).toBeGreaterThanOrEqual(44);
+    }
     await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('image-preview.png') });
   } finally {
@@ -4181,6 +4196,7 @@ test('image generation replaces thinking lines through photo decode and reveal',
   }
   await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
   await expect(preview).toBeVisible();
+  await expect(page.getByText(/generated-123123123123/)).toHaveCount(0);
   await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
   await expect(page.getByTestId('attachment-photo-skeleton')).toHaveCount(0);
   decode.resolve();
@@ -4192,6 +4208,16 @@ test('image generation replaces thinking lines through photo decode and reveal',
   }
   await expect(preview).toHaveCount(0);
   await expect(page.getByTestId('attachment-card')).toHaveCount(1);
+  await page.getByTestId('attachment-card').click();
+  await expect(page.getByTestId('viewer-photo')).toBeVisible();
+  await expect(page.getByTestId('photo-viewer')).toHaveCSS('width', page.viewportSize()!.width + 'px');
+  await expect.poll(async () => {
+    const box = await page.getByTestId('viewer-photo').boundingBox();
+    return box && box.width / box.height;
+  }).toBeCloseTo(300 / 180, 2);
+  await page.screenshot({path: info.outputPath('full-photo.png'), animations:'disabled'});
+  await page.getByRole('button', {name:'Close image'}).click();
+  await expect(page.getByTestId('photo-viewer')).toHaveCount(0);
 });
 
 test('draft conflict allows copy, reload, another save and discard without retry', async ({

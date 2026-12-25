@@ -3,6 +3,7 @@ import { ui as tokens } from './ui-tokens';
 import { StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { imageCaption } from './image-caption';
 import { Attachment } from './attachment';
 import { ActivityLabel } from './fool-spinner';
 import { GenerativeResponse } from './generative-ui/response';
@@ -63,8 +64,8 @@ export function LiveMessageContent({
     enabled: false,
     select: selectMessage,
   }).data;
-  const content = pending ? live?.content || text : text;
-  const document = pending ? (live?.ui ?? ui) : ui;
+  const rawText = pending ? live?.content || text : text;
+  const rawUi = pending ? (live?.ui ?? ui) : ui;
 
   // Only a reply mounted in flight should animate. History uses normal attachments.
   const reduced = useReducedMotion();
@@ -76,6 +77,24 @@ export function LiveMessageContent({
   for (const image of images) {
     if (!image.id || !fileIds.includes(image.id)) attachments.push(image);
   }
+  const hasPhoto =
+    images.length > 0 ||
+    fileIds.some((id) => {
+      const file = files?.find((item) => item.id === id);
+      return !file || file.detected_mime?.startsWith('image/');
+    });
+  const content = hasPhoto ? imageCaption(rawText, pending) : rawText;
+  let document = rawUi;
+  if (hasPhoto && rawUi) {
+    const blocks = rawUi.blocks
+      .map((block) =>
+        block.type === 'markdown'
+          ? { ...block, props: { text: imageCaption(block.props.text, pending) } }
+          : block,
+      )
+      .filter((block) => block.type !== 'markdown' || block.props.text);
+    document = blocks.length ? { ...rawUi, blocks } : undefined;
+  }
   const hasBody = !!content || !!document;
   const thinking = pending && !attachments.length;
   if (!hasBody && !attachments.length && !pending) return null;
@@ -83,7 +102,11 @@ export function LiveMessageContent({
   return (
     <View style={styles.content}>
       {hasBody && (
-        <Animated.View entering={startedPending && !reduced ? FadeIn.duration(tokens.motion.feedback) : undefined}>
+        <Animated.View
+          entering={
+            startedPending && !reduced ? FadeIn.duration(tokens.motion.feedback) : undefined
+          }
+        >
           <GenerativeResponse
             text={content}
             ui={document}

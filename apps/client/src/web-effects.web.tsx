@@ -1,6 +1,10 @@
 import { createElement } from 'react';
 
 const css = `
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes photo-open { from { opacity: 0; } to { opacity: 1; } }
+  [data-testid="photo-viewer"] { animation: photo-open 160ms ease-out; }
+}
 @keyframes chatgpt-spin {
   to { transform: rotate(360deg); }
 }

@@ -1,3 +1,4 @@
+import { photoSize } from './photo-size';
 import { ui, fileRow } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import ImageGeneration from './image-generation';
@@ -148,19 +149,10 @@ export function Attachment({
   const frameStyle = useAnimatedStyle(() => ({ height: photoHeight.value }));
   const markLoaded = useCallback(
     (event: ImageLoadEvent) => {
-      const source = event.nativeEvent.source;
-      // React Native Web forwards the browser load event instead of source dimensions.
-      const target =
-        Platform.OS === 'web' &&
-        'target' in event.nativeEvent &&
-        event.nativeEvent.target instanceof HTMLImageElement
-          ? event.nativeEvent.target
-          : null;
-      const width = target?.naturalWidth ?? source?.width;
-      const height = target?.naturalHeight ?? source?.height;
+      const {width,height} = photoSize(event);
       if (width && height) {
         const next = Math.max(100, Math.min(420, (LARGE_PHOTO * height) / width));
-        photoHeight.value = withTiming(next, { duration: generated && !reduced ? 180 : 0 });
+        photoHeight.value = withTiming(next, { duration: generated && !reduced ? 300 : 0 });
       }
       setLoaded(true);
       shown.value = withTiming(1, { duration: reduced || generated ? 0 : 220 });
@@ -288,7 +280,7 @@ export function Attachment({
           disabled={!onOpen || !ready || !preview.data}
           style={{
             alignSelf: 'flex-start',
-            borderRadius: covering ? 32 : 16,
+            borderRadius: 20,
             overflow: 'hidden',
             borderWidth: 1,
             borderColor: covering ? 'transparent' : c.border,
