@@ -12,20 +12,48 @@
       "buildNumber": "2",
       "supportsTablet": true,
       "infoPlist": {
-        "CFBundleLocalizations": [
-          "en",
-          "ru"
-        ]
+        "CFBundleLocalizations": ["en", "ru"]
       }
     },
     "android": {
-      "package": "app.bnu4ka.chat"
+      "package": "app.bnu4ka.chat",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/foreground.png",
+        "monochromeImage": "./assets/foreground.png"
+      }
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "ChatInter",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/inter.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/inter.ttf", "weight": 500 },
+                  { "path": "./assets/fonts/inter.ttf", "weight": 600 },
+                  { "path": "./assets/fonts/inter.ttf", "weight": 700 },
+                  { "path": "./assets/fonts/inter.ttf", "weight": 800 },
+                  { "path": "./assets/fonts/inter_italic.ttf", "weight": 400, "style": "italic" },
+                  { "path": "./assets/fonts/inter_italic.ttf", "weight": 500, "style": "italic" },
+                  { "path": "./assets/fonts/inter_italic.ttf", "weight": 600, "style": "italic" },
+                  { "path": "./assets/fonts/inter_italic.ttf", "weight": 700, "style": "italic" },
+                  { "path": "./assets/fonts/inter_italic.ttf", "weight": 800, "style": "italic" }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "./plugins/with-font-notice",
       "expo-secure-store",
       "@react-native-google-signin/google-signin",
       "expo-document-picker",
@@ -40,31 +68,27 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffffff",
-          "dark": {
-            "backgroundColor": "#212121"
-          }
+          "backgroundColor": "#000000",
+          "image": "./assets/splash.png",
+          "imageWidth": 160,
+          "resizeMode": "contain"
         }
       ],
       "./plugins/with-quiet-pods",
+      "./plugins/with-launch-stars",
       [
         "expo-localization",
         {
           "supportedLocales": {
-            "ios": [
-              "en",
-              "ru"
-            ],
-            "android": [
-              "en",
-              "ru"
-            ]
+            "ios": ["en", "ru"],
+            "android": ["en", "ru"]
           }
         }
       ]
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "icon": "./assets/icon.png"
   }
 }

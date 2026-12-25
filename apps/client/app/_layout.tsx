@@ -1,3 +1,4 @@
+import { ModalBackground } from '../src/modal-panel';
 import { useEffect, useState } from 'react';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { Stack, usePathname, useRouter, useRootNavigationState, type Href } from 'expo-router';
@@ -18,9 +19,9 @@ import { useProfile } from '../src/queries';
 import { rememberReturnPath, consumeReturnPath } from '../src/return-path';
 import { useVisualViewportFrame } from '../src/visual-viewport';
 
-void SplashScreen.preventAutoHideAsync();
+import { LaunchSplash } from '../src/launch-splash';
 
-const SPLASH_TIMEOUT_MS = 3000;
+if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync();
 
 function Navigation() {
   const { session, ready } = useAuth();
@@ -38,13 +39,6 @@ function Navigation() {
   useEffect(() => {
     if (profileTheme) setChoice(profileTheme);
   }, [profileTheme, setChoice]);
-  useEffect(() => {
-    if (launchReady) void SplashScreen.hideAsync();
-  }, [launchReady]);
-  useEffect(() => {
-    const timer = setTimeout(() => void SplashScreen.hideAsync(), SPLASH_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, []);
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background);
   }, [colors.background]);
@@ -66,20 +60,32 @@ function Navigation() {
       <View style={[styles.fill, { backgroundColor: colors.background }]}>
         <WebEffects />
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <Stack
-          key={session?.user.id ?? 'anonymous'}
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: colors.background },
-            animation: Platform.OS === 'web' ? 'none' : 'default',
-          }}
-        />
+        <ModalBackground>
+          <Stack
+            key={session?.user.id ?? 'anonymous'}
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.background },
+              animation: Platform.OS === 'web' ? 'none' : 'default',
+            }}
+          >
+            <Stack.Screen
+              name="index"
+              options={({ route }) => {
+                const transition = (route.params as { transition?: string } | undefined)
+                  ?.transition;
+                return transition === 'instant' ? { animation: 'none' } : {};
+              }}
+            />
+          </Stack>
+        </ModalBackground>
         <ToastHost />
         {themeReady && (!ready || (!session && !isPublic)) && (
           <View style={StyleSheet.absoluteFill}>
             <Loading />
           </View>
         )}
+        {Platform.OS !== 'web' && <LaunchSplash ready={launchReady} />}
       </View>
     </SafeAreaProvider>
   );
