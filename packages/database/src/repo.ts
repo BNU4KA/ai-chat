@@ -62,7 +62,9 @@ function usageOf(value: unknown): UsageRow {
 
 async function lockProfile(tx: Tx, ownerId: string): Promise<boolean> {
   const found = await tx.query(
-    'select id,deletion_requested_at,generative_ui from profiles where id = $1 for update',
+    // Idempotency inserts already hold KEY SHARE via the owner foreign key.
+    // Serialize profile checks without upgrading competing FK locks to UPDATE.
+    'select id,deletion_requested_at,generative_ui from profiles where id = $1 for no key update',
     [ownerId],
   );
   if (!found.rowCount) throw new AppError(404, 'NOT_FOUND', 'Profile not found');
