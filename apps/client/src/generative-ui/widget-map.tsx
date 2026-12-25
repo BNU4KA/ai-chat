@@ -195,7 +195,10 @@ export function WidgetMap({ spec, priorText = '' }: { spec: Spec; priorText?: st
       >
         <View
           {...gestures}
-          style={{ flex: 1, touchAction: view ? 'none' : 'pan-y', userSelect: 'none' }}
+          style={{
+            flex: 1,
+            ...(Platform.OS === 'web' ? { touchAction: view ? 'none' : 'pan-y', userSelect: 'none' } : {}),
+          }}
         >
           <Svg
             width="100%"
