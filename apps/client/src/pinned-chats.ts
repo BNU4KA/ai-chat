@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import type { Conversation } from './types';
@@ -8,8 +9,8 @@ export function usePinnedChats() {
     queryKey: ['conversations', 'pinned'],
     queryFn: () => api<Conversation[]>('/v1/conversations?pinned=true'),
   });
-  const pinnedItems = (pinned.data ?? []).filter((item) => item.pinned_at);
-  const pinnedIds = pinnedItems.map((item) => item.id);
+  const pinnedItems = useMemo(() => (pinned.data ?? []).filter((item) => item.pinned_at), [pinned.data]);
+  const pinnedIds = useMemo(() => pinnedItems.map((item) => item.id), [pinnedItems]);
 
   const pin = useMutation({
     mutationFn: ({ id, pinned: next }: { id: string; pinned: boolean }) =>

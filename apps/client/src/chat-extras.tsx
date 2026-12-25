@@ -58,7 +58,7 @@ export function ChatExtras({
     [estimate, setEstimate] = useState<Record<string, unknown> | null>(null);
   const [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
-    [timezone, setTimezone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone),
+    [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
     [duration, setDuration] = useState('30'),
     [buffer, setBuffer] = useState('15'),
     [workStart, setWorkStart] = useState('9'),
@@ -153,7 +153,7 @@ export function ChatExtras({
 
   if (wide && !open && !longContext) return null;
 
-  const content = (
+  const content = (open || longContext) && (
     <View
       style={{
         paddingHorizontal: 16,

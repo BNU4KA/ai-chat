@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -298,6 +298,16 @@ export function ActivityLabel({ label }: { label: string }) {
 }
 
 export function ChatThreadSkeleton() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    // Avoid flashing seven animated placeholders on a fast history response.
+    const timer = setTimeout(() => setVisible(true), 120);
+    return () => clearTimeout(timer);
+  }, []);
+  return visible ? <ThreadPlaceholders /> : null;
+}
+
+function ThreadPlaceholders() {
   const { isDark } = useTheme();
   const bg = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(13,13,13,0.07)';
   const webGradient = isDark

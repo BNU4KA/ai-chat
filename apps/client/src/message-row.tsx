@@ -10,7 +10,7 @@ import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-rea
 import { Attachment } from './attachment';
 import { PassageActions } from './chat-extras';
 import { MessageActions } from './message-actions';
-import { StreamingMarkdown } from './streaming-markdown';
+import { Markdown } from './markdown';
 import { LiveMessageContent } from './live-message';
 import { Copy, Field } from './ui';
 import { Pressable, Text } from './locale-ui';
@@ -138,7 +138,7 @@ function MessageRowView({
       {...(Platform.OS === 'web' && arriving ? { dataSet: { arrival: isUser ? 'sent' : 'reply' } } : {})}
       entering={Platform.OS === 'web' || !arriving ? undefined : ENTERING}
       layout={Platform.OS !== 'web' && isUser ? LAYOUT : undefined}
-      onLayout={layout}
+      onLayout={highlighted ? layout : undefined}
       style={[
         isUser ? (editing ? styles.userEditing : styles.user) : styles.assistant,
         highlighted && [styles.highlighted, { borderColor: c.info }],
@@ -218,7 +218,7 @@ function MessageRowView({
             !!message.content && (
               <View style={styles.content}>
                 <View style={collapsible && !expanded ? styles.collapsed : undefined}>
-                  <StreamingMarkdown text={message.content} streaming={false} />
+                  <Markdown text={message.content} />
                 </View>
                 {collapsible && (
                   <Pressable

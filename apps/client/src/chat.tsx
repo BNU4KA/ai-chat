@@ -35,6 +35,7 @@ import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThreadScroll } from './use-thread-scroll';
+import { MessageHistory } from './message-history';
 import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
 import { useLocalSearchParams, type Href } from 'expo-router';
@@ -88,6 +89,7 @@ import { ChatThreadSkeleton, FoolSpinner } from './fool-spinner';
 import { ChatGptIcon } from './chatgpt-icons';
 import { haptic } from './motion';
 import { ReasoningEffortButton } from './reasoning-effort';
+import { EditingDisabled } from './message-actions';
 import { MessageRow } from './message-row';
 import { collapseAttempts } from './visible-messages';
 import { usePinnedChats } from './pinned-chats';
@@ -306,12 +308,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     enabled: !!id,
     refetchInterval: 30000,
   });
+  const pageSize = Platform.OS !== 'web' && !wide && !params.message ? 12 : 50;
   const messages = useInfiniteQuery({
     queryKey: ['messages', id],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
       apiEnvelope<Message[]>(
-        `/v1/conversations/${id}/messages?tail=true&limit=50${pageParam ? '&before_seq=' + pageParam : ''}`,
+        `/v1/conversations/${id}/messages?tail=true&limit=${pageSize}${pageParam ? '&before_seq=' + pageParam : ''}`,
       ),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: !!id && !currentSend,
@@ -1500,7 +1503,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         </ModalPanel>
 
         <View ref={columnRef} style={styles.column}>
-          {isHome ? (
+          {isHome && (
               <ScrollView
                 testID="chat-home"
                 style={styles.column}
@@ -1518,19 +1521,21 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               >
                 {greeting}
               </ScrollView>
-          ) : (
+          )}
+          {/* Prepare an empty scroll container on web before the first send. */}
+          {(!isHome || Platform.OS === 'web') && (
             <>
               <GestureDetector gesture={pull.pan}>
                 <Animated.View
                   key={threadKey ?? 'new'}
                   entering={Platform.OS !== 'web' && threadKey ? THREAD_ENTER : undefined}
-                  style={styles.column}
+                  style={[styles.column, isHome && { display: 'none' }]}
                   collapsable={false}
                 >
               <ChatScrollView
                 {...pull.handlers}
                 ref={scroll}
-                testID="chat-thread-scroll"
+                testID={isHome ? undefined : 'chat-thread-scroll'}
                 style={styles.column}
                 keyboardLiftBehavior="whenAtEnd"
                 offset={inset.bottom}
@@ -1586,7 +1591,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 scrollEventThrottle={16}
                 onContentSizeChange={followBottom}
               >
-              <Pressable
+              {!isHome && <Pressable
                 accessible={false}
                 onPress={dismissKeyboardOnNative}
                 style={[styles.thread, Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null]}
@@ -1607,6 +1612,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 )}
               <WidgetActions.Provider value={widgetActions}>
               <FocusedWidgetInputs.Provider value={focusedWidgetInputs}>
+              {rows.length > 0 && (
+              <EditingDisabled.Provider value={busy || running}>
+              <MessageHistory scroll={scroll} highlighted={!!params.message}>
               {rows.map((message) => {
                 const draft = draftsByMessage.get(message.id);
                 return (
@@ -1618,7 +1626,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                       highlighted={params.message === message.id}
                       editing={editingMessageId === message.id}
                       canRetry={!running && message.id === retryTargetId}
-                      busy={busy || running}
+                      busy={(busy || running) && (message.id === editingMessageId || message.id === retryTargetId)}
                       passageOpen={passageOpenId === message.id}
                       onStartEdit={startEdit}
                       onCancelEdit={cancelEdit}
@@ -1648,6 +1656,9 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   </Fragment>
                 );
               })}
+              </MessageHistory>
+              </EditingDisabled.Provider>
+              )}
               {showPractice && prep && prep.stepsEnabled && prep.steps.length > 0 && !running && rows.at(-1)?.role === 'assistant' && (
                 <PrepSteps
                   key={prep.steps.map((step) => `${step.kind}:${step.title}`).join('\n')}
@@ -1732,7 +1743,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 />
               )}
               <ErrorNotice error={messages.error ?? runs.error} />
-              </Pressable>
+              </Pressable>}
             </ChatScrollView>
                 </Animated.View>
               </GestureDetector>
@@ -1742,7 +1753,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 </PullPreview>
               )}
 
-            {!atBottom && (
+            {!isHome && !atBottom && (
               <View style={[styles.jump, { bottom: dockHeight + 12 }]}>
                 <Pressable
                   accessibilityRole="button"

@@ -15,7 +15,7 @@ import {
   type TextInputContentSizeChangeEvent,
   type TextInputKeyPressEvent,
 } from 'react-native';
-import { composerShape, type ComposerShape } from './composer-shape';
+import { EMPTY_SHAPE, composerShape, type ComposerShape } from './composer-shape';
 import { Field } from './ui';
 
 export interface ComposerHandle {
@@ -66,7 +66,11 @@ function ComposerInputView({
   const update = (next: string, notify = true) => {
     textRef.current = next;
     setTextState(next);
-    if (!next) setHeight(MIN_HEIGHT);
+    if (!next) {
+      setHeight(MIN_HEIGHT);
+      // Reset the send controls in the same commit as the optimistic bubble.
+      if (!notify) onShapeChange(EMPTY_SHAPE);
+    }
     if (notify) onText?.(next);
   };
 

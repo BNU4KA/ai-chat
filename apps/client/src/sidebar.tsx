@@ -3,7 +3,7 @@ import { BRAND_NAME } from './brand';
 import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { AnsweringSpark, FoolSpinner } from './fool-spinner';
-import { type ComponentRef, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -221,6 +221,110 @@ function SidebarNavRow({
   );
 }
 
+type RowTarget = {
+  measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
+};
+
+const HistoryRow = memo(function HistoryRow({
+  item, selected, menuOpen, pinned, onSelect, openRowMenu,
+}: {
+  item: Conversation;
+  selected: boolean;
+  menuOpen: boolean;
+  pinned: boolean;
+  onSelect: (id: string) => void;
+  openRowMenu?: (item: Conversation, target: RowTarget) => void;
+}) {
+  const { colors: c } = useTheme();
+  return (
+    <View
+      // @ts-expect-error web data attribute for hover CSS
+      dataSet={{ active: selected || menuOpen ? 'true' : 'false' }}
+      testID="sidebar-chat-row"
+      style={{
+        height: 40,
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderRadius: ui.radius.row,
+        backgroundColor: selected || menuOpen ? c.sidebarSelected : undefined,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={item.title}
+        accessibilityState={{ selected }}
+        onPress={() => onSelect(item.id)}
+        style={({ pressed }) => ({
+          flex: 1,
+          height: 40,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 6,
+          paddingHorizontal: 10,
+          borderRadius: ui.radius.row,
+          backgroundColor:
+            !selected && !menuOpen && pressed
+              ? c.sidebarHover
+              : 'transparent',
+        })}
+      >
+        {pinned && (
+          <ChatGptIcon name="pin" size={12} color={c.muted} />
+        )}
+        <Text
+          translate={false}
+          numberOfLines={1}
+          style={{
+            flex: 1,
+            fontSize: ui.type.label,
+            color: c.text,
+            fontWeight: selected ? '500' : '400',
+          }}
+        >
+          {item.title}
+        </Text>
+        {item.activity === 'running' && <AnsweringSpark />}
+        {item.activity === 'unread' && (
+          <View
+            testID="chat-unread-indicator"
+            accessibilityLabel="New answer"
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: c.accent,
+            }}
+          />
+        )}
+      </Pressable>
+      {openRowMenu && (
+        <Pressable
+          testID="sidebar-row-more"
+          accessibilityRole="button"
+          accessibilityLabel={`Actions for ${item.title}`}
+          onPress={(event) =>
+            openRowMenu(
+              item,
+              event.currentTarget as unknown as RowTarget,
+            )
+          }
+          style={({ hovered }) => ({
+            width: 28,
+            height: 28,
+            marginRight: 4,
+            borderRadius: 6,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: hovered || menuOpen ? c.sidebarHover : 'transparent',
+          })}
+        >
+          <ChatGptIcon name="dots" size={14} color={c.muted} />
+        </Pressable>
+      )}
+    </View>
+  );
+});
+
 function ConversationSidebarView(props: SidebarProps) {
   const { colors: c } = useTheme();
   const inset = useSafeAreaInsets();
@@ -334,12 +438,10 @@ function ConversationSidebarView(props: SidebarProps) {
     return sections;
   }, [props.conversations, props.pinned, pinnedSet]);
 
-  function openRowMenu(
+  const openRowMenu = useCallback((
     item: Conversation,
-    target?: {
-      measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
-    },
-  ) {
+    target?: RowTarget,
+  ) => {
     target?.measureInWindow?.((x, y, w, h) => {
       setMenuTarget({
         item,
@@ -347,7 +449,12 @@ function ConversationSidebarView(props: SidebarProps) {
         top: Math.min(y + h + 4, winHeight - 160),
       });
     });
-  }
+  }, [winHeight, winWidth]);
+
+  const selectRow = useCallback((id: string) => {
+    setMenuTarget(null);
+    props.onSelect(id);
+  }, [props.onSelect]);
 
   return (
     <View
@@ -521,105 +628,17 @@ function ConversationSidebarView(props: SidebarProps) {
                 >
                   {group.label}
                 </Text>
-                {group.items.map((item) => {
-                  const selected = props.selectedId === item.id;
-                  const menuOpen = menuTarget?.item.id === item.id;
-                  return (
-                    <View
-                      key={item.id}
-                      // @ts-expect-error web data attribute for hover CSS
-                      dataSet={{ active: selected || menuOpen ? 'true' : 'false' }}
-                      testID="sidebar-chat-row"
-                      style={{
-                        height: 40,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        borderRadius: ui.radius.row,
-                        backgroundColor: selected || menuOpen ? c.sidebarSelected : undefined,
-                      }}
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={item.title}
-                        accessibilityState={{ selected }}
-                        onPress={() => {
-                          setMenuTarget(null);
-                          props.onSelect(item.id);
-                        }}
-                        style={({ pressed }) => ({
-                          flex: 1,
-                          height: 40,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 6,
-                          paddingHorizontal: 10,
-                          borderRadius: ui.radius.row,
-                          backgroundColor:
-                            !selected && !menuOpen && pressed
-                              ? c.sidebarHover
-                              : 'transparent',
-                        })}
-                      >
-                        {pinnedSet.has(item.id) && (
-                          <ChatGptIcon name="pin" size={12} color={c.muted} />
-                        )}
-                        <Text
-                          translate={false}
-                          numberOfLines={1}
-                          style={{
-                            flex: 1,
-                            fontSize: ui.type.label,
-                            color: c.text,
-                            fontWeight: selected ? '500' : '400',
-                          }}
-                        >
-                          {item.title}
-                        </Text>
-                        {item.activity === 'running' && <AnsweringSpark />}
-                        {item.activity === 'unread' && (
-                          <View
-                            testID="chat-unread-indicator"
-                            accessibilityLabel="New answer"
-                            style={{
-                              width: 8,
-                              height: 8,
-                              borderRadius: 4,
-                              backgroundColor: c.accent,
-                            }}
-                          />
-                        )}
-                      </Pressable>
-                      {(props.onTogglePin || props.onRename || props.onDelete) && (
-                        <Pressable
-                          testID="sidebar-row-more"
-                          accessibilityRole="button"
-                          accessibilityLabel={`Actions for ${item.title}`}
-                          onPress={(event) =>
-                            openRowMenu(
-                              item,
-                              event.currentTarget as unknown as {
-                                measureInWindow?: (
-                                  cb: (x: number, y: number, w: number, h: number) => void,
-                                ) => void;
-                              },
-                            )
-                          }
-                          style={({ hovered }) => ({
-                            width: 28,
-                            height: 28,
-                            marginRight: 4,
-                            borderRadius: 6,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            backgroundColor: hovered || menuOpen ? c.sidebarHover : 'transparent',
-                          })}
-                        >
-                          <ChatGptIcon name="dots" size={14} color={c.muted} />
-                        </Pressable>
-                      )}
-                    </View>
-                  );
-                })}
+                {group.items.map((item) => (
+                  <HistoryRow
+                    key={item.id}
+                    item={item}
+                    selected={props.selectedId === item.id}
+                    menuOpen={menuTarget?.item.id === item.id}
+                    pinned={pinnedSet.has(item.id)}
+                    onSelect={selectRow}
+                    openRowMenu={props.onTogglePin || props.onRename || props.onDelete ? openRowMenu : undefined}
+                  />
+                ))}
               </View>
             ))}
             {props.loading && (

@@ -80,7 +80,7 @@ export function SearchModal({
   const searching = query.trim() !== debounced || (!!debounced &&
     (titleMatches.isPending || (withMessages && messageMatches.isPending)));
   const failed = !!debounced && (titleMatches.isError || (withMessages && messageMatches.isError));
-  const items = debounced ? (titleMatches.data ?? []) : conversations.slice(0, 20);
+  const items = !visible ? [] : debounced ? (titleMatches.data ?? []) : conversations.slice(0, 20);
   const order = ['Today', 'Yesterday', 'Previous 7 Days', 'Previous 30 Days', 'Older'];
   const grouped = order
     .map((label) => ({

@@ -1,7 +1,7 @@
 import { ui } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
 import { Pressable, Text } from './locale-ui';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { Platform, Share, View, useWindowDimensions } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
@@ -46,9 +46,13 @@ function IconButton({
           opacity: disabled ? 0.35 : hovered || pressed ? 1 : 0.72,
         })}
       >
-        <Animated.View key={icon} entering={ICON_ENTERING}>
+        {icon === 'check' ? (
+          <Animated.View entering={ICON_ENTERING}>
+            <ChatGptIcon name={icon} size={ui.icon.secondary} color={c.text} />
+          </Animated.View>
+        ) : (
           <ChatGptIcon name={icon} size={ui.icon.secondary} color={hovered ? c.text : c.muted} />
-        </Animated.View>
+        )}
       </Pressable>
       {hovered && Platform.OS === 'web' && (
         <View
@@ -71,6 +75,15 @@ function IconButton({
       )}
     </View>
   );
+}
+
+// Toggling send state should update edit controls without rendering the
+// Markdown, attachments and other controls of every previous message.
+export const EditingDisabled = createContext(false);
+
+function EditButton({ onEdit }: { onEdit: () => void }) {
+  const disabled = useContext(EditingDisabled);
+  return <IconButton icon="edit" label="Edit message" disabled={disabled} onPress={onEdit} />;
 }
 
 export function MessageActions({
@@ -97,6 +110,7 @@ export function MessageActions({
   const { colors: c } = useTheme();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [copied, setCopied] = useState(false);
+  const [menuMounted, setMenuMounted] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
 
   useEffect(() => {
@@ -107,6 +121,7 @@ export function MessageActions({
 
 
   function openMoreMenu(target: unknown) {
+    setMenuMounted(true);
     if (menuPos) {
       setMenuPos(null);
       return;
@@ -173,7 +188,7 @@ export function MessageActions({
           onPress={() => void copy()}
         />
         {!assistant && onEdit && (
-          <IconButton icon="edit" label="Edit message" disabled={busy} onPress={() => onEdit()} />
+          <EditButton onEdit={onEdit} />
         )}
         {assistant && canRetry && (
           <IconButton
@@ -201,7 +216,7 @@ export function MessageActions({
         )}
       </View>
 
-      <ModalPanel
+      {menuMounted && <ModalPanel
         visible={!!menuPos}
         close={() => setMenuPos(null)}
         closeLabel="Close menu"
@@ -260,7 +275,7 @@ export function MessageActions({
             <Text style={{ fontSize: ui.type.caption, color: c.text }}>Save as document</Text>
           </Pressable>
         )}
-      </ModalPanel>
+      </ModalPanel>}
     </View>
   );
 }

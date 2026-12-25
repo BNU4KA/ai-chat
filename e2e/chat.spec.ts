@@ -49,7 +49,9 @@ async function seed(context: BrowserContext) {
 async function openAccountMenu(page: Page, project = test.info().project.name) {
   if (project === 'mobile-web') {
     const history = page.getByRole('button', { name: /Open conversation history|Открыть историю/ });
-    if (await history.count()) await history.click();
+    const account = page.getByRole('button', { name: 'Synthetic Test User' });
+    await history.or(account).first().waitFor();
+    if (!(await account.isVisible())) await history.click();
   }
   await page.getByRole('button', { name: 'Synthetic Test User' }).click();
 }
@@ -3480,6 +3482,52 @@ test('pulling down in long history scrolls without opening a new chat', async ({
   await expect.poll(offset).toBeLessThan(before);
   await expect(thread).toBeVisible();
   await expect(page).toHaveURL(new RegExp(chatId));
+});
+
+test('opening a long chat keeps the reading position while older rows mount', async ({ context, page }) => {
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget(undefined);
+  const rows = Array.from({ length: 50 }, (_, index) => ({
+    id: randomUUID(), conversation_id: chatId, run_id: null, seq: String(index + 1),
+    role: index % 2 ? 'assistant' : 'user', status: 'complete', file_ids: [], created_at: time,
+    content: 'History row ' + index + '\n\n' + 'Long synthetic paragraph. '.repeat(15),
+  }));
+  await page.route(`http://localhost:3001/v1/conversations/${chatId}/messages?*`, route =>
+    route.fulfill({ json: { data: rows, next_cursor: null },
+      headers: { 'access-control-allow-origin': 'http://localhost:8092' } }));
+  await page.goto(`/chat/${chatId}`);
+  const thread = page.getByTestId('chat-thread-scroll');
+  const messages = thread.getByTestId('chat-message');
+  await expect(messages.last()).toContainText('History row 49');
+  await expect.poll(() => thread.evaluate(v => v.scrollTop)).toBeGreaterThan(200);
+  expect(await messages.count()).toBeLessThan(50);
+  const gap = () => thread.evaluate(v => v.scrollHeight - v.clientHeight - v.scrollTop);
+  await thread.evaluate(v => { v.scrollTop -= 180; });
+  await expect(page.getByTestId('jump-latest')).toBeVisible();
+  await expect(messages).toHaveCount(50);
+  expect(Math.abs(await gap() - 180)).toBeLessThan(3);
+  await expect(messages.first()).toContainText('History row 0');
+  await page.getByTestId('jump-latest').click();
+  await expect.poll(gap).toBeLessThan(2);
+
+  const firstEdit = messages.first().getByRole('button', { name: 'Edit message' });
+  await expect(firstEdit).toBeEnabled();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`http://localhost:3001/v1/conversations/${chatId}/messages`, async route => {
+    if (route.request().method() === 'POST') await pending;
+    await route.fallback();
+  });
+  try {
+    await page.getByLabel('Message', { exact: true }).fill('Continue this thread');
+    await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+    await expect(messages).toHaveCount(52);
+    await expect(thread.getByText('Continue this thread', { exact: true })).toBeVisible();
+    await expect(firstEdit).toBeDisabled();
+  } finally {
+    release();
+  }
 });
 
 test('chat follows growing content across frames and snaps with reduced motion', async ({

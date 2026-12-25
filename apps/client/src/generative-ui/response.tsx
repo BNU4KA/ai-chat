@@ -31,7 +31,7 @@ export function GenerativeResponse({
 }: ResponseProps) {
   const ownerId = useAuth().session?.user.id;
   const [conversationId, messageId] = scope?.split(':') ?? [];
-  const document = useMemo(() => uiDocumentSchema.safeParse(ui).data, [ui]);
+  const document = useMemo(() => ui == null ? undefined : uiDocumentSchema.safeParse(ui).data, [ui]);
   const blocks = document?.blocks.filter(block => block.type !== 'unavailable') ?? [
     { type: 'markdown', id: 'markdown-0', props: { text } } as const,
   ];

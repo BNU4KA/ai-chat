@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, startTransition, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
@@ -21,6 +21,14 @@ const DURATION = 240;
 const EASING = Easing.bezier(0.2, 0, 0, 1);
 const FLING_VELOCITY = 450;
 
+// Keep the outgoing list still while the selected chat is being mounted.
+const DrawerContents = memo(
+  function DrawerContents({ children }: { children: ReactNode; closing: boolean }) {
+    return children;
+  },
+  (_, next) => next.closing,
+);
+
 export function ConversationDrawer({ open, onOpenChange, children }: ConversationDrawerProps) {
   const { width } = useWindowDimensions();
   const panelWidth = Math.min(300, width - 48);
@@ -29,6 +37,14 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
   const progress = useSharedValue(open ? 1 : 0);
   const start = useSharedValue(0);
   const [mounted, setMounted] = useState(open);
+  const [prepared, setPrepared] = useState(false);
+  const background = useDeferredValue(children);
+
+  useEffect(() => {
+    // Pre-render the first page after initial navigation, outside the tap handler.
+    const timer = setTimeout(() => startTransition(() => setPrepared(true)), 350);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (open) setMounted(true);
@@ -105,9 +121,15 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
         <Animated.View
           testID="drawer-panel"
           accessibilityViewIsModal={open}
+          accessibilityElementsHidden={!shown}
+          importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
           style={[styles.panel, { width: panelWidth }, !shown && styles.hidden, panelStyle]}
         >
-          {shown && children}
+          {(shown || prepared) && (
+            <DrawerContents closing={!open && mounted}>
+              {shown ? children : background}
+            </DrawerContents>
+          )}
         </Animated.View>
       </GestureDetector>
     </View>
