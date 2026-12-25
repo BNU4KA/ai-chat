@@ -1,4 +1,4 @@
-import { estimateTokens, widgetMarkdown } from '@ai-chat/contracts';
+import { askUserArgsSchema, outputTokenBudget, estimateTokens, widgetMarkdown } from '@ai-chat/contracts';
 import { expect, it } from 'vitest';
 import { createStructuredUiStream, STRUCTURED_UI_SCHEMA } from './structured-ui-stream.ts';
 import { planUiOutput } from './ui-output.ts';
@@ -150,7 +150,7 @@ it('selects the structured format only when advertised and fits the catalog to t
     ['kind', 'frame'],
     ['kind', 'frame'],
     ['kind', 'frame'],
-    ['kind'],
+    ['kind', 'answer'],
   ]);
   expect(
     planUiOutput(estimateTokens([UI_INSTRUCTION]) - 1, true)?.responseSchema?.required,
@@ -341,4 +341,104 @@ it('drops an echoed summary and malformed tab repeat only when the title and lab
     { kind: 'widget', block: null },
     { kind: 'text', text: 'More detail.' },
   ]);
+});
+
+it('recovers a split DeepSeek ask_user frame without exposing it as a widget', () => {
+  const questions = [{ id: 'exam', text: 'Какой экзамен?', options: [{ label: 'ЕГЭ' }, { label: 'IELTS' }] }];
+  for (const fields of [{ questions }, { props: { questions } }]) {
+    const stream = createStructuredUiStream();
+    const raw = JSON.stringify({
+      presentation: { kind: 'text' },
+      segments: ['Уточню.', `<ui>${JSON.stringify({ type: 'ask_user', ...fields })}</ui>`],
+    });
+    const pieces = [...Array.from(raw).flatMap((chunk) => stream.push(chunk)), ...stream.finish()];
+    expect(pieces).toEqual([
+      { kind: 'text', text: 'Уточню.' },
+      { kind: 'question', arguments: JSON.stringify({ questions: [{ ...questions[0], allow_custom: true }] }) },
+    ]);
+  }
+});
+
+it('does not interpret other tools, invalid frames or code samples as questions', () => {
+  const questions = [{ id: 'a', text: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }];
+  for (const frame of [
+    { type: 'send_mail', questions },
+    { type: 'ask_user', questions, extra: true },
+    { type: 'ask_user', questions: [...questions, ...questions] },
+    { type: 'ask_user', questions: [] },
+  ]) {
+    const stream = createStructuredUiStream();
+    const raw = JSON.stringify({ segments: [`<ui>${JSON.stringify(frame)}</ui>`] });
+    expect([...stream.push(raw), ...stream.finish()]).toEqual([{ kind: 'widget', block: null }]);
+  }
+  const stream = createStructuredUiStream();
+  const code = ['```', `<ui>${JSON.stringify({ type: 'ask_user', questions })}</ui>`, '```'].join('\n');
+  expect([...stream.push(JSON.stringify({ segments: [code] })), ...stream.finish()])
+    .toEqual([{ kind: 'text', text: code }]);
+});
+
+it('offers the clarification schema only when enabled and within the context budget', () => {
+  const base = planUiOutput(100000, true)!;
+  const enabled = planUiOutput(100000, true, false, true)!;
+  expect(JSON.stringify(enabled.responseSchema)).toContain('"clarification"');
+  expect(base.responseSchema).toBe(STRUCTURED_UI_SCHEMA);
+  const limit = estimateTokens([base.instruction]) + base.schemaTokens;
+  expect(planUiOutput(limit, true, false, true)?.responseSchema).toBe(STRUCTURED_UI_SCHEMA);
+});
+
+it('validates structured questions against the same limits as ask_user', () => {
+  const decode = (options: string[]) => createStructuredUiStream().push(JSON.stringify({
+    presentation: { kind: 'clarification', questions: [{ text: 'Which?', options }] },
+    segments: [],
+  }));
+  expect(decode(['A', 'B'])).toEqual([{
+    kind: 'question',
+    arguments: JSON.stringify({
+      questions: [{ id: 'q1', text: 'Which?', options: [{ label: 'A' }, { label: 'B' }], allow_custom: true }],
+    }),
+  }]);
+  for (const options of [[], ['A'], ['A', 'A']]) {
+    expect(decode(options)).toEqual([{
+      kind: 'question',
+      arguments: JSON.stringify({
+        questions: [{ id: 'q1', text: 'Which?', options: [], allow_custom: true }],
+      }),
+    }]);
+  }
+  expect(decode(['A', 'B', 'C', 'D', 'E'])).toEqual([{ kind: 'widget', block: null }]);
+});
+
+it('separates adjacent paragraphs across chunks and preserves explicit Markdown breaks', () => {
+  const stream = createStructuredUiStream();
+  const raw = JSON.stringify({ segments: ['День 1.', '', 'День 2.', '\n- One\n', '- Two', '<suggestions>[]</suggestions>'] });
+  const pieces = [...Array.from(raw).flatMap((char) => stream.push(char)), ...stream.finish()];
+  expect(pieces.map((piece) => piece.kind === 'text' ? piece.text : '').join('')).toBe(
+    'День 1.\n\nДень 2.\n- One\n- Two\n\n<suggestions>[]</suggestions>',
+  );
+});
+
+it('streams the required text answer and keeps later paragraphs separate', () => {
+  const stream = createStructuredUiStream();
+  expect(stream.push('{"presentation":{"kind":"text","answer":"Hello."}')).toEqual([
+    { kind: 'text', text: 'Hello.' },
+  ]);
+  expect(stream.push(',"segments":["More."]}')).toEqual([{ kind: 'text', text: '\n\nMore.' }]);
+  expect(stream.finish()).toEqual([]);
+});
+
+it('reserves more space on large contexts without exceeding the advertised provider cap', () => {
+  expect(outputTokenBudget(100000)).toBe(8192);
+  expect(outputTokenBudget(100000, 4096)).toBe(4096);
+  expect(outputTokenBudget(100000, 128000)).toBe(50000);
+  expect(outputTokenBudget(200000, 128000)).toBe(65536);
+  expect(outputTokenBudget(32000)).toBe(4096);
+  expect(outputTokenBudget(2000)).toBe(1000);
+});
+
+it('rejects a question with neither meaningful choices nor a custom answer field', () => {
+  for (const options of [[], [{ label: 'Only' }], [{ label: 'Same' }, { label: 'Same' }]]) {
+    expect(askUserArgsSchema.safeParse({
+      questions: [{ id: 'city', text: 'City?', options, allow_custom: false }],
+    }).success).toBe(false);
+  }
 });

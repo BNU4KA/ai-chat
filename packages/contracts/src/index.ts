@@ -3,6 +3,7 @@ export {
   ALL_TOOLS,
   BUILTIN_TOOLS,
   LIMITS,
+  outputTokenBudget,
   READ_TOOLS,
   TOOL_GROUPS,
   WRITE_TOOLS,

@@ -13,11 +13,20 @@ export const agentQuestionSchema = z
           })
           .strict(),
       )
-      .min(2)
       .max(4),
     allow_custom: z.boolean().default(true),
   })
-  .strict();
+  .strict()
+  // A single placeholder is not a choice. Preserve the actual question.
+  .overwrite((question) => {
+    const options = question.options.filter((option, i, all) =>
+      all.findIndex((other) => other.label === option.label) === i);
+    return { ...question, options: options.length === 1 ? [] : options };
+  })
+  .refine(({ options, allow_custom }) =>
+    options.length >= 2 || (options.length === 0 && allow_custom),
+    'Provide 2–4 options or allow a free-text answer without options',
+  );
 
 export const askUserArgsSchema = z
   .object({ questions: z.array(agentQuestionSchema).min(1).max(3) })

@@ -453,3 +453,11 @@ To rebuild, download `ne_50m_admin_0_countries.geojson` and
 [Natural Earth repository](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson).
 Run `python3 scripts/build-atlas.py ne_50m_admin_0_countries.geojson ne_10m_admin_1_states_provinces.geojson`
 from the repository root. Regenerate the client atlas and contract code set together.
+
+### Structured response completion
+
+The text presentation requires the complete Markdown answer in `answer`.
+Supplementary paragraphs belong in `segments`. Older text presentations with
+paragraphs only in segments remain readable. A provider length stop keeps
+complete records, marks the run failed, and never executes unfinished calls.
+Empty terminal replies without a tool call are provider errors. A retry is manual.

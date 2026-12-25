@@ -1,3 +1,9 @@
+// Only use a larger fallback when there is room for the structured UI catalog.
+export function outputTokenBudget(contextLength: number, providerLimit?: number | null) {
+  const fallback = contextLength >= 65536 ? 8192 : 4096;
+  return Math.max(1, Math.min(LIMITS.maxOutputTokens, providerLimit ?? fallback, Math.floor(contextLength / 2)));
+}
+
 export const LIMITS = {
   messageCodePoints: 32_000,
   titleCodePoints: 60,

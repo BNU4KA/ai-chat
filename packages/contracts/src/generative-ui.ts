@@ -73,6 +73,7 @@ const mapWidget = z.strictObject({
   type: z.literal('map'),
   props: z.strictObject({
     title: mapLabel,
+    routes: z.array(z.array(z.number().int().min(1).max(16)).min(2).max(17)).max(3).optional(),
     markers: z.array(z.strictObject({
       label: mapLabel,
       lat: z.number().min(-85).max(85),
@@ -82,7 +83,10 @@ const mapWidget = z.strictObject({
       label: mapLabel,
       code: z.string().regex(/^[A-Z]{2}(-[0-9]{2})?$/).refine((code) => mapCodes.has(code)),
     })).max(12).default([]),
-  }).refine(({ regions, markers }) =>
+  }).refine(({ regions, markers, routes }) =>
+    (routes ?? []).every((route) =>
+      route.every((pin, i) => pin <= markers.length && pin !== route[i - 1]),
+    ) &&
     regions.length + markers.length > 0 &&
     new Set(regions.map((r) => r.code)).size === regions.length &&
     !(regions.some((r) => r.code === 'UA') && regions.some((r) => r.code.startsWith('UA-'))),
@@ -414,6 +418,9 @@ export function widgetMarkdown(block: UiWidget): string {
     return [
       literalCell(title), '',
       ...regions.map((r) => `- ${literalCell(r.label)} (${r.code})`),
+      ...(block.props.routes ?? []).map((route) =>
+        route.map((pin) => literalCell(markers[pin - 1]!.label)).join(' → '),
+      ),
       ...markers.map((m) => `- ${literalCell(m.label)} (${m.lat}, ${m.lon})`),
     ].join('\n');
   }

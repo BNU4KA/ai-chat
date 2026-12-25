@@ -146,7 +146,9 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
                       parameters: tool.parameters,
                     },
                   })),
-                  tool_choice: 'auto',
+                  tool_choice: request.requiredTool
+                    ? { type: 'function', function: { name: request.requiredTool } }
+                    : 'auto',
                 }
               : {}),
           }),
@@ -182,6 +184,7 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
       const decoder = new TextDecoder();
       let carry = '';
       let terminal = false;
+      let truncated = false;
       let text = '';
       const calls = new Map<number, { id: string; name: string; arguments: string }>();
       let usage: ModelResult['usage'] = {
@@ -235,6 +238,7 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
             });
           }
           if (parsed.choices?.some((choice) => choice.finish_reason)) terminal = true;
+          if (parsed.choices?.[0]?.finish_reason === 'length') truncated = true;
           if (parsed.id) generationId = parsed.id;
           const delta = parsed.choices?.[0]?.delta;
           if (delta?.content) {
@@ -290,6 +294,7 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
       }
       return {
         text,
+        ...(truncated ? { truncated: true } : {}),
         toolCalls: [...calls.entries()]
           .sort(([left], [right]) => left - right)
           .map(([, call]) => call),

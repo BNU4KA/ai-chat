@@ -150,7 +150,7 @@ export const toolSchemas = {
 
 export const toolDescriptions: Record<ToolName, string> = {
   ask_user:
-    'Pause and ask the user one to three questions with 2-4 answer options each, when the request is ambiguous and a wrong guess would waste work. The user can pick an option, write their own answer, or skip. Use it at most once per answer; do not ask routine confirmations.',
+    'Call once when missing user-specific inputs or an unresolved choice block the task. Group 1–3 essential questions with 2–4 short options each. Allow custom answers. Never ask about optional preferences, routine confirmations or facts you can look up. Use a function call, not a UI block.',
   list_project_documents:
     'List all documents explicitly shared through the current project, with pagination and version numbers.',
   read_project_document:

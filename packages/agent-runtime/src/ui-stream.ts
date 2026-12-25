@@ -1,5 +1,6 @@
 import {
   MAX_UI_FRAME_CHARS,
+  askUserArgsSchema,
   modelGallerySchema,
   modelUiBlockSchema,
   parseModelUiBlock,
@@ -22,7 +23,12 @@ export const IMAGE_SEARCH_UI_INSTRUCTION = [
   `Gallery schema: ${JSON.stringify(z.toJSONSchema(modelGallerySchema))}`,
 ].join(' ');
 
-const MAP_INSTRUCTION = 'For geographic requests including follow-ups, show an interactive map when locations are known. Example: {"type":"map","props":{"title":"Portugal","regions":[{"code":"PT","label":"Portugal"}],"markers":[{"label":"Lisbon","lat":38.72,"lon":-9.14}]}}. Use 1–16 known markers (latitude ±85, longitude ±180) and/or 1–12 distinct regions (ISO alpha-2 countries or Ukrainian subdivisions UA-NN, never both UA and UA-NN). Do not invent coordinates. These are general reference boundaries only. Never shade an entire region to represent partial control. For changing boundaries provide a dated verified source link alongside a neutral locator map.';
+const ROUTE_INSTRUCTION = 'For itineraries use a map with stops matching the text and props.routes: [[1,2,3]] (one-based marker indexes in travel order, up to 3 alternatives). Schematic only. Omit for unrelated places.';
+const MAP_INSTRUCTION = [
+  'Show known locations on interactive maps, including follow-ups. Example: {"type":"map","props":{"title":"Portugal","regions":[{"code":"PT","label":"Portugal"}],"markers":[{"label":"Lisbon","lat":38.72,"lon":-9.14}]}}.',
+  'Use 1–16 known markers (lat ±85, lon ±180) and/or 1–12 distinct regions (ISO alpha-2 countries or UA-NN subdivisions, never UA with UA-NN). Never invent coordinates or shade whole regions for partial control. For changing boundaries link a dated verified source alongside a neutral locator map.',
+  ROUTE_INSTRUCTION,
+].join(' ');
 
 const UI_FRAME_INSTRUCTION = [
   'Choose by what the user needs to understand. For why/how questions show the mechanism through contrasting conditions or stages in interactive panels. For estimates with variable inputs give the answer at the supplied values and a working slider. Prefer simple controls over decorative charts. For hierarchies show a tree, for location relationships a map, and for side-by-side attributes a table. Do not make up inputs or evidence.',
@@ -40,6 +46,7 @@ const TABLE_CODE = 'Compare criteria side by side: {"type":"comparison_table","p
 export const MINIMAL_UI_INSTRUCTION = [
   'Prefer one helpful block for explanations and comparisons. Keep quick facts and text-only requests plain. No tasks. Use one line <ui>JSON</ui> with citations outside.',
   PANELS, TABLE_CODE,
+  ROUTE_INSTRUCTION,
   'Map example: {"type":"map","props":{"title":"Paris","markers":[{"label":"Paris","lat":48.86,"lon":2.35}]}}. Only use known coordinates.',
 ].join(' ');
 
@@ -70,7 +77,29 @@ export const UI_INSTRUCTION = [
   'Choose the presentation before writing. Prefer a working control for cause and effect, tabs for alternative scenarios, a diagram for relationships, a chart for trends, a table for criteria or a map for places. Adapt examples to the question and language. Use one focused block by default for these cases. Keep trivial answers plain.',
 ].join(' ');
 
-export type UiPiece = { kind: 'text'; text: string } | { kind: 'widget'; block: ModelUiBlock | null };
+export type UiPiece =
+  | { kind: 'text'; text: string }
+  | { kind: 'question'; arguments: string }
+  | { kind: 'widget'; block: ModelUiBlock | null };
+
+// Some providers put ask_user in a display frame. Recognize only this non-writing
+// tool, with its exact argument schema, never an arbitrary tool name or prose.
+function framePiece(frame: string): UiPiece {
+  const block = decodeUiFrame(frame);
+  if (!block && frame.length <= MAX_UI_FRAME_CHARS && frame.trimEnd().endsWith(END)) {
+    try {
+      const { type, ...fields } = JSON.parse(frame.trimEnd().slice(0, -END.length));
+      if (type === 'ask_user') {
+        const args = Object.keys(fields).length === 1 && 'props' in fields ? fields.props : fields;
+        const question = askUserArgsSchema.safeParse(args);
+        if (question.success) return { kind: 'question', arguments: JSON.stringify(question.data) };
+      }
+    } catch {
+      // Preserve the existing unavailable placeholder for malformed frames.
+    }
+  }
+  return { kind: 'widget', block };
+}
 
 export function decodeUiFrame(frame: string): ModelUiBlock | null {
   const trimmed = frame.trimEnd();
@@ -160,7 +189,7 @@ export function createUiStream() {
         }
         text('\n');
       } else {
-        pieces.push({ kind: 'widget', block: mode === 'frame' ? decodeUiFrame(pending) : null });
+        pieces.push(mode === 'frame' ? framePiece(pending) : { kind: 'widget', block: null });
       }
       mode = 'prefix';
       pending = '';
@@ -172,7 +201,7 @@ export function createUiStream() {
   return {
     push,
     finish(): UiPiece[] {
-      if (mode === 'frame') return [{ kind: 'widget', block: decodeUiFrame(pending) }];
+      if (mode === 'frame') return [framePiece(pending)];
       if (mode === 'discard') return [{ kind: 'widget', block: null }];
       return pending ? [{ kind: 'text', text: pending }] : [];
     },

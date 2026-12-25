@@ -51,7 +51,7 @@ export async function* probeOpenRouterUi(
       const consume = (pieces: UiPiece[]) => {
         for (const piece of pieces) {
           if (piece.kind === 'text') hasText ||= Boolean(piece.text.trim());
-          else if (piece.block) blocks.push(piece.block.type);
+          else if (piece.kind === 'widget' && piece.block) blocks.push(piece.block.type);
           else invalidFrames++;
         }
       };

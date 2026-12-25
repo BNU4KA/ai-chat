@@ -102,7 +102,7 @@ Do not add a shared operator OpenRouter key as a fallback for users without keys
 | File                  | 20 MiB, five attachments per message, 200 files and 500 MiB stored per user |
 | Extracted document    | 200 pages for PDF; 1,000,000 characters; 64 MiB decompression cap           |
 | Agent                 | 10 model requests, 20 tool calls, 300 seconds active execution              |
-| Model output          | Up to 4,096 tokens per model request, clamped to provider support           |
+| Model output          | Provider limit capped at 65,536 and half the context. If unknown, reserve 8,192 for contexts ≥65,536 or 4,096 otherwise           |
 | Concurrency           | One active run per conversation; three per user                             |
 | Approval              | 24-hour expiry; wait does not consume active execution time                 |
 | External tool timeout | 20 seconds; page read 10 seconds; model call 90 seconds                     |

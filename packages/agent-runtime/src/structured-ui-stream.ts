@@ -1,5 +1,7 @@
 import {
   canonicalJson,
+  askUserArgsSchema,
+  z,
   MAX_UI_FRAME_CHARS,
   MAX_UI_WIDGETS,
   parseModelUiBlock,
@@ -71,8 +73,11 @@ export const STRUCTURED_UI_SCHEMA = {
           })),
         {
           type: 'object',
-          properties: { kind: { type: 'string', enum: ['text'] } },
-          required: ['kind'],
+          properties: {
+            kind: { type: 'string', enum: ['text'] },
+            answer: { type: 'string' },
+          },
+          required: ['kind', 'answer'],
           additionalProperties: false,
         },
       ],
@@ -82,16 +87,41 @@ export const STRUCTURED_UI_SCHEMA = {
   required: ['presentation', 'segments'],
 };
 
+// Keep the structured alternative small. IDs are local to the question batch.
+const clarification = z.strictObject({
+  kind: z.literal('clarification'),
+  questions: z.array(z.strictObject({
+    text: z.string(),
+    options: z.array(z.string()),
+  })),
+});
+
+export const QUESTION_UI_SCHEMA = {
+  ...STRUCTURED_UI_SCHEMA,
+  properties: {
+    ...STRUCTURED_UI_SCHEMA.properties,
+    presentation: {
+      anyOf: [
+        ...STRUCTURED_UI_SCHEMA.properties.presentation.anyOf,
+        z.toJSONSchema(clarification, { target: 'openapi-3.0' }),
+      ],
+    },
+  },
+};
+
+export const QUESTION_UI_INSTRUCTION =
+  'If a crucial user decision or personal input is missing, use presentation.kind="clarification" with 1–3 questions, each with text and 2–4 short option strings (use [] for a free-text city, date or other open answer), and segments: []. This is the structured equivalent of ask_user. Never return empty text segments instead. If optional details are missing, answer with defaults.';
+
 export const STRUCTURED_SEGMENTS_INSTRUCTION =
-  'Return a JSON object with a segments array of strings. Each string is either a Markdown paragraph (include its trailing newlines), one complete <ui>JSON</ui> frame, or the final suggestions line. Put each frame in its own string. Do not wrap the response in a Markdown fence.';
+  'Return unfenced JSON. Each segments string holds one Markdown paragraph with newlines, one complete <ui>JSON</ui> frame or the final suggestions line.';
 
 export const STRUCTURED_UI_INSTRUCTION = [
   STRUCTURED_SEGMENTS_INSTRUCTION,
   'Decide presentation first, even for brief answers. Use explainer for why/how, causes, stages and contrasting situations. Put the direct answer in summary and 2–4 short, distinct cases in panels. Each tab should expose a different consequence. No frame for explainer.',
   'Use calculator for a numeric estimate or a relationship with adjustable quantities. No frame or chart. Give 1–4 inputs with simple lowercase keys, min < max, positive step and initial set to the supplied value. Use a short result label and unit. postfix is a list of strings with input keys, decimal constants and operators + - * / round in reverse Polish order. Example for area of a square: ["side","side","*"]. Use each input. First calculate expected at the initial values independently in the result unit. Verify the formula includes all unit conversions. State assumptions in summary. Include the numerical answer for the original inputs in segments. Never invent measurements. Use text for trivial arithmetic.',
   'Use hierarchy for reporting lines and simple trees. No frame. List 2–7 key roles in order, one short label per item. First item has parent 0. Every other parent is the one-based position of an earlier item. Distinguish formal from actual authority in prose. For uncertain or complex links prefer a short explanation over guessing.',
-  'For a diagram use labels and edges directly, with one-based indexes and at most 7 labels. For a hierarchy use parent indexes instead. Do not duplicate these in a frame. Choose interactive for other controls, map for relative locations, comparison for tradeoffs. These kinds require a complete <ui>JSON</ui> string in frame, never a type name. Do not duplicate it in segments.',
-  'Reserve text for isolated facts, translations, greetings, explicit format constraints or a poor visual fit. Honor text-only requests. Always finish with segments, using [] if the presentation answers everything.',
+  'Diagram: labels (up to 7) and one-based edges. Use interactive for other controls, map for locations, comparison for tradeoffs. These three require a complete <ui>JSON</ui> string in frame. Never repeat it in segments.',
+  'For text, answer must contain the entire requested work (e.g. the letter itself), never just acknowledgement or intent. Put extras in segments. For maps use short labels and compact routes, no duplicated coordinates in prose. Honor text-only requests. Always finish with segments, using [] if the presentation answers everything.',
 ].join(' ');
 
 const SEGMENTS_HEADER = '"segments":[';
@@ -152,6 +182,20 @@ function decodePresentation(raw: string): UiPiece[] | string {
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== 'object' || Array.isArray(value) || !('kind' in value))
       return [unavailable];
+    if (value.kind === 'clarification') {
+      const parsed = clarification.safeParse(value);
+      if (!parsed.success) return [unavailable];
+      const args = askUserArgsSchema.safeParse({
+        questions: parsed.data.questions.map(({ text, options }, i) => ({
+          id: `q${i + 1}`,
+          text,
+          options: options.map((label) => ({ label })),
+        })),
+      });
+      return args.success
+        ? [{ kind: 'question', arguments: JSON.stringify(args.data) }]
+        : [unavailable];
+    }
     if (value.kind === 'diagram' && !('frame' in value)) {
       // Some providers reserve the graph slot but place its content in segments.
       if (
@@ -184,7 +228,14 @@ function decodePresentation(raw: string): UiPiece[] | string {
       const block = parseModelUiBlock({ type: 'interactive', props });
       return [{ kind: 'widget', block }];
     }
-    if (value.kind === 'text' && Object.keys(value).length === 1) return [];
+    if (value.kind === 'text') {
+      // Older responses store every paragraph in segments.
+      if (Object.keys(value).length === 1) return [];
+      if (Object.keys(value).length === 2 && 'answer' in value && typeof value.answer === 'string') {
+        return value.answer.trim() ? decodeRecord(JSON.stringify(value.answer)) : [];
+      }
+      return [unavailable];
+    }
     if (
       (value.kind !== 'comparison' &&
         value.kind !== 'diagram' &&
@@ -234,6 +285,7 @@ export function createStructuredUiStream() {
   let depth = 0;
   let oversized = false;
   let count = 0;
+  let previousText = '';
   let primary: string | undefined;
   let placeholder: string | undefined;
   let panels: PanelIdentity | undefined;
@@ -246,6 +298,8 @@ export function createStructuredUiStream() {
       placeholder = pieces;
       return [];
     }
+    const last = pieces.at(-1);
+    if (last?.kind === 'text') previousText = last.text;
     const first = pieces[0];
     if (first?.kind === 'widget' && first.block) {
       primary = canonicalJson(first.block);
@@ -343,10 +397,19 @@ export function createStructuredUiStream() {
         } else if (state === 'string' && raw.length < MAX_RECORD_CHARS) {
           raw += char;
           if (!escaped && char === '"') {
-            for (const piece of decodeRecord(raw, panels)) {
+            // Each record is a Markdown paragraph, not a transport chunk.
+            // Preserve explicit line breaks, including list and code formatting.
+            const records = decodeRecord(raw, panels);
+            const first = records[0];
+            if (previousText && first?.kind === 'text' && first.text.trim() &&
+                !/\n[ \t]*$/.test(previousText) && !/^[ \t]*[\r\n]/.test(first.text)) {
+              first.text = '\n\n' + first.text;
+            }
+            for (const piece of records) {
               if (placeholder && piece.kind === 'widget' && piece.block?.type === placeholder) {
                 primary = canonicalJson(piece.block);
                 placeholder = undefined;
+                previousText = '';
                 pieces.push(piece);
                 continue;
               }
@@ -357,6 +420,8 @@ export function createStructuredUiStream() {
                 canonicalJson(piece.block) === primary
               )
                 continue;
+              if (piece.kind !== 'text') previousText = '';
+              else if (piece.text) previousText = piece.text;
               pieces.push(piece);
             }
             raw = '';

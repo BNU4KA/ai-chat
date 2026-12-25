@@ -14,6 +14,7 @@ export type ModelRequest = {
   messages: unknown[];
   tools: { name: string; description: string; parameters: Record<string, unknown> }[];
   maxTokens: number;
+  requiredTool?: 'draft_document';
   responseSchema?: Record<string, unknown>;
   reasoningEffort?: 'low' | 'medium' | 'high' | null;
   modelCalls: number;
@@ -22,6 +23,7 @@ export type ModelRequest = {
 };
 
 export type ModelResult = {
+  truncated?: boolean;
   text: string;
   toolCalls: ToolCallDraft[];
   usage: Usage;

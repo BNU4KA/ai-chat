@@ -19,6 +19,8 @@ Chips (CHAT-204) are different: they are suggestions for the next message and ne
    - each question: `id` (short slug, unique in the call), `text` (max 300 characters), `options`
      (2 to 4 entries, each `label` max 80 characters and optional `description` max 160), and
      `allow_custom` (default true; the "Other" text field).
+   - A question with no distinct choice pair is free text only when custom input is enabled.
+     Duplicate labels are removed and a single placeholder is discarded. Never invent answer options.
    - Single choice per question. Multi-select is out of scope.
 2. **Skipping is allowed.** The user may skip the whole question set. The tool result then says the user
    skipped it, and the model must continue without inventing an answer.

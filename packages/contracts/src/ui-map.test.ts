@@ -27,3 +27,25 @@ it.each([
   expect(parseModelUiBlock(map(props))).toBeNull();
   expect(uiWidgetSchema.safeParse({ ...map(props), id: 'm' }).success).toBe(false);
 });
+
+it('preserves ordered route alternatives in stored maps and their Markdown', () => {
+  const markers = [
+    marker,
+    { label: 'Paris', lat: 48.86, lon: 2.35 },
+    { label: 'Madrid', lat: 40.41, lon: -3.7 },
+  ];
+  const routes = [
+    [1, 3, 2],
+    [1, 2],
+  ];
+  const block = parseModelUiBlock(map({ markers, routes }));
+  const widget = uiWidgetSchema.parse({ ...block, id: 'm' });
+  expect(widget).toMatchObject({ props: { routes } });
+  expect(widgetMarkdown(widget)).toContain('Lisbon → Madrid → Paris');
+});
+
+it.each([[0, 1], [1, 3], [1], [1, 1], [1, 1.5]])('rejects invalid route stops %j', (...route) => {
+  const props = { markers: [marker, { ...marker, label: 'Paris' }], routes: [route] };
+  expect(parseModelUiBlock(map(props))).toBeNull();
+  expect(uiWidgetSchema.safeParse({ ...map(props), id: 'm' }).success).toBe(false);
+});

@@ -14,7 +14,7 @@ import {
   estimateTokens,
   estimateCost,
   workflowPrompts,
-  LIMITS,
+  outputTokenBudget,
   type ToolName,
 } from '@ai-chat/contracts';
 import {
@@ -251,11 +251,7 @@ export function registerWorkspace(
     if (!model) throw new AppError(422, 'MODEL_UNAVAILABLE', 'Choose an available model');
     const meta = {
       contextLength: model.context_length,
-      maxOutputTokens: Math.min(
-        LIMITS.maxOutputTokens,
-        model.max_output_tokens ?? 4096,
-        Math.floor((model.context_length ?? 32000) / 2),
-      ),
+      maxOutputTokens: outputTokenBudget(model.context_length ?? 32000, model.max_output_tokens),
     };
     const history = await withOwner(
       r.ownerId,
@@ -278,10 +274,10 @@ export function registerWorkspace(
       data: {
         input_tokens_estimated: tokens,
         context_length: meta.contextLength,
-        output_tokens_reserved: meta.maxOutputTokens ?? 4096,
+        output_tokens_reserved: meta.maxOutputTokens,
         cost_usd_estimated: estimateCost(
           tokens,
-          meta.maxOutputTokens ?? 4096,
+          meta.maxOutputTokens,
           model.input_price_per_million_usd,
           model.output_price_per_million_usd,
         ),

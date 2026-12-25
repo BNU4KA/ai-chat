@@ -305,7 +305,7 @@ it('requests a JSON document revision with a bounded non-streaming chat call', a
   expect(result).toEqual({ text: '{"blocks":[]}', costUsd: '0.001' });
 });
 
-async function capturedBody(reasoningEffort: 'low' | 'medium' | 'high' | null) {
+async function capturedBody(reasoningEffort: 'low' | 'medium' | 'high' | null, draft = false) {
   let body: Record<string, unknown> | null = null;
   const model = createOpenRouterModel(async (_url, init) => {
     body = JSON.parse(String(init?.body));
@@ -316,7 +316,8 @@ async function capturedBody(reasoningEffort: 'low' | 'medium' | 'high' | null) {
       apiKey: 'synthetic',
       model: 'synthetic/effort',
       messages: [],
-      tools: [],
+      tools: draft ? [{ name: 'draft_document', description: 'Draft', parameters: {} }] : [],
+      ...(draft ? { requiredTool: 'draft_document' as const } : {}),
       maxTokens: 10,
       reasoningEffort,
       modelCalls: 1,
@@ -369,4 +370,18 @@ it('routes image-only generation to the Images API with no reference or chat req
     },
   );
   expect(result.mime).toBe('image/png');
+});
+
+it('reports a length stop even when usage and DONE arrive later', async () => {
+  const result = await complete(
+    'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\n' +
+    'data: {"choices":[],"usage":{"completion_tokens":4096}}\n\ndata: [DONE]\n\n',
+  );
+  expect(result).toMatchObject({ truncated: true, usage: { output_tokens: 4096 } });
+});
+
+it('sends a named tool choice for explicit document drafts', async () => {
+  expect((await capturedBody(null, true)).tool_choice).toEqual({
+    type: 'function', function: { name: 'draft_document' },
+  });
 });
