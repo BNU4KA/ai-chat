@@ -1,10 +1,17 @@
 # VPS deployment
 
+**Current production** — [chat.agent-gabena.site](https://chat.agent-gabena.site).
+Follow [the agent release guide](AGENT_DEPLOY.md) for master pushes, full runtime
+releases, checks and rollback. The original host and installation notes below
+are historical. Preserve the current Caddy site.
+
+## Original installation
+
 Owner-authorized target: existing Ubuntu 24.04 VPS. Keep its existing bot, environment,
 service state, Caddy site and firewall rules intact. Deploy AI Chat independently at
 `https://chat.72-56-89-122.sslip.io`.
 
-## Current status
+## Original status
 
 Live at **https://chat.72-56-89-122.sslip.io**. Web releases now come from GitHub Actions
 after CI on `master`. The first one is `20261111T144829Z`. Runtime remains `20261111T111852Z`. The first published release `20261111T095526Z` is retained on

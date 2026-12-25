@@ -56,7 +56,8 @@ jobs:
             exit 1
           fi
           grep -R -q 'chat.agent-gabena.site' dist
-      - name: Publish the static release
+      - name: Publish the reviewed master release
+        if: github.ref == 'refs/heads/master'
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
@@ -65,7 +66,24 @@ jobs:
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' '37.60.254.23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7fcT6dDJfHkXC1m/9TcLcs2dTQtu1z1x1XwFS89ScP' > ~/.ssh/known_hosts
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$(git ls-remote origin refs/heads/master | cut -f1)"
           release=$(date -u +%Y%m%dT%H%M%SZ)
+          printf '%s\n' "$sha" > apps/client/dist/revision.txt
+          if [[ $(git log -1 --format=%s) == '[runtime] '* ]]; then
+            git archive --format=tar.gz -o runtime.tgz HEAD -- \
+              .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml patches \
+              apps/api apps/worker packages supabase/migrations
+            tar -C apps/client/dist -czf web.tgz .
+            remote="root@${SSH_HOST}"
+            opts=(-i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+            stage=$(ssh "${opts[@]}" "$remote" 'mktemp -d /tmp/ai-chat.XXXXXXXX')
+            [[ $stage =~ ^/tmp/ai-chat\.[[:alnum:]]{8}$ ]]
+            scp "${opts[@]}" runtime.tgz web.tgz deploy/update-runtime.sh "$remote:$stage/"
+            ssh "${opts[@]}" "$remote" "cd '$stage' && bash update-runtime.sh '$release' '$sha' && rm -f runtime.tgz web.tgz update-runtime.sh && cd / && rmdir '$stage'"
+            exit 0
+          fi
           tar -C apps/client/dist -czf "/tmp/ai-chat-web-${release}.tgz" .
           scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "/tmp/ai-chat-web-${release}.tgz" "root@${SSH_HOST}:/tmp/ai-chat-web-${release}.tgz"
           scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes deploy/publish-web.sh "root@${SSH_HOST}:/tmp/ai-chat-publish-web-${release}.sh"
