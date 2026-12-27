@@ -3307,3 +3307,27 @@ model calls, schema migration or deployment.
 
 - Owner authorized the master push and web deployment. Local HEAD, remote master and the public site matched 10d1c82 before publication. Database and queue readiness were healthy. No backend, migration or configuration changes.
 - In addition to the T13 browser checks, Node 26.13.0 and pnpm 12.18.0 passed `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (262), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94 on isolated temporary PostgreSQL, stopped) and `git diff --check`. Record CI, Deploy web and public checks in the release report. Next T13 — physical device profiling.
+
+### T13 — Session refresh and tool activity
+
+- Concurrent 401s share a refresh. Web Locks coordinate supported tabs and the client rechecks stored credentials before rotation. Only a rejected refresh (401) clears the matching session. Transport errors, throttling, server failures and a second resource 401 preserve it. Server lifetimes are unchanged.
+- All 22 tools have English and Russian labels and icons. Only successful calls show a check. Waiting pauses the thinking indicator and updates the matching tool immediately on streamed questions and approvals.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (269) and `git diff --check`. Local Chrome with synthetic API responses passed `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'two tabs share|an agent question|sidebar row menu|a document tool|an authenticated user creates' --workers=2 --fully-parallel --output=/tmp/act-pw` (10 desktop and mobile-web cases including two simultaneous tabs). The sandboxed Expo server did not start in time, so the browser checks ran outside the sandbox. The subsequent streamed status update is covered by two unit tests.
+- No new configuration or deployment. Next T13 — verify background recovery on physical devices and long-lived sandbox sessions. Live Google login was not tested.
+
+### T13 — Tool icons matching Thinking
+
+- Shared the original brain's 24-unit SVG canvas, 1.7 stroke and round joins and caps with 22 tool drawings and two outcome marks. Kept the brain animation and retained the tool icon during waits.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (269), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'an agent question|sidebar row menu|a document tool' --workers=2 --fully-parallel --output=/tmp/icons-pw` (6 passed, Chrome desktop and mobile web with synthetic data). Inspected question, web search and file reading screenshots.
+- No configuration changes or deployment. Next T13 — native device checks.
+
+### T13 — Match tool activity to Thinking
+
+- Executing tools reuse ActivityLabel for the native and web 1.8-second text sweep and icon pulse. All tool rows use the same typography and trailing icon layout without a pill background or outline. Queued, waiting and terminal states remain static and retain outcome colors.
+- Node 26.13.0 passed `pnpm typecheck`, `pnpm lint`, `pnpm test` (269), `git diff --check` and `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'an agent question|sidebar row menu|a document tool' --workers=2 --fully-parallel --output=/tmp/icons-pw` (6 passed). Desktop and mobile Chrome tests compared computed styles with Thinking and verified both animations switch off under reduced motion.
+- No new configuration or deployment. Next T13 — verify motion on physical iOS and Android devices.
+
+### T14 — Session and activity web release
+
+- Owner authorized master push and web deployment. Local HEAD, fetched master and public revision matched 6422a16 before release. Database and queue were healthy. Client-only release with no runtime, schema or configuration changes.
+- Node 26.13.0 and pnpm 12.18.0 passed `pnpm install --frozen-lockfile` (retried with registry access), `pnpm typecheck`, `pnpm lint`, `pnpm test` (269), `DATABASE_URL=postgres://postgres@127.0.0.1:55449/postgres pnpm test:integration` (94, isolated temporary PostgreSQL stopped), `EXPO_OFFLINE=1 pnpm exec playwright test e2e/chat.spec.ts -g 'two tabs share|an agent question|sidebar row menu|a document tool|an authenticated user creates' --workers=2 --fully-parallel --output=/tmp/act-pw` (10, synthetic Chrome desktop and mobile web), and `git diff --check`. Record Actions and public verification in the release report. Next T13 — physical device and live session checks.

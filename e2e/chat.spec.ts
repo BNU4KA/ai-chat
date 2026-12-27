@@ -457,6 +457,7 @@ async function fixture(
     askQuestion(question: Record<string, unknown>) {
       run = { ...run!, status: 'waiting_input' };
       questions = [question];
+      toolCalls = [{ id: question.tool_call_id, name: 'ask_user', status: 'waiting_input', arguments: {} }];
     },
   };
 }
@@ -495,6 +496,39 @@ test('Google sign-in uses PKCE and does not request Gmail or Calendar scopes', a
   expect(url.searchParams.get('scope')).not.toMatch(/gmail|calendar/);
   expect(errors).toEqual([]);
 });
+test('two tabs share one session refresh after simultaneous 401s', async ({ context, page }) => {
+  await seed(context);
+  const tabs = [page, await context.newPage()];
+  const next = { ...session(), access_token: 'fresh', refresh_token: 'rotated' };
+  const expired = new Set<Page>();
+  const recovered = new Set<Page>();
+  let rotations = 0;
+  let release!: () => void;
+  const bothExpired = new Promise<void>((resolve) => { release = resolve; });
+  for (const tab of tabs) {
+    await fixture(tab);
+    await tab.route('**/v1/profile', async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (route.request().headers().authorization === 'Bearer fresh') {
+        recovered.add(tab);
+        return route.fallback();
+      }
+      expired.add(tab);
+      if (expired.size === 2) release();
+      await bothExpired;
+      return route.fulfill({ status: 401, json: {} });
+    });
+    await tab.route('**/v1/auth/refresh', async route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      rotations++;
+      return route.fulfill({ json: { data: next } });
+    });
+  }
+  await Promise.all(tabs.map(tab => tab.goto('/')));
+  await expect.poll(() => recovered.size, { timeout: 15000 }).toBe(2);
+  expect(rotations).toBe(1);
+});
+
 test('an authenticated user creates a chat, chooses a model and receives one persisted answer', async ({
   context,
   page,
@@ -1047,6 +1081,12 @@ test('an agent question shows its options and sends the chosen answer', async ({
   });
   await page.reload();
   await expect(page.getByText('Which format should the report use?')).toBeVisible({ timeout: 15000 });
+  const questionPill = page.getByTestId('tool-activity-pill');
+  await expect(questionPill).toHaveText('Waiting for your answer');
+  await expect(questionPill.locator('svg')).toHaveCount(1);
+  await expect(questionPill.getByTestId('tool-activity-text')).toHaveCount(0);
+  await questionPill.screenshot({ path: `/tmp/question-pill-${test.info().project.name}.png` });
+  await expect(page.getByTestId('reply-activity')).toHaveCount(0);
   await expect(page.getByTestId('agent-question-dock')).toHaveScreenshot('question.png', visualOptions);
   await page.getByRole('radio', { name: 'Detailed' }).click();
   await page.getByRole('button', { name: 'Answer', exact: true }).click();
@@ -3085,7 +3125,10 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
               file_ids: [],
               created_at: time,
             },
-            tool_calls: [{ id: 'tc-1', name: 'read_file', status: 'executing', arguments: {} }],
+            tool_calls: [
+              { id: 'tc-web', name: 'search_web', status: 'succeeded', arguments: {} },
+              { id: 'tc-1', name: 'read_file', status: 'executing', arguments: {} },
+            ],
             approvals: [],
             sources: [],
           },
@@ -3183,7 +3226,25 @@ test('sidebar row menu opens beside the list, tools dialog uses clean rows, and 
   await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
   await expect(page.getByTestId('reply-activity')).toHaveText('Thinking');
   await expect(page.getByTestId('thinking-skeleton-line')).toHaveCount(0);
-  await expect(page.getByTestId('tool-activity-pill')).toBeVisible();
+  const pills = page.getByTestId('tool-activity-pill');
+  await expect(pills).toHaveText(['Web search', 'Reading file…']);
+  await expect(pills.last().locator('svg path')).toHaveAttribute('stroke-width', '1.7');
+  await expect(pills.first().locator('svg')).toHaveCount(2);
+  await expect(pills.first().getByTestId('tool-activity-icon')).toHaveCount(0);
+  const activeText = pills.last().getByTestId('tool-activity-text');
+  const activeIcon = pills.last().getByTestId('tool-activity-icon');
+  await expect(activeText).toHaveCSS('animation-name', 'reply-sweep');
+  await expect(activeIcon).toHaveCSS('animation-name', 'brain-pulse');
+  for (const property of ['color', 'font-size', 'font-weight', 'line-height', 'animation-duration']) {
+    const expected = await page.getByTestId('reply-activity').evaluate(
+      (element, key) => getComputedStyle(element).getPropertyValue(key), property,
+    );
+    await expect(activeText).toHaveCSS(property, expected);
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(activeText).toHaveCSS('animation-name', 'none');
+  await expect(activeIcon).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.screenshot({
     path: `/tmp/ai-chat-activity-label-${info.project.name}.png`,
     animations: 'disabled',

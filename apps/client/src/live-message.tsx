@@ -27,6 +27,7 @@ export interface LiveMessageContentProps {
 
 const selectMessage = (snapshot: Snapshot) => ({
   ...snapshot.assistant_message,
+  waiting: ['waiting_input', 'waiting_approval'].includes(snapshot.run.status),
   writingDocument:
     snapshot.run.status === 'running' &&
     snapshot.tool_calls.some(
@@ -96,7 +97,7 @@ export function LiveMessageContent({
     document = blocks.length ? { ...rawUi, blocks } : undefined;
   }
   const hasBody = !!content || !!document;
-  const thinking = pending && !attachments.length;
+  const thinking = pending && !live?.waiting && !attachments.length;
   if (!hasBody && !attachments.length && !pending) return null;
   const showLabel = thinking && (!hasBody || live?.writingDocument);
   return (

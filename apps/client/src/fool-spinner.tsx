@@ -1,3 +1,5 @@
+import type { ToolName } from '@ai-chat/contracts';
+import { ActivityIcon } from './activity-icon';
 import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -173,14 +175,13 @@ const sparkStyles = StyleSheet.create({
   },
 });
 
-const brainPath =
-  'M12 5a3 3 0 0 0-5.9-.7A4 4 0 0 0 3.5 10a4.5 4.5 0 0 0 .7 7.6A4 4 0 0 0 12 18V5a3 3 0 0 1 5.9-.7 4 4 0 0 1 2.6 5.7 4.5 4.5 0 0 1-.7 7.6A4 4 0 0 1 12 18M6.1 4.3Q6 6.6 8 7M17.9 4.3Q18 6.6 16 7M3.5 10Q5 9 6.5 10M20.5 10Q19 9 17.5 10M4.2 17.6Q4 15 7 15M19.8 17.6Q20 15 17 15M12 9Q12 12 9.5 12.5M12 9Q12 12 14.5 12.5';
-
-export function ActivityLabel({ label }: { label: string }) {
+export function ActivityLabel({ label, tool }: { label: string; tool?: ToolName }) {
   const paused = useMotionPaused();
   const { colors: c } = useTheme();
   const { t } = useLocale();
-  const text = t(label);
+  const text = tool ? label : t(label);
+  const textId = tool ? 'tool-activity-text' : 'reply-activity';
+  const icon = tool ?? (label === 'Thinking' ? 'brain' : undefined);
   const phase = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -199,9 +200,9 @@ export function ActivityLabel({ label }: { label: string }) {
   }, [paused, phase]);
 
   const nativeMotion = Platform.OS !== 'web' && !paused;
-  const brain = label === 'Thinking' && (
+  const symbol = icon && (
     <Animated.View
-      testID="thinking-brain"
+      testID={tool ? 'tool-activity-icon' : 'thinking-brain'}
       aria-hidden
       style={{
         marginLeft: 6,
@@ -223,16 +224,7 @@ export function ActivityLabel({ label }: { label: string }) {
           : undefined,
       }}
     >
-      <Svg width={18} height={18} viewBox="0 0 24 24">
-        <Path
-          d={brainPath}
-          stroke={c.text}
-          strokeWidth={1.7}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-        />
-      </Svg>
+      <ActivityIcon name={icon} color={c.text} />
     </Animated.View>
   );
 
@@ -240,11 +232,12 @@ export function ActivityLabel({ label }: { label: string }) {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start' }}>
         <Text
-          testID="reply-activity"
+          testID={textId}
           accessibilityLiveRegion="polite"
           translate={false}
           style={{
             alignSelf: 'flex-start',
+            flexShrink: 1,
             fontSize: 14,
             lineHeight: 22,
             color: c.muted,
@@ -253,7 +246,7 @@ export function ActivityLabel({ label }: { label: string }) {
         >
           {text}
         </Text>
-        {brain}
+        {symbol}
       </View>
     );
   }
@@ -262,7 +255,7 @@ export function ActivityLabel({ label }: { label: string }) {
   const letters = Array.from(text);
   return (
     <View
-      testID="reply-activity"
+      testID={textId}
       accessible
       accessibilityLabel={text}
       accessibilityLiveRegion="polite"
@@ -292,7 +285,7 @@ export function ActivityLabel({ label }: { label: string }) {
           </Animated.Text>
         );
       })}
-      {brain}
+      {symbol}
     </View>
   );
 }

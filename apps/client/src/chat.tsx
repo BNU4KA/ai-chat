@@ -86,6 +86,7 @@ import { Attachment } from './attachment';
 import { ComposerFrame } from './composer-frame';
 import { GreetingName } from './greeting-name';
 import { ChatThreadSkeleton, FoolSpinner } from './fool-spinner';
+import { ToolActivity } from './tool-activity';
 import { ChatGptIcon } from './chatgpt-icons';
 import { haptic } from './motion';
 import { ReasoningEffortButton } from './reasoning-effort';
@@ -1679,60 +1680,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                       ['pending', 'executing', 'succeeded'].includes(tool.status)) &&
                     (running || tool.status === 'unknown' || tool.status === 'failed'),
                 )
-                .map((tool) => {
-                  const active = tool.status === 'executing' || tool.status === 'pending';
-                  const failed = tool.status === 'failed' || tool.status === 'unknown';
-                  return (
-                    <View
-                      key={tool.id}
-                      testID="tool-activity-pill"
-                      style={{
-                        alignSelf: 'flex-start',
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                        borderRadius: ui.radius.pill,
-                        backgroundColor: c.raised,
-                        borderWidth: 1,
-                        borderColor: failed ? c.danger : c.borderSubtle,
-                      }}
-                    >
-                      {active ? (
-                        <View
-                          testID="chatgpt-thinking-dot"
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: 4,
-                            backgroundColor: c.info,
-                          }}
-                        />
-                      ) : (
-                        <ChatGptIcon
-                          name={failed ? 'close' : 'check'}
-                          size={12}
-                          color={failed ? c.danger : c.muted}
-                        />
-                      )}
-                      <Text
-                        style={{
-                          fontSize: 12.5,
-                          color: failed ? c.danger : c.muted,
-                          fontWeight: '500',
-                        }}
-                      >
-                        {tool.name.replaceAll('_', ' ')} · {tool.status}
-                      </Text>
-                      {tool.status === 'unknown' && (
-                        <Text style={{ fontSize: 12, color: c.danger }}>
-                          Outcome unconfirmed. Check the provider before trying again.
-                        </Text>
-                      )}
-                    </View>
-                  );
-                })}
+                .map((tool) => <ToolActivity key={tool.id} tool={tool} />)}
               {snapshot.data?.approvals.map((approval) => (
                 <ApprovalCard key={approval.id} approval={approval} />
               ))}

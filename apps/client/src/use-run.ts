@@ -22,6 +22,9 @@ export function applyRunEvent(old:Snapshot,event:RunEvent):Snapshot{
  if(event.type==='run.started')value.run.status='running';
  if(event.type==='approval.required'){value.run.status='waiting_approval';value.approvals=[...old.approvals.filter(a=>a.id!==p.id),p as unknown as Approval];}
  if(event.type==='question.required'){value.run.status='waiting_input';value.questions=[...(old.questions??[]).filter(q=>q.id!==p.id),p as unknown as AgentQuestionItem];}
+ if(event.type==='question.required'||event.type==='approval.required'){
+   value.tool_calls=old.tool_calls.map(tool=>tool.id===p.tool_call_id?{...tool,status:value.run.status}:tool);
+ }
  if(event.type==='question.resolved')value.questions=(old.questions??[]).filter(q=>q.id!==p.id);
  if(event.type==='approval.resolved')value.approvals=old.approvals.map(a=>a.id===p.approval_id?{...a,status:String(p.status)}:a);
  if(event.type==='tool.started')value.tool_calls=[...old.tool_calls.filter(t=>t.id!==p.tool_call_id),{id:String(p.tool_call_id),name:String(p.name),status:'executing',arguments:{}}];

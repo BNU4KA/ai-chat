@@ -192,10 +192,12 @@ button, [role="button"], [role="menuitem"], [role="radio"], [role="switch"] {
   animation: chatgpt-dot-pulse 1.2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-testid="tool-activity-icon"],
   [data-testid="thinking-brain"] {
     animation: brain-pulse 1.8s ease-in-out infinite;
   }
   @supports (background-clip: text) {
+    [data-testid="tool-activity-text"],
     [data-testid="reply-activity"] {
       background-image: linear-gradient(105deg, currentColor 38%, var(--activity-ink, currentColor) 50%, currentColor 62%);
       background-size: 300% 100%;
