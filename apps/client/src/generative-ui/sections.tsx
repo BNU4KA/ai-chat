@@ -91,7 +91,7 @@ export function WidgetSections({ label, mode, panels }: SectionsProps) {
               >
                 {explainer ? (
                   <>
-                    <Text style={[styles.label, { color: open ? colors.info : colors.text }]}>
+                    <Text style={[styles.label, { color: open ? colors.infoText : colors.text }]}>
                       {panel.label}
                     </Text>
                     <ChatGptIcon

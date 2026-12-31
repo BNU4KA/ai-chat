@@ -1,25 +1,53 @@
-import {useQuery,type QueryClient} from '@tanstack/react-query';
+import { credentialSchema } from '@ai-chat/contracts';
+import { accountScope } from './account-scope';
+import {useInfiniteQuery,useQuery,type QueryClient} from '@tanstack/react-query';
 import {api,apiEnvelope,json} from './api';
-import type {Profile,Credential,Capabilities,Model} from './types';
+import type {Profile,Capabilities,Model} from './types';
 export const useProfile=(enabled=true)=>useQuery({queryKey:['profile'],queryFn:()=>api<Profile>('/v1/profile'),enabled});
-export const useCredential=()=>useQuery({queryKey:['credential'],queryFn:()=>api<Credential>('/v1/credentials/openrouter')});
+export const useCredential = () => useQuery({
+  queryKey: ['credential'],
+  queryFn: async ({ signal }) => {
+    const result = credentialSchema.safeParse(await api<unknown>('/v1/credentials/openrouter', { signal }));
+    if (!result.success) throw new Error('Could not check the OpenRouter key.');
+    return result.data;
+  },
+});
 
-export async function saveProfilePreferences(
+// A profile has one version across all settings. Serialize writes per account
+// cache and replace queued changes to the same preference with the newest one.
+type Preference = 'theme' | 'timezone' | 'locale' | 'generative_ui';
+type ProfileQueue = { tail: Promise<void>; latest: Map<string, symbol> };
+const preferenceQueues = new WeakMap<QueryClient, ProfileQueue>();
+
+export function saveProfilePreferences(
   cache: QueryClient,
   before: Profile,
-  patch: Partial<Pick<Profile, 'theme' | 'timezone' | 'locale' | 'generative_ui'>>,
+  patch: Partial<Pick<Profile, Preference>>,
 ) {
-  try {
-    const updated = await api<Profile>('/v1/profile', json('PATCH', patch, before.version));
-    return cache.setQueryData<Profile>(['profile'], (current) =>
-      current?.id === before.id && updated.id === before.id && current.version <= updated.version
-        ? updated
-        : current,
+  const { signal, owner } = accountScope();
+  const field = Object.keys(patch).sort().join(',');
+  const queue = preferenceQueues.get(cache) ?? { tail: Promise.resolve(), latest: new Map<string, symbol>() };
+  preferenceQueues.set(cache, queue);
+  const intent = Symbol();
+  queue.latest.set(field, intent);
+  const save = queue.tail.then(async () => {
+    signal.throwIfAborted();
+    if (queue.latest.get(field) !== intent) return;
+    const current = cache.getQueryData<Profile>(['profile']);
+    if (!current || current.id !== before.id || current.id !== owner)
+      throw new Error('Account changed. Please try again.');
+    const updated = await api<Profile>('/v1/profile', json('PATCH', patch, current.version));
+    signal.throwIfAborted();
+    const result = cache.setQueryData<Profile>(['profile'], (value) =>
+      value?.id === owner && updated.id === owner && value.version <= updated.version ? updated : value,
     );
-  } catch (error) {
-    void cache.invalidateQueries({ queryKey: ['profile'] });
-    throw error;
-  }
+    return queue.latest.get(field) === intent ? result : undefined;
+  });
+  // Expose the failure immediately. Subsequent writes wait for the refreshed version.
+  queue.tail = save.then(() => undefined, async () => {
+    if (!signal.aborted) await cache.invalidateQueries({ queryKey: ['profile'] });
+  });
+  return save;
 }
 
 export type AdminKey = {
@@ -45,18 +73,6 @@ export type AdminUser = {
   conversations_count: number;
   total_cost_usd: string;
 };
-async function collect<T>(path: string): Promise<T[]> {
-  const items: T[] = [];
-  let cursor: string | null = null;
-  do {
-    const page: { data: T[]; next_cursor?: string | null } = await apiEnvelope<T[]>(
-      path + (path.includes('?') ? '&' : '?') + (cursor ? `cursor=${encodeURIComponent(cursor)}&` : '') + 'limit=50',
-    );
-    items.push(...page.data);
-    cursor = page.next_cursor ?? null;
-  } while (cursor && items.length < 500);
-  return items;
-}
 export const useAdminKeys = (enabled: boolean) =>
   useQuery({
     queryKey: ['admin-keys'],
@@ -64,9 +80,17 @@ export const useAdminKeys = (enabled: boolean) =>
     enabled,
   });
 export const useAdminUsers = (query: string, enabled: boolean) =>
-  useQuery({
-    queryKey: ['admin-users', query],
-    queryFn: () => collect<AdminUser>(`/v1/admin/users?query=${encodeURIComponent(query)}`),
+  useInfiniteQuery({
+    // Detach the old observer as soon as the search box changes, before debounce settles.
+    queryKey: ['admin-users', enabled ? query : null],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      apiEnvelope<AdminUser[]>(
+        `/v1/admin/users?query=${encodeURIComponent(query)}&limit=50` +
+          (pageParam ? '&cursor=' + encodeURIComponent(pageParam) : ''),
+        { signal },
+      ),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled,
   });
 export const createAdminKey = (label: string, apiKey: string) =>

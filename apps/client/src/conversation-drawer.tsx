@@ -1,15 +1,17 @@
-import { memo, startTransition, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { memo, startTransition, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { BackHandler, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Pressable } from './locale-ui';
+import { useLocale } from './locale';
+import { useMotionPaused } from './motion';
+import { ownsKeyboard, usePanelFocus } from './overlay-focus';
 
 export interface ConversationDrawerProps {
   open: boolean;
@@ -32,13 +34,17 @@ const DrawerContents = memo(
 export function ConversationDrawer({ open, onOpenChange, children }: ConversationDrawerProps) {
   const { width } = useWindowDimensions();
   const panelWidth = Math.min(300, width - 48);
-  const reduced = useReducedMotion();
+  const reduced = useMotionPaused();
   const duration = reduced ? 0 : DURATION;
   const progress = useSharedValue(open ? 1 : 0);
   const start = useSharedValue(0);
   const [mounted, setMounted] = useState(open);
   const [prepared, setPrepared] = useState(false);
   const background = useDeferredValue(children);
+  const { t } = useLocale();
+  const root = useRef<ComponentRef<typeof View>>(null);
+  const panel = useRef<ComponentRef<typeof View>>(null);
+  usePanelFocus(panel, open);
 
   useEffect(() => {
     // Pre-render the first page after initial navigation, outside the tap handler.
@@ -46,20 +52,58 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
     return () => clearTimeout(timer);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!duration) {
+      progress.value = open ? 1 : 0;
+      setMounted(open);
+      return;
+    }
     if (open) setMounted(true);
     progress.value = withTiming(open ? 1 : 0, { duration, easing: EASING }, (finished) => {
       if (finished && !open) scheduleOnRN(setMounted, false);
     });
   }, [open, duration, progress]);
 
-  useEffect(() => {
-    if (!open || Platform.OS !== 'web') return;
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') {
+      if (!open) return;
+      const back = BackHandler.addEventListener('hardwareBackPress', () => {
+        onOpenChange(false);
+        return true;
+      });
+      return () => back.remove();
+    }
+    const layer = root.current as unknown as HTMLElement;
+    const content = panel.current as unknown as HTMLElement;
+    // Keep a pre-rendered or exiting list out of the tab order. The separate
+    // swipe target must still accept gestures while the drawer is closed.
+    content.inert = !open;
+    if (!open || !layer.parentElement) return;
+    const opener = layer.parentElement.querySelector<HTMLElement>('[data-testid="history-trigger"]');
+    const previous = document.activeElement;
+    const restore = previous instanceof HTMLElement && previous !== document.body ? previous : opener;
+    const behind = Array.from(layer.parentElement.children).filter(
+      (item): item is HTMLElement => item !== layer && item instanceof HTMLElement && !item.inert,
+    );
+    for (const item of behind) item.inert = true;
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) onOpenChange(false);
+      if (event.key !== 'Escape' || event.defaultPrevented || !ownsKeyboard(content)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenChange(false);
     };
     document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('keydown', key);
+      for (const item of behind) item.inert = false;
+      // React restores the previously focused element during the mutation
+      // phase. Wait until the exiting panel is inert before returning focus.
+      queueMicrotask(() => {
+        if (layer.isConnected && !content.inert) return;
+        if (restore?.isConnected && (layer.contains(document.activeElement) || document.activeElement === document.body))
+          restore.focus({ preventScroll: true });
+      });
+    };
   }, [open, onOpenChange]);
 
   const panConfig = useMemo(() => ({
@@ -102,7 +146,7 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
   }));
 
   return (
-    <View pointerEvents="box-none" style={styles.root} collapsable={false}>
+    <View ref={root} pointerEvents="box-none" style={styles.root} collapsable={false}>
       {!open && (
         <GestureDetector gesture={edgePan}>
           <View testID="sidebar-edge-swipe" style={styles.edge} />
@@ -111,6 +155,8 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
       <Animated.View pointerEvents={open ? 'auto' : 'none'} style={[styles.backdrop, !shown && styles.hidden, backdropStyle]}>
         <Pressable
           testID="drawer-backdrop"
+          tabIndex={-1}
+          disabled={!open}
           accessibilityRole="button"
           accessibilityLabel="Dismiss conversation history"
           onPress={() => onOpenChange(false)}
@@ -119,10 +165,15 @@ export function ConversationDrawer({ open, onOpenChange, children }: Conversatio
       </Animated.View>
       <GestureDetector gesture={panelPan}>
         <Animated.View
+          ref={panel}
           testID="drawer-panel"
+          role="dialog"
+          aria-modal={open}
+          accessibilityLabel={t('Conversation history')}
+          onAccessibilityEscape={() => onOpenChange(false)}
           accessibilityViewIsModal={open}
-          accessibilityElementsHidden={!shown}
-          importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+          accessibilityElementsHidden={!open}
+          importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
           style={[styles.panel, { width: panelWidth }, !shown && styles.hidden, panelStyle]}
         >
           {(shown || prepared) && (

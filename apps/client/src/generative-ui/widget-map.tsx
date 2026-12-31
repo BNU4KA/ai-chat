@@ -7,27 +7,13 @@ import { useLocale } from '../locale';
 import { useTheme } from '../theme';
 import { WidgetCard } from './card';
 import { previousRoute } from './map-routes';
+import { MapLegend, mapEntries, mapHeight } from './map-frame';
 import atlas from './atlas.json';
 
 type Spec = Extract<UiWidget, { type: 'map' }>['props'];
 const shapes: Record<string, { bounds: number[]; path: string }> = atlas;
 const countries = Object.keys(shapes).filter((code) => !code.includes('-'));
 const provinces = Object.keys(shapes).filter((code) => code.startsWith('UA-'));
-const palette = [
-  '#329c90',
-  '#5689dc',
-  '#e59749',
-  '#a681ce',
-  '#dc7587',
-  '#96ad49',
-  '#50afce',
-  '#bf885b',
-  '#d2bb49',
-  '#8182c6',
-  '#c464af',
-  '#67ac74',
-];
-
 function fit(bounds: number[][], width: number, height: number) {
   const x1 = Math.min(...bounds.map((b) => b[0]!));
   const y1 = Math.min(...bounds.map((b) => b[1]!));
@@ -40,30 +26,30 @@ function fit(bounds: number[][], width: number, height: number) {
   };
 }
 
-export function WidgetMap({ spec, priorText = '' }: { spec: Spec; priorText?: string }) {
+export function WidgetMap({
+  spec,
+  priorText = '',
+  initialWidth = 300,
+}: {
+  spec: Spec;
+  priorText?: string;
+  initialWidth?: number;
+}) {
   const { colors: c, isDark } = useTheme();
   const { t } = useLocale();
-  const [width, setWidth] = useState(300);
-  const height = Math.min(380, Math.max(250, width * 0.62));
+  const [width, setWidth] = useState(initialWidth);
+  const height = mapHeight(width);
   const [selected, select] = useState<number>();
   const [view, setView] = useState<ReturnType<typeof fit>>();
   const entries = useMemo(
-    () => [
-      ...spec.regions.map(({ label, code }, i) => ({
-        label,
-        code,
-        bounds: shapes[code]!.bounds,
-        color: palette[i]!,
-        pin: 0,
-      })),
-      ...spec.markers.map(({ label, lon, lat }, i) => {
-        const x = lon * 100;
-        const y = (-Math.asinh(Math.tan((lat * Math.PI) / 180)) * 18000) / Math.PI;
-        const name = label.replace(new RegExp(`^${i + 1}[.)]\\s+`), '') || label;
-        return { label: name, code: '', bounds: [x, y, x, y], color: c.text, pin: i + 1 };
+    () =>
+      mapEntries(spec).map((entry) => {
+        if ('code' in entry) return { ...entry, bounds: shapes[entry.code]!.bounds };
+        const x = entry.lon * 100;
+        const y = (-Math.asinh(Math.tan((entry.lat * Math.PI) / 180)) * 18000) / Math.PI;
+        return { ...entry, bounds: [x, y, x, y] };
       }),
-    ],
-    [spec, c.text],
+    [spec],
   );
   const routes = useMemo(() => {
     const pins = entries.filter((entry) => entry.pin);
@@ -294,48 +280,7 @@ export function WidgetMap({ spec, priorText = '' }: { spec: Spec; priorText?: st
           </Pressable>
         ))}
       </View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {entries.map(({ label, color, pin }, i) => (
-          <Pressable
-            key={i}
-            accessibilityRole="button"
-            accessibilityState={{ selected: selected === i }}
-            aria-pressed={selected === i}
-            onPress={() => focus(i)}
-            style={{
-              flexDirection: 'row',
-              maxWidth: '100%',
-              alignItems: 'center',
-              gap: 8,
-              paddingHorizontal: 10,
-              paddingVertical: 8,
-              minHeight: 40,
-              borderRadius: 14,
-              backgroundColor: selected === i ? c.selected : c.raised,
-            }}
-          >
-            {pin ? (
-              <Text
-                style={{
-                  color: c.accentText,
-                  backgroundColor: c.text,
-                  width: 21,
-                  lineHeight: 21,
-                  textAlign: 'center',
-                  borderRadius: 11,
-                  overflow: 'hidden',
-                  fontSize: 12,
-                }}
-              >
-                {pin}
-              </Text>
-            ) : (
-              <View style={{ width: 13, height: 13, borderRadius: 4, backgroundColor: color }} />
-            )}
-            <Text style={{ color: c.text, fontSize: 14, flexShrink: 1 }}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <MapLegend entries={entries} selected={selected} focus={focus} />
     </WidgetCard>
   );
 }

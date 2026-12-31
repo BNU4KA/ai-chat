@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
+import { accountScope } from './account-scope';
 import { api } from './api';
 import type { FileRecord } from './types';
 import type { ComposerDraft } from './use-chat-drafts';
@@ -18,12 +19,15 @@ export function useChatAttachments(
   const { navigation, activeId, id, ensureChat } = nav;
   const { owner, draftSlot, selectedFiles, setSelectedFiles, localFiles, setLocalFiles } = composer;
   const cache = useQueryClient();
+  const [{ signal }] = useState(accountScope);
   const [uploading, setUploading] = useState(false);
   async function waitFilesReady(chatId: string, fileIds: string[]) {
+    signal.throwIfAborted();
     if (!fileIds.length) return;
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       const fresh = await api<FileRecord[]>(`/v1/conversations/${chatId}/files`);
+      signal.throwIfAborted();
       cache.setQueryData(['files', chatId], fresh);
       const failed = fileIds.find(
         (fileId) => fresh.find((file) => file.id === fileId)?.status === 'failed',
@@ -35,13 +39,24 @@ export function useChatAttachments(
         )
       )
         return;
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, 800);
+        function done() {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', done);
+          resolve();
+        }
+        signal.addEventListener('abort', done, { once: true });
+      });
+      signal.throwIfAborted();
     }
     throw new Error('Wait until every attachment is ready');
   }
 
   async function upload(picked?: File, source: 'file' | 'camera' | 'library' = 'file') {
+    if (signal.aborted) return;
     const epoch = navigation.current;
+    const active = () => !signal.aborted && epoch === navigation.current;
     setUploading(true);
     setError(null);
     try {
@@ -52,12 +67,12 @@ export function useChatAttachments(
           : source === 'library'
             ? await pickFromLibrary()
             : await pickFile();
-      if (!chosen || epoch !== navigation.current) return;
+      if (!chosen || !active()) return;
       if (selectedFiles.length + localFiles.length >= 5) return;
       const chatId = await ensureChat();
-      if (epoch !== navigation.current) return;
-      const file = await uploadPicked(chosen, chatId);
-      if (epoch !== navigation.current) return;
+      if (!active()) return;
+      const file = await uploadPicked(chosen, chatId, signal);
+      if (!active()) return;
       setSelectedFiles((old) => [...old, file.id]);
       cache.setQueryData(['files', chatId], (old: FileRecord[] | undefined) => [
         file,
@@ -65,7 +80,7 @@ export function useChatAttachments(
       ]);
       await cache.invalidateQueries({ queryKey: ['files', chatId] });
       if (
-        epoch === navigation.current &&
+        active() &&
         !activeId &&
         Platform.OS === 'web' &&
         typeof window !== 'undefined'
@@ -73,9 +88,9 @@ export function useChatAttachments(
         window.history.replaceState(null, '', `/chat/${chatId}`);
       }
     } catch (e) {
-      if (epoch === navigation.current) setError(e);
+      if (active()) setError(e);
     } finally {
-      setUploading(false);
+      if (!signal.aborted) setUploading(false);
     }
   }
 
@@ -103,16 +118,17 @@ export function useChatAttachments(
         const epoch = navigation.current;
         let left = 5 - selectedFiles.length - localFiles.length;
         for (const file of files) {
-          if (left <= 0 || epoch !== navigation.current) break;
+          if (signal.aborted || left <= 0 || epoch !== navigation.current) break;
           await uploadRef.current(file);
           left -= 1;
         }
       })();
     },
-    [localFiles.length, selectedFiles.length],
+    [localFiles.length, selectedFiles.length, signal],
   );
   const removeAttachment = useCallback(
     (key: string) => {
+      if (signal.aborted) return;
       setSelectedFiles((previous) => previous.filter((fileId) => fileId !== key));
       setLocalFiles((previous) => previous.filter((file) => file.key !== key));
       if (!owner) return;
@@ -125,7 +141,7 @@ export function useChatAttachments(
           });
       }
     },
-    [id, owner],
+    [id, owner, signal],
   );
 
   return {

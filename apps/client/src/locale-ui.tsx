@@ -1,5 +1,6 @@
-import { forwardRef, type ComponentRef, type ReactNode } from 'react';
+import { forwardRef, type ComponentRef, type KeyboardEvent, type ReactNode } from 'react';
 import {
+  Platform,
   Pressable as NativePressable,
   TextInput as NativeInput,
   type TextProps,
@@ -26,11 +27,23 @@ export function Text({
     </NativeText>
   );
 }
+// React Native Web handles Enter on all pressables, but Space only on buttons.
+function activateChoice(nativeEvent: unknown) {
+  const event = nativeEvent as KeyboardEvent<HTMLElement>;
+  if (event.key !== ' ' || event.target !== event.currentTarget) return;
+  event.preventDefault();
+  if (!event.repeat) event.currentTarget.click();
+}
+
 export const Pressable = forwardRef<ComponentRef<typeof NativePressable>, PressableProps>(
   function LocalizedPressable(props, ref) {
     const { t } = useLocale();
+    const choice = Platform.OS === 'web' && !props.disabled &&
+      (props.accessibilityRole === 'radio' || props.accessibilityRole === 'checkbox' ||
+        props.accessibilityRole === 'switch');
     return (
       <NativePressable
+        {...(choice ? { onKeyDown: activateChoice } : {})}
         {...props}
         ref={ref}
         accessibilityLabel={props.accessibilityLabel ? t(props.accessibilityLabel) : undefined}

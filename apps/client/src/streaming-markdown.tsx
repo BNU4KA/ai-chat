@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Markdown } from './markdown';
 import { useMotionPaused } from './motion';
-import { revealFrame } from './smooth-text';
+import { revealFrame, revealInterval } from './smooth-text';
 
 interface StreamingMarkdownProps {
   text: string;
@@ -16,9 +16,9 @@ export function StreamingMarkdown({
   revealImmediately = false,
   onCitation,
 }: StreamingMarkdownProps) {
-  const motionPaused = useMotionPaused();
-  const reduced = motionPaused || revealImmediately;
-  const [shown, setShown] = useState(streaming && !reduced ? 0 : text.length);
+  const [shown, setShown] = useState(streaming ? 0 : text.length);
+  const motionPaused = useMotionPaused(streaming || shown < text.length);
+  const reduced = motionPaused || revealImmediately || (!streaming && text.length > 2000);
 
   const target = useRef({ text, streaming });
   const queued = !reduced && shown < text.length;
@@ -34,7 +34,7 @@ export function StreamingMarkdown({
     let frame = requestAnimationFrame(tick);
     function tick(now: number) {
       const elapsed = now - last;
-      if (elapsed >= 14) {
+      if (elapsed >= revealInterval(target.current.text.length)) {
         const next = target.current;
         setShown((cur) => revealFrame(cur, next.text, elapsed, next.streaming));
         last = now;
@@ -46,6 +46,10 @@ export function StreamingMarkdown({
 
   const active = !reduced && (streaming || shown < text.length);
   return (
-    <Markdown text={active ? text.slice(0, shown) : text} streaming={active} onCitation={onCitation} />
+    <Markdown
+      text={active ? text.slice(0, shown) : text}
+      streaming={active}
+      onCitation={onCitation}
+    />
   );
 }

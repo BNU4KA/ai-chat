@@ -1,3 +1,4 @@
+import { accountScope } from './account-scope';
 import { reportConnection } from './connection';
 import { fetch as streamingFetch } from 'expo/fetch';
 import { supabase } from './supabase';
@@ -17,24 +18,32 @@ export async function authorizedFetch(
   init: RequestInit = {},
   retryOwner?: string,
 ): Promise<Response> {
+  const scope = accountScope();
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new ApiError(401, 'UNAUTHENTICATED', 'Sign in to continue');
   const owner = data.session.user.id;
   const changed = () => new ApiError(401, 'SESSION_CHANGED', 'Account changed. Please try again.');
-  if (retryOwner && retryOwner !== owner) throw changed();
+  if (scope.signal.aborted || scope.owner !== owner || (retryOwner && retryOwner !== owner))
+    throw changed();
   const headers = new Headers(init.headers);
   headers.set('authorization', `Bearer ${data.session.access_token}`);
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const response = await streamingFetch(`${apiUrl}${path}`, { ...init, headers }).catch(
+  const signal =
+    init.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([init.signal, scope.signal])
+      : (init.signal ?? scope.signal);
+  const response = await streamingFetch(`${apiUrl}${path}`, { ...init, headers, signal }).catch(
     (error: unknown) => {
-      if (!init.signal?.aborted && error instanceof TypeError) reportConnection(true);
+      if (!scope.signal.aborted && !signal.aborted && error instanceof TypeError)
+        reportConnection(true);
       throw error;
     },
   );
+  if (scope.signal.aborted) throw changed();
   reportConnection(false);
   if (response.status === 401) {
     const current = (await supabase.auth.getSession()).data.session;
-    if (current?.user.id !== owner) throw changed();
+    if (scope.signal.aborted || current?.user.id !== owner) throw changed();
     if (!retryOwner) {
       if (current.access_token !== data.session.access_token)
         return authorizedFetch(path, init, owner);
@@ -43,7 +52,7 @@ export async function authorizedFetch(
         if (refreshed.error instanceof TypeError) reportConnection(true);
         throw refreshed.error;
       }
-      if (refreshed.data.session?.user.id !== owner) throw changed();
+      if (scope.signal.aborted || refreshed.data.session?.user.id !== owner) throw changed();
       return authorizedFetch(path, init, owner);
     }
   }
@@ -66,9 +75,13 @@ export async function apiEnvelope<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<{ data: T; next_cursor?: string | null }> {
+  const { signal } = accountScope();
   const response = await authorizedFetch(path, init);
   if (response.status === 204) return { data: undefined as T };
-  return response.json();
+  const result = await response.json();
+  if (signal.aborted)
+    throw new ApiError(401, 'SESSION_CHANGED', 'Account changed. Please try again.');
+  return result;
 }
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await apiEnvelope<T>(path, init)).data;

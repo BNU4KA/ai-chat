@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { useMotionPaused } from './motion';
 import Svg, { Path } from 'react-native-svg';
 import * as SplashScreen from 'expo-splash-screen';
 
@@ -12,10 +12,12 @@ export function LaunchSplash({ ready }: { ready: boolean }) {
 }
 
 function NativeSplash({ ready }: { ready: boolean }) {
-  const reduced = useReducedMotion();
+  const reduced = useMotionPaused();
   const [expired, setExpired] = useState(false);
   useEffect(() => {
     SplashScreen.setOptions({ fade: !reduced, duration: reduced ? 0 : 160 });
+  }, [reduced]);
+  useEffect(() => {
     if (ready) {
       SplashScreen.hide();
       return;
@@ -25,7 +27,7 @@ function NativeSplash({ ready }: { ready: boolean }) {
       setExpired(true);
     }, 3000);
     return () => clearTimeout(timer);
-  }, [ready, reduced]);
+  }, [ready]);
   // Tell the Android activity when the ready tree has actually mounted.
   return Platform.OS === 'android' && (ready || expired) ? (
     <View nativeID="launch-content-ready" pointerEvents="none" style={StyleSheet.absoluteFill} />
@@ -56,7 +58,7 @@ function Star({ phase, small = false }: { phase: Animated.Value; small?: boolean
 }
 
 function LegacySplash({ ready }: { ready: boolean }) {
-  const reduced = useReducedMotion();
+  const reduced = useMotionPaused();
   const [phase] = useState(() => new Animated.Value(0));
   const [opacity] = useState(() => new Animated.Value(1));
   const [laidOut, setLaidOut] = useState(false);

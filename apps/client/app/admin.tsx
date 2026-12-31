@@ -1,5 +1,6 @@
 import { ModalPanel } from '../src/modal-panel';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ScrollView,
   StyleSheet,
@@ -268,20 +269,39 @@ export default function AdminScreen() {
   const [apiKey, setApiKey] = useState('');
   const [keyOpen, setKeyOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const term = search.trim();
+  useEffect(() => {
+    if (term === query) return;
+    const timer = setTimeout(() => setQuery(term), 200);
+    return () => clearTimeout(timer);
+  }, [term, query]);
   const [action, setAction] = useState<string | null>(null);
   const busy = action !== null;
   const [error, setError] = useState<unknown>(null);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [confirmUser, setConfirmUser] = useState<string | null>(null);
-  const [assignUser, setAssignUser] = useState<AdminUser | null>(null);
+  const [assignUserId, setAssignUserId] = useState<string | null>(null);
   const [draftKeyId, setDraftKeyId] = useState<string | null>(null);
   const [draftPriority, setDraftPriority] = useState<KeyPriority>('personal');
   const keys = useAdminKeys(admin);
-  const users = useAdminUsers(search.trim(), admin && tab === 'users');
+  const cache = useQueryClient();
+  const users = useAdminUsers(query, admin && tab === 'users' && term === query);
+  const rows = useMemo(() => {
+    const byId = new Map<string, AdminUser>();
+    for (const page of users.data?.pages ?? []) {
+      for (const user of page.data) byId.set(user.id, user);
+    }
+    return [...byId.values()];
+  }, [users.data]);
+  const assignUser = assignUserId ? rows.find((user) => user.id === assignUserId) : undefined;
 
   const refresh = useCallback(async () => {
-    await Promise.all([keys.refetch(), users.refetch()]);
-  }, [keys, users]);
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ['admin-keys'] }),
+      cache.invalidateQueries({ queryKey: ['admin-users'] }),
+    ]);
+  }, [cache]);
 
   const openKeyDialog = useCallback(() => {
     setLabel('');
@@ -324,7 +344,7 @@ export default function AdminScreen() {
   );
 
   const openAssign = useCallback((user: AdminUser) => {
-    setAssignUser(user);
+    setAssignUserId(user.id);
     setDraftKeyId(user.managed_key?.id ?? null);
     setDraftPriority(user.key_priority);
     setError(null);
@@ -336,14 +356,14 @@ export default function AdminScreen() {
     setError(null);
     try {
       await assignAdminKey(assignUser.id, draftKeyId, draftPriority);
-      setAssignUser(null);
-      await users.refetch();
+      setAssignUserId(null);
+      await refresh();
     } catch (caught) {
       setError(caught);
     } finally {
       setAction(null);
     }
-  }, [assignUser, draftKeyId, draftPriority, users]);
+  }, [assignUser, draftKeyId, draftPriority, refresh]);
 
   const removeUser = useCallback(
     async (id: string) => {
@@ -352,20 +372,24 @@ export default function AdminScreen() {
       try {
         await deleteAdminUser(id);
         setConfirmUser(null);
-        await users.refetch();
+        await refresh();
       } catch (caught) {
         setError(caught);
       } finally {
         setAction(null);
       }
     },
-    [users],
+    [refresh],
   );
 
-  const showKeys = useCallback(() => setTab('keys'), []);
+  const showKeys = useCallback(() => {
+    setConfirmUser(null);
+    setAssignUserId(null);
+    setTab('keys');
+  }, []);
   const showUsers = useCallback(() => setTab('users'), []);
   const closeKeyDialog = useCallback(() => setKeyOpen(false), []);
-  const closeAssign = useCallback(() => setAssignUser(null), []);
+  const closeAssign = useCallback(() => setAssignUserId(null), []);
   const choosePersonal = useCallback(() => setDraftPriority('personal'), []);
   const chooseServer = useCallback(() => setDraftPriority('server'), []);
   const chooseNoKey = useCallback(() => setDraftKeyId(null), []);
@@ -387,7 +411,7 @@ export default function AdminScreen() {
 
   return (
     <Page title="Admin Panel" wide>
-      <View style={[styles.shell, !wide && { flexDirection: 'column', gap: 12 }]}>
+      <View style={[styles.shell, !wide && { flexDirection: 'column', alignItems: 'stretch', gap: 12 }]}>
         <View style={[styles.navShift, !wide && { paddingTop: 0 }]}>
         <View
           style={[
@@ -411,7 +435,7 @@ export default function AdminScreen() {
           />
         </View>
         </View>
-        <View style={styles.main}>
+        <View style={[styles.main, !wide && { width: '100%', flex: 0 }]}>
       <ErrorNotice error={error ?? (tab === 'keys' ? keys.error : users.error)} />
       {tab === 'keys' ? (
         <View style={styles.stack}>
@@ -459,11 +483,16 @@ export default function AdminScreen() {
             accessibilityLabel="Search by name or email"
             placeholder="Search by name or email"
             value={search}
-            onChangeText={setSearch}
+            onChangeText={(value) => {
+              setConfirmUser(null);
+              setAssignUserId(null);
+              setError(null);
+              setSearch(value);
+            }}
             autoCapitalize="none"
             autoCorrect={false}
           />
-          {wide ? (
+          {users.isPending ? <Copy muted>Loading…</Copy> : wide ? (
           <ScrollView horizontal style={styles.scroller}>
             <View style={styles.tableUsers}>
               <View style={styles.head}>
@@ -492,7 +521,7 @@ export default function AdminScreen() {
                   {''}
                 </Cell>
               </View>
-              {(users.data ?? []).map((user) => (
+              {rows.map((user) => (
                 <UserRow
                   key={user.id}
                   user={user}
@@ -510,7 +539,7 @@ export default function AdminScreen() {
           </ScrollView>
           ) : (
             <View style={styles.stack}>
-              {(users.data ?? []).map((user) => (
+              {rows.map((user) => (
                 <UserRow
                   key={user.id}
                   card
@@ -527,7 +556,20 @@ export default function AdminScreen() {
               ))}
             </View>
           )}
-          {users.data?.length === 0 && <Copy>No users match this search.</Copy>}
+          {users.isSuccess && !rows.length && <Copy>No users match this search.</Copy>}
+          {(users.hasNextPage || users.isError) && (
+            <Button
+              secondary
+              disabled={busy || users.isFetching}
+              onPress={() => {
+                if (users.hasNextPage && (!users.isError || users.isFetchNextPageError))
+                  void users.fetchNextPage({ cancelRefetch: false });
+                else void users.refetch();
+              }}
+            >
+              {users.isFetching ? 'Loading…' : users.isError ? 'Try again' : 'Show more'}
+            </Button>
+          )}
         </View>
       )}
         </View>
@@ -791,7 +833,7 @@ interface UserRowProps {
   onDelete: (id: string) => void;
 }
 
-function UserRow({
+const UserRow = memo(function UserRow({
   user,
   self,
   busy,
@@ -824,7 +866,7 @@ function UserRow({
   );
   if (card) {
     return (
-      <View style={styles.card}>
+      <View testID="admin-user" style={styles.card}>
         <Text style={styles.cellText} translate={false} numberOfLines={1}>
           {name}
         </Text>
@@ -875,7 +917,7 @@ function UserRow({
     );
   }
   return (
-    <View style={styles.line}>
+    <View testID="admin-user" style={styles.line}>
       <View style={[styles.cell, styles.colUser]}>
         <Text style={styles.cellText} translate={false} numberOfLines={1}>
           {name}
@@ -912,4 +954,4 @@ function UserRow({
       </View>
     </View>
   );
-}
+});

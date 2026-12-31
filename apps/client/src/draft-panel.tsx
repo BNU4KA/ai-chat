@@ -10,15 +10,17 @@ import {
   useRef,
   useState,
   type RefObject,
+  type ReactNode,
   type ComponentRef,
 } from 'react';
-import { PanResponder, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { PanResponder, Platform, StyleSheet, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { DOCUMENT_FORMATS, documentPlainText, type DocumentBlock } from '@ai-chat/contracts';
+import { accountScope } from './account-scope';
 import { api, ApiError, json } from './api';
-import DraftDocument from './draft-editor';
+import { DraftDocument, type DraftCursor } from './deferred-features';
 import { useLocale } from './locale';
 import { Pressable, Text } from './locale-ui';
 import { useTheme } from './theme';
@@ -27,17 +29,16 @@ import { Button, Copy, ErrorNotice } from './ui';
 import { DraftControl, DraftIcon } from './draft-controls';
 import { draftHistory } from './draft-history';
 
-export const DRAFT_PANEL_WIDTH = 440;
-const DRAFT_PANEL_MIN_WIDTH = 360;
+const CHAT_MIN_WIDTH = 380;
+const DRAFT_PANEL_MIN_WIDTH = 400;
 const DRAFT_PANEL_MAX_WIDTH = 900;
 // Height of the chat header; the panel starts below it so the header never covers its controls.
 const HEADER_OFFSET = 52;
 
-export function clampDraftPanelWidth(width: number, windowWidth: number) {
-  const max = Math.max(
-    DRAFT_PANEL_MIN_WIDTH,
-    Math.min(DRAFT_PANEL_MAX_WIDTH, Math.round(windowWidth * 0.7)),
-  );
+export function clampDraftPanelWidth(width: number, availableWidth: number) {
+  const max = Math.min(DRAFT_PANEL_MAX_WIDTH, Math.floor(availableWidth - CHAT_MIN_WIDTH));
+  // An overlay occupies no space in the chat column.
+  if (max < DRAFT_PANEL_MIN_WIDTH) return 0;
   return Math.min(max, Math.max(DRAFT_PANEL_MIN_WIDTH, Math.round(width)));
 }
 
@@ -51,7 +52,7 @@ const statusText: Record<SaveState, string> = {
   created: 'File created',
 };
 
-export type DraftPosition = { id: string; head: number; top: number };
+export type DraftPosition = DraftCursor & { id: string };
 
 export function DraftPanel({
   position,
@@ -67,8 +68,8 @@ export function DraftPanel({
   onClose: () => void;
 }) {
   const { colors: c } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
-  const wide = windowWidth >= ui.desktop;
+  const [leaving, setLeaving] = useState(false);
+  const wide = width > 0 && !leaving;
   const inset = useSafeAreaInsets();
   const topOffset = HEADER_OFFSET + (inset.top || 0);
   const query = useQuery({
@@ -76,9 +77,26 @@ export function DraftPanel({
     queryFn: () => api<DocumentDraft>(`/v1/document-drafts/${draftId}`),
   });
   const [resizing, setResizing] = useState(false);
-  const latest = useRef({ width, windowWidth, onWidthChange });
-  latest.current = { width, windowWidth, onWidthChange };
+  const latest = useRef({ width, onWidthChange });
+  latest.current = { width, onWidthChange };
   const dragStart = useRef(width);
+  const nextWidth = useRef(width);
+  const frame = useRef<number | null>(null);
+  const resize = useCallback((dx: number) => {
+    nextWidth.current = dragStart.current - dx;
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      latest.current.onWidthChange(nextWidth.current);
+    });
+  }, []);
+  useLayoutEffect(() => {
+    if (!wide) setResizing(false);
+    return () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [wide]);
   const handleRef = useRef<ComponentRef<typeof View>>(null);
   const resizer = useMemo(
     () =>
@@ -91,14 +109,11 @@ export function DraftPanel({
           dragStart.current = latest.current.width;
           setResizing(true);
         },
-        onPanResponderMove: (_, gesture) => {
-          const { windowWidth: screen, onWidthChange: change } = latest.current;
-          change(clampDraftPanelWidth(dragStart.current - gesture.dx, screen));
-        },
+        onPanResponderMove: (_, gesture) => resize(gesture.dx),
         onPanResponderRelease: () => setResizing(false),
         onPanResponderTerminate: () => setResizing(false),
       }),
-    [],
+    [resize],
   );
   useEffect(() => {
     if (Platform.OS !== 'web' || !wide) return;
@@ -107,7 +122,7 @@ export function DraftPanel({
     let alive = true;
     let stop: (() => void) | null = null;
     const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || stop) return;
       event.preventDefault();
       event.stopPropagation();
       node.setPointerCapture(event.pointerId);
@@ -119,13 +134,13 @@ export function DraftPanel({
       setResizing(true);
       const move = (ev: PointerEvent) => {
         ev.preventDefault();
-        const { windowWidth: screen, onWidthChange: change } = latest.current;
-        change(clampDraftPanelWidth(dragStart.current - (ev.clientX - originX), screen));
+        resize(ev.clientX - originX);
       };
       const end = () => {
         node.removeEventListener('pointermove', move);
         node.removeEventListener('pointerup', end);
         node.removeEventListener('pointercancel', end);
+        node.removeEventListener('lostpointercapture', end);
         lock.remove();
         stop = null;
         if (alive) setResizing(false);
@@ -134,6 +149,7 @@ export function DraftPanel({
       node.addEventListener('pointermove', move);
       node.addEventListener('pointerup', end);
       node.addEventListener('pointercancel', end);
+      node.addEventListener('lostpointercapture', end);
     };
     node.addEventListener('pointerdown', onDown);
     return () => {
@@ -141,8 +157,7 @@ export function DraftPanel({
       node.removeEventListener('pointerdown', onDown);
       stop?.();
     };
-  }, [wide]);
-  const [leaving, setLeaving] = useState(false);
+  }, [wide, resize, query.data?.id]);
   const dismiss = wide ? onClose : () => setLeaving(true);
   const editorClose = useRef<(() => Promise<void>) | null>(null);
   const shell = wide
@@ -156,87 +171,95 @@ export function DraftPanel({
         borderColor: c.border,
       }
     : { flex: 1 };
-  const content = (
-    <View
-      testID="draft-panel"
-      accessibilityLabel="Document draft"
-      style={[
-        shell,
-        { zIndex: 45, backgroundColor: c.surface, paddingTop: wide ? topOffset : 0 },
-      ]}
-    >
-      {query.data ? (
-        <DraftEditor
-          key={query.data.id}
-          position={position}
-          draft={query.data}
-          onClose={dismiss}
-          editorClose={editorClose}
-        />
-      ) : (
-        <View style={styles.bar}>
-          <DraftControl icon="back" label="Back" onPress={dismiss} />
-          <Copy muted>{query.error ? String(query.error) : 'Loading draft…'}</Copy>
-        </View>
-      )}
-      {wide && (
-        <View
-          ref={handleRef}
-          {...resizer.panHandlers}
-          testID="draft-panel-resize"
-          accessibilityRole="separator"
-          accessibilityLabel="Resize draft panel"
-          style={[
-            {
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              left: -8,
-              width: 16,
-              zIndex: 2,
-              alignItems: 'center',
-              justifyContent: 'center',
-            },
-            Platform.OS === 'web'
-              ? ({ cursor: 'col-resize', touchAction: 'none' } as object)
-              : null,
-          ]}
-        >
-          <View style={[styles.grip, { backgroundColor: resizing ? c.info : 'transparent' }]} />
-        </View>
-      )}
-    </View>
-  );
-  return wide ? (
-    content
-  ) : (
-    <ModalPanel
-      visible={!leaving}
-      onHidden={onClose}
-      tall
-      desktopStyle={{ maxWidth: 820, height: '88%' }}
-      close={() => (editorClose.current ? void editorClose.current() : dismiss())}
-    >
-      {content}
-    </ModalPanel>
+  function panel(children: ReactNode) {
+    const content = (
+      <View
+        testID="draft-panel"
+        accessibilityLabel="Document draft"
+        style={[
+          shell,
+          { zIndex: 45, backgroundColor: c.surface, paddingTop: wide ? topOffset : 0 },
+        ]}
+      >
+        {children}
+        {wide && (
+          <View
+            ref={handleRef}
+            {...(Platform.OS === 'web' ? {} : resizer.panHandlers)}
+            testID="draft-panel-resize"
+            accessibilityRole="separator"
+            accessibilityLabel="Resize draft panel"
+            style={[
+              {
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: -8,
+                width: 16,
+                zIndex: 2,
+                alignItems: 'center',
+                justifyContent: 'center',
+              },
+              Platform.OS === 'web'
+                ? ({ cursor: 'col-resize', touchAction: 'none' } as object)
+                : null,
+            ]}
+          >
+            <View style={[styles.grip, { backgroundColor: resizing ? c.info : 'transparent' }]} />
+          </View>
+        )}
+      </View>
+    );
+    return wide ? (
+      content
+    ) : (
+      <ModalPanel
+        visible={!leaving}
+        onHidden={onClose}
+        tall
+        desktopStyle={{ maxWidth: 820, height: '88%' }}
+        close={() => (editorClose.current ? void editorClose.current() : dismiss())}
+      >
+        {content}
+      </ModalPanel>
+    );
+  }
+  // Keep history, pending saves and validation above the dock/modal boundary.
+  return query.data ? (
+    <DraftEditor
+      key={query.data.id}
+      position={position}
+      draft={query.data}
+      onClose={dismiss}
+      editorClose={editorClose}
+      panel={panel}
+    />
+  ) : panel(
+    <View style={styles.bar}>
+      <DraftControl icon="back" label="Back" onPress={dismiss} />
+      <Copy muted>{query.error ? String(query.error) : 'Loading draft…'}</Copy>
+    </View>,
   );
 }
 
 function DraftEditor({
+  panel,
   position,
   draft,
   onClose,
   editorClose,
 }: {
+  panel: (children: ReactNode) => ReactNode;
   position: RefObject<DraftPosition | null>;
   draft: DocumentDraft;
   onClose: () => void;
   editorClose: RefObject<(() => Promise<void>) | null>;
 }) {
   const cache = useQueryClient();
+  // Cleanup can run after the next account has already been bound.
+  const [{ signal }] = useState(accountScope);
   const { colors: c } = useTheme();
   const { language } = useLocale();
-  const [initialPosition] = useState(() => position.current?.id === draft.id ? position.current : null);
   const [revision, resetEditor] = useReducer((value: number) => value + 1, 0);
   const [history, dispatch] = useReducer(draftHistory, {
     past: [], page: { title: draft.title, blocks: draft.content.blocks }, future: [],
@@ -266,7 +289,7 @@ function DraftEditor({
     const serialized = JSON.stringify(nextBlocks);
     pending.current++;
     chain.current = chain.current.then(async () => {
-      if (conflict.current || discarded.current) return false;
+      if (signal.aborted || conflict.current || discarded.current) return false;
       const body = {
         format,
         title: nextTitle.trim(),
@@ -288,6 +311,7 @@ function DraftEditor({
           `/v1/document-drafts/${draft.id}`,
           json('PATCH', body, versionRef.current),
         );
+        if (signal.aborted) return false;
         cache.setQueryData(['document-draft', draft.id], next);
         versionRef.current = next.version;
         saved.current = { format: next.format, title: next.title, blocks: serialized };
@@ -325,24 +349,29 @@ function DraftEditor({
           }
         : null;
   });
-  useLayoutEffect(() => () => flush.current?.(), []);
+  useLayoutEffect(() => () => {
+    if (!signal.aborted) flush.current?.();
+  }, [signal]);
 
   function recordError(e: unknown) {
+    if (signal.aborted) return;
     if (e instanceof ApiError && e.code === 'VERSION_CONFLICT') conflict.current = true;
     setError(e);
     setState('error');
   }
 
   async function copyLocal() {
+    if (signal.aborted) return;
     try {
       await Clipboard.setStringAsync(title + '\n\n' + documentPlainText(blocks));
-      setCopied(true);
+      if (!signal.aborted) setCopied(true);
     } catch (e) {
-      setError(e);
+      if (!signal.aborted) setError(e);
     }
   }
 
   function discard() {
+    if (signal.aborted) return;
     discarded.current = true;
     flush.current = null;
     void cache.invalidateQueries({ queryKey: ['document-draft', draft.id] });
@@ -350,9 +379,11 @@ function DraftEditor({
   }
 
   async function reload() {
+    if (signal.aborted) return;
     setReloading(true);
     try {
       const latest = await api<DocumentDraft>('/v1/document-drafts/' + draft.id);
+      if (signal.aborted) return;
       cache.setQueryData(['document-draft', draft.id], latest);
       versionRef.current = latest.version;
       setFormat(latest.format);
@@ -364,15 +395,15 @@ function DraftEditor({
       setState(latest.status === 'created' ? 'created' : 'saved');
       void cache.invalidateQueries({ queryKey: ['document-drafts', draft.conversation_id] });
     } catch (e) {
-      setError(e);
+      if (!signal.aborted) setError(e);
     } finally {
-      setReloading(false);
+      if (!signal.aborted) setReloading(false);
     }
   }
 
   async function close() {
     if ((dirty || pending.current > 0) && !(await save(title, blocks))) return;
-    onClose();
+    if (!signal.aborted) onClose();
   }
 
   // Backdrop taps must await the same save as the editor's Back button.
@@ -384,9 +415,11 @@ function DraftEditor({
   });
 
   async function createFile() {
-    if (creating) return;
+    if (signal.aborted || creating) return;
     setCreating(true);
-    if (!(await save(title, blocks))) {
+    const success = await save(title, blocks);
+    if (signal.aborted) return;
+    if (!success) {
       setCreating(false);
       return;
     }
@@ -396,6 +429,7 @@ function DraftEditor({
         `/v1/document-drafts/${draft.id}/create`,
         json('POST', undefined, versionRef.current),
       );
+      if (signal.aborted) return;
       cache.setQueryData(['document-draft', draft.id], created);
       setError(null);
       setState('created');
@@ -405,7 +439,7 @@ function DraftEditor({
     } catch (e) {
       recordError(e);
     } finally {
-      setCreating(false);
+      if (!signal.aborted) setCreating(false);
     }
   }
 
@@ -417,7 +451,7 @@ function DraftEditor({
       </Text>
     </View>
   );
-  return (
+  return panel(
     <View style={{ flex: 1 }}>
       <View
         onLayout={({ nativeEvent }) => setCompact(nativeEvent.layout.width < 460)}
@@ -485,9 +519,9 @@ function DraftEditor({
         </View>
       )}
       <DraftDocument
-        initialPosition={initialPosition}
-        onPosition={async (head, top) => {
-          position.current = { id: draft.id, head, top };
+        initialPosition={position.current?.id === draft.id ? position.current : null}
+        onPosition={async (cursor) => {
+          position.current = { id: draft.id, ...cursor };
         }}
         title={title}
         dom={{ style: { flex: 1, backgroundColor: c.surface } }}
@@ -531,7 +565,7 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
       ]}
     >
       <View style={[styles.page, { borderColor: c.border, backgroundColor: c.raised }]}>
-        <Text style={[styles.pageLabel, { color: created ? c.success : c.info }]}>
+        <Text style={[styles.pageLabel, { color: created ? c.successText : c.infoText }]}>
           {format.toUpperCase()}
         </Text>
       </View>
@@ -544,7 +578,7 @@ export function DraftLink({ title, format, created, onOpen }: DraftLinkProps) {
         </Text>
       </View>
       <View style={[styles.action, { backgroundColor: created ? c.accent : c.infoSoft }]}>
-        <Text style={[styles.actionLabel, { color: created ? c.accentText : c.info }]}>
+        <Text style={[styles.actionLabel, { color: created ? c.accentText : c.infoText }]}>
           {action}
         </Text>
       </View>

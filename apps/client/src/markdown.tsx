@@ -1,7 +1,7 @@
 import { useLocale } from './locale';
 import { ui } from './ui-tokens';
-import MarkdownIt from 'markdown-it';
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { markdownFrame, type Token } from './markdown-blocks';
 import { Linking, Platform, ScrollView, View } from 'react-native';
 import { Text } from './typography';
 import * as Clipboard from 'expo-clipboard';
@@ -10,7 +10,6 @@ import { ChatGptIcon } from './chatgpt-icons';
 import { splitStreamTail } from './smooth-text';
 import { useTheme } from './theme';
 
-const parser = new MarkdownIt({ html: false, linkify: false, breaks: true });
 const bodyText = {
   fontSize: ui.type.body,
   lineHeight: 26,
@@ -182,7 +181,6 @@ function highlightCode(source: string, isDark: boolean, language: string): React
   return parts;
 }
 
-type Token = ReturnType<typeof parser.parse>[number];
 type Cell = { token: Token; header: boolean; align: 'left' | 'center' | 'right' };
 
 interface CodeBlockProps {
@@ -264,7 +262,7 @@ export function CodeBlock({ language, content, preserveWhitespace }: CodeBlockPr
   );
 }
 
-export function Markdown({
+export const Markdown = memo(function Markdown({
   text,
   streaming = false,
   onCitation,
@@ -277,9 +275,42 @@ export function Markdown({
   tableLabel?: string;
   generatedTable?: boolean;
 }) {
+  const previous = useRef<ReturnType<typeof markdownFrame> | undefined>(undefined);
+  const frame = useMemo(() => markdownFrame(text, streaming, previous.current), [text, streaming]);
+  useLayoutEffect(() => {
+    previous.current = streaming ? frame : undefined;
+  }, [streaming, frame]);
+  return (
+    <View style={[{ gap: 12, minWidth: 0 }, webSelect]}>
+      {frame.blocks.map((block, index) => (
+        <MarkdownBlock
+          key={block.start}
+          tokens={block.tokens}
+          streaming={streaming && index === frame.blocks.length - 1}
+          onCitation={onCitation}
+          tableLabel={tableLabel}
+          generatedTable={generatedTable}
+        />
+      ))}
+    </View>
+  );
+});
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  tokens,
+  streaming,
+  onCitation,
+  tableLabel,
+  generatedTable,
+}: {
+  tokens: Token[];
+  streaming: boolean;
+  onCitation?: (id: string) => void;
+  tableLabel: string;
+  generatedTable: boolean;
+}) {
   const { colors: c } = useTheme();
   const { t } = useLocale();
-  const tokens = useMemo(() => parser.parse(text, {}), [text]);
   const lastInlineIdx = streaming
     ? tokens.reduce((acc, tok, idx) => (tok.type === 'inline' ? idx : acc), -1)
     : -1;
@@ -364,7 +395,7 @@ export function Markdown({
           style={{
             fontWeight: bold ? '600' : undefined,
             fontStyle: italic ? 'italic' : undefined,
-            color: url ? c.info : undefined,
+            color: url ? c.infoText : undefined,
             textDecorationLine: url ? 'underline' : strike ? 'line-through' : undefined,
             ...(child.type === 'code_inline' ? { fontFamily: 'monospace' } : {}),
             fontSize: child.type === 'code_inline' ? 14 : undefined,
@@ -586,5 +617,5 @@ export function Markdown({
     return result;
   }
 
-  return <View style={[{ gap: 12, minWidth: 0 }, webSelect]}>{blocks()}</View>;
-}
+  return blocks();
+});

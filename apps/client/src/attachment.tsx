@@ -3,11 +3,12 @@ import { ui, fileRow } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import ImageGeneration from './image-generation';
 import { ActivityLabel, FoolSpinner } from './fool-spinner';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Easing, Image, type ImageLoadEvent, Platform, StyleSheet, View } from 'react-native';
 import Reanimated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useQuery } from '@tanstack/react-query';
-import { api, ApiError } from './api';
+import { ApiError } from './api';
+import { attachmentLink } from './attachment-link';
 import { ChatGptIcon } from './chatgpt-icons';
 import { useTheme } from './theme';
 import { useMotionPaused } from './motion';
@@ -67,12 +68,33 @@ function isUnavailable(error: unknown) {
   return error instanceof ApiError && error.code === 'ATTACHMENT_UNAVAILABLE';
 }
 
+function usePhotoVisibility(photo: boolean) {
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const observe = Platform.OS === 'web' && typeof IntersectionObserver !== 'undefined';
+  const [near, setNear] = useState(!observe);
+  useEffect(() => {
+    if (!photo || !observe || !ref.current) return;
+    const node = ref.current as unknown as HTMLElement;
+    const observer = new IntersectionObserver(
+      ([entry]) => setNear(!!entry?.isIntersecting),
+      { root: node.closest('[data-testid="chat-thread-scroll"]'), rootMargin: '320px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [photo, observe]);
+  return { ref, near };
+}
+
 function PhotoSkeleton({ size }: { size: number }) {
   const { colors: c, isDark } = useTheme();
   const reduced = useMotionPaused();
   const pulse = useRef(new Animated.Value(0.55)).current;
   useEffect(() => {
-    if (Platform.OS === 'web' || reduced) return;
+    if (Platform.OS === 'web') return;
+    if (reduced) {
+      pulse.setValue(0.55);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, {
@@ -141,17 +163,25 @@ export function Attachment({
 }) {
   const { colors: c } = useTheme();
   const [revealed, setRevealed] = useState(false);
-  const [decodeFailed, setDecodeFailed] = useState(false);
-  const reduced = useMotionPaused();
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const reduced = useMotionPaused(large);
   const [loaded, setLoaded] = useState(false);
   const shown = useSharedValue(0);
   const photoHeight = useSharedValue(LARGE_PHOTO);
+  const targetHeight = useRef(LARGE_PHOTO);
+  useLayoutEffect(() => {
+    if (!large || !reduced || !loaded) return;
+    photoHeight.value = targetHeight.current;
+    shown.value = 1;
+    if (generated) setRevealed(true);
+  }, [large, reduced, loaded, photoHeight, shown, generated]);
   const frameStyle = useAnimatedStyle(() => ({ height: photoHeight.value }));
   const markLoaded = useCallback(
     (event: ImageLoadEvent) => {
       const {width,height} = photoSize(event);
       if (width && height) {
         const next = Math.max(100, Math.min(420, (LARGE_PHOTO * height) / width));
+        targetHeight.current = next;
         photoHeight.value = withTiming(next, { duration: generated && !reduced ? 300 : 0 });
       }
       setLoaded(true);
@@ -161,27 +191,34 @@ export function Attachment({
   );
   const imageStyle = useAnimatedStyle(() => ({ opacity: shown.value }));
   const photo = !!file?.detected_mime?.startsWith('image/');
-  const preview = useQuery({
-    queryKey: ['attachment-preview', id],
-    queryFn: () => api<{ url: string }>(`/v1/files/${id}/download`),
-    enabled: file?.status === 'ready',
-    staleTime: 240000,
-    refetchInterval: 240000,
-    retry: (count, error) => !isUnavailable(error) && count < 2,
-  });
   const ready = file?.status === 'ready';
+  const { ref, near } = usePhotoVisibility(photo && ready);
+  const preview = useQuery({
+    ...attachmentLink(id),
+    enabled: photo && ready && near,
+    staleTime: ({ state }) => Math.max(0, (state.data?.expiresAt ?? 0) - state.dataUpdatedAt),
+    refetchInterval: ({ state }) => state.data && !state.error
+      ? Math.max(1000, Math.floor((state.data.expiresAt - Date.now()) * 0.8))
+      : false,
+    retry: (count, error) => !isUnavailable(error) && count < 1,
+    retryDelay: 500,
+  });
+  const photoUrl = photo && ready && preview.data && preview.data.expiresAt > Date.now()
+    ? preview.data.url : undefined;
+  const decodeFailed = !!failedUrl && failedUrl === preview.data?.url;
   const failed = file?.status === 'failed';
-  const unavailable = ready && isUnavailable(preview.error);
+  const unavailable = ready && (preview.isError || decodeFailed);
   const photoLoading =
-    photo && !failed && !unavailable && (!ready || preview.isLoading || !preview.data);
+    photo && !failed && !unavailable && !photoUrl;
   const extension = (file?.filename.split('.').pop() ?? 'FILE').toUpperCase().slice(0, 4);
 
   if (
     unavailable ||
-    (generated && (failed || file?.status === 'deleted' || decodeFailed || preview.isError))
+    file?.status === 'deleted' || (generated && failed)
   ) {
     return (
       <View
+        ref={ref}
         testID="attachment-unavailable"
         style={[
           styles.unavailable,
@@ -200,6 +237,21 @@ export function Attachment({
           <Text style={[styles.unavailableMeta, { color: c.muted }]}>
             Attachment temporarily unavailable
           </Text>
+          {ready && (photo || onOpen) && (
+            <Pressable
+              accessibilityRole="button"
+              disabled={preview.isFetching}
+              onPress={() => {
+                if (!photo) return onOpen?.();
+                void preview.refetch({ cancelRefetch: false }).then((result) => {
+                  if (result.isSuccess) setFailedUrl(undefined);
+                });
+              }}
+              style={{ minHeight: ui.target, justifyContent: 'center' }}
+            >
+              <Text style={{ color: c.infoText }}>{photo ? 'Retry image' : 'Try again'}</Text>
+            </Pressable>
+          )}
         </View>
         {onRemove && (
           <Pressable
@@ -222,6 +274,7 @@ export function Attachment({
   if (!photo && ready && !compact) {
     return (
       <View
+        ref={ref}
         testID="attachment-card"
         style={[styles.file, { borderColor: c.border, backgroundColor: c.surface }]}
       >
@@ -233,7 +286,7 @@ export function Attachment({
           style={styles.fileMain}
         >
           <View style={[styles.format, { borderColor: c.border, backgroundColor: c.raised }]}>
-            <Text style={[styles.formatLabel, { color: extension === 'PDF' ? c.danger : c.info }]}>
+            <Text style={[styles.formatLabel, { color: extension === 'PDF' ? c.danger : c.infoText }]}>
               {extension}
             </Text>
           </View>
@@ -241,7 +294,7 @@ export function Attachment({
             <Text translate={false} numberOfLines={1} style={[styles.fileName, { color: c.text }]}>
               {file?.filename ?? 'File'}
             </Text>
-            <Text style={[styles.fileMeta, { color: c.info }]}>Download</Text>
+            <Text style={[styles.fileMeta, { color: c.infoText }]}>Download</Text>
           </View>
           <View style={[styles.download, { backgroundColor: c.accent }]}>
             <ChatGptIcon name="arrowDown" size={16} color={c.accentText} />
@@ -265,19 +318,19 @@ export function Attachment({
     );
   }
 
-  if (large && (photo || !file)) {
+  if (large && !failed && (photo || !file)) {
     const covering = generated && !revealed && !(loaded && reduced);
     return (
-      <View style={{ alignSelf: 'flex-start', gap: 8 }}>
+      <View ref={ref} style={{ alignSelf: 'flex-start', gap: 8 }}>
         {covering && !loaded && (
           <ActivityLabel label="Creating image…" />
         )}
         <Pressable
           testID="attachment-card"
-          accessibilityRole={onOpen && ready && preview.data ? 'button' : undefined}
+          accessibilityRole={onOpen && photoUrl ? 'button' : undefined}
           accessibilityLabel={`Open attachment ${file?.filename ?? ''}`}
           onPress={onOpen}
-          disabled={!onOpen || !ready || !preview.data}
+          disabled={!onOpen || !photoUrl}
           style={{
             alignSelf: 'flex-start',
             borderRadius: 20,
@@ -289,20 +342,20 @@ export function Attachment({
         >
           <Reanimated.View style={[styles.largePhoto, frameStyle]}>
             {!generated && !loaded && <PhotoSkeleton size={LARGE_PHOTO} />}
-            {preview.data && (
+            {photoUrl && (
               <Reanimated.Image
                 accessibilityLabel={file?.filename ?? 'Attached photo'}
-                source={{ uri: preview.data.url }}
+                source={{ uri: photoUrl }}
                 style={[styles.largeImage, imageStyle]}
                 resizeMode="cover"
                 onLoad={markLoaded}
-                onError={() => setDecodeFailed(true)}
+                onError={() => setFailedUrl(photoUrl)}
               />
             )}
             {covering && (
               <View testID="image-generation" pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <ImageGeneration
-                  photoUrl={preview.data?.url}
+                  photoUrl={photoUrl}
                   paused={reduced}
                   ready={loaded}
                   dom={{ style: { flex: 1, backgroundColor: 'transparent' } }}
@@ -318,6 +371,7 @@ export function Attachment({
 
   return (
     <View
+      ref={ref}
       testID="attachment-card"
       style={{
         maxWidth: compact ? 250 : 320,
@@ -336,10 +390,11 @@ export function Attachment({
           disabled={!onOpen || !ready}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
         >
-          {photo && preview.data ? (
+          {photoUrl ? (
             <Image
               accessibilityLabel={file?.filename ?? 'Attached photo'}
-              source={{ uri: preview.data.url }}
+              source={{ uri: photoUrl }}
+              onError={() => setFailedUrl(photoUrl)}
               style={{ width: compact ? 40 : 56, height: compact ? 40 : 56, borderRadius: 10 }}
               resizeMode="cover"
             />

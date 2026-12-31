@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { AppError, isAppError, applicationOpenApi } from '@ai-chat/contracts';
 import {
   conversationPatchSchema,
+  markSeenSchema,
   createConversationSchema,
   credentialPutSchema,
   deleteAccountSchema,
@@ -366,12 +367,13 @@ export function buildServer(): FastifyInstance {
 
   app.post('/v1/conversations/:id/seen', async (request) => {
     const params = request.params as { id: string };
-    return { data: await markConversationSeen(request.ownerId, params.id) };
+    const seen = markSeenSchema.parse(request.body ?? {});
+    return { data: await markConversationSeen(request.ownerId, params.id, seen.run_id) };
   });
 
   app.delete('/v1/conversations/:id', async (request, reply) => {
     const params = request.params as { id: string };
-    await deleteConversation(request.ownerId, params.id);
+    await deleteConversation(request.ownerId, params.id, versionOf(request));
     reply.status(202);
     return { data: { deletion_status: 'scheduled' } };
   });
@@ -430,6 +432,7 @@ export function buildServer(): FastifyInstance {
       : await validateChatModel(request.ownerId, params.id, body.file_ids);
     const created = await createMessageRun(request.ownerId, params.id, key, {
       ...input,
+      expectedVersion: request.headers['if-match'] === undefined ? undefined : versionOf(request),
       validatedChat: model?.validatedChat,
       contextLength: model?.contextLength,
       maxOutputTokens: model?.maxOutputTokens,
@@ -460,6 +463,8 @@ export function buildServer(): FastifyInstance {
       request.ownerId,
       await conversationOfMessage(request.ownerId, params.id),
     );
+    if (request.headers['if-match'] !== undefined && versionOf(request) !== meta.validatedChat.version)
+      throw new AppError(409, 'VERSION_CONFLICT', 'Conversation changed. Review the settings and try again.');
     const created = await retryMessage(request.ownerId, params.id, key, hash, meta, body.prep ?? null);
     if (created.replayed) reply.header('idempotent-replayed', 'true');
     reply.status(created.status as number);
@@ -494,6 +499,8 @@ export function buildServer(): FastifyInstance {
       [],
       params.id,
     );
+    if (request.headers['if-match'] !== undefined && versionOf(request) !== meta.validatedChat.version)
+      throw new AppError(409, 'VERSION_CONFLICT', 'Conversation changed. Review the settings and try again.');
     const created = await editMessage(request.ownerId, params.id, text, key, hash, meta);
     if (created.replayed) reply.header('idempotent-replayed', 'true');
     reply.status(created.status as number);

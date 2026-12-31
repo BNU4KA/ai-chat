@@ -1,57 +1,99 @@
+import { clearPendingSends } from './pending-sends';
 import { clearComposerDrafts } from './composer-drafts';
-import {clearDraftTransfer} from './draft-transfer';
+import { clearDraftTransfer } from './draft-transfer';
 import { clearWidgetState } from './generative-ui/persistence';
 import { flushWidgetState } from './generative-ui/persistence-storage';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
-import { useQueryClient } from '@tanstack/react-query';
 import { supabase, authConfigured, type Session } from './supabase';
 import { signInGoogle } from './google-signin';
+import { bindAccount } from './account-scope';
+import { consumeReturnPath } from './return-path';
 
-type Auth = {session: Session | null; ready: boolean; configured: boolean; signIn: () => Promise<void>; signOut: () => Promise<void>};
+type Auth = {
+  session: Session | null;
+  ready: boolean;
+  configured: boolean;
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  signedOut: boolean;
+};
 const Context = createContext<Auth | null>(null);
-export function AuthProvider({children}: {children: ReactNode}) {
-  const cache = useQueryClient();
+export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
-  const user = useRef<string | null | undefined>(undefined);
+  const previous = useRef<Session | null | undefined>(undefined);
+  const [signedOut, setSignedOut] = useState(false);
   useEffect(() => {
-    if (!authConfigured) {setReady(true); return;}
-    let mounted = true;let authEvent=false;
+    let mounted = true;
+    let authEvent = false;
     const update = (next: Session | null) => {
       if (!mounted) return;
-      if (user.current !== undefined && user.current !== (next?.user.id ?? null)) {
-        cache.clear();
+      const before = previous.current;
+      if (
+        before !== undefined &&
+        before?.user.id === next?.user.id &&
+        before?.access_token === next?.access_token
+      )
+        return;
+      previous.current = next;
+      bindAccount(next?.user.id ?? null);
+      if (before && before.user.id !== next?.user.id) {
         clearDraftTransfer();
-        if (user.current) {
-          clearComposerDrafts(user.current);
-          clearWidgetState(user.current);
-        }
+        clearPendingSends(before.user.id);
+        clearComposerDrafts(before.user.id);
+        clearWidgetState(before.user.id);
+        consumeReturnPath();
+        setSignedOut(true);
       }
-      user.current = next?.user.id ?? null;
-      setSession(next); setReady(true);
+      setSession(next);
+      setReady(true);
     };
-    void supabase.auth.getSession().then(({data}) => {if(!authEvent)update(data.session);}).catch(() => update(null));
-    const {data} = supabase.auth.onAuthStateChange((_event, next) => {authEvent=true;update(next);});
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!authEvent) update(data.session);
+      })
+      .catch(() => {
+        if (!authEvent) update(null);
+      });
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+      authEvent = true;
+      update(next);
+    });
     const subscription = AppState.addEventListener('change', (state) => {
       if (Platform.OS !== 'web') {
         flushWidgetState();
-        if (state === 'active') supabase?.auth.startAutoRefresh(); else supabase?.auth.stopAutoRefresh();
+        if (state === 'active') supabase.auth.startAutoRefresh();
+        else supabase.auth.stopAutoRefresh();
       }
     });
-    return () => {mounted = false; data.subscription.unsubscribe(); subscription.remove();};
-  }, [cache]);
-  async function signOut() {
-    const owner = user.current;
-    cache.clear();
-    clearDraftTransfer();
-    if (owner) {
-      clearComposerDrafts(owner);
-      clearWidgetState(owner);
-    }
-    await supabase.auth.signOut();
-    setSession(null);
-  }
-  return <Context.Provider value={{session, ready, configured: authConfigured, signIn: signInGoogle, signOut}}>{children}</Context.Provider>;
+    return () => {
+      mounted = false;
+      data.subscription.unsubscribe();
+      subscription.remove();
+    };
+  }, []);
+  const signOut = async () => {
+    if (session) await supabase.auth.signOut(undefined, session.user.id);
+  };
+  return (
+    <Context.Provider
+      value={{
+        session,
+        ready,
+        configured: authConfigured,
+        signIn: signInGoogle,
+        signOut,
+        signedOut,
+      }}
+    >
+      {ready && children}
+    </Context.Provider>
+  );
 }
-export function useAuth() {const value = useContext(Context); if (!value) throw new Error('Auth provider missing'); return value;}
+export function useAuth() {
+  const value = useContext(Context);
+  if (!value) throw new Error('Auth provider missing');
+  return value;
+}

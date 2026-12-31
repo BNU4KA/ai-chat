@@ -160,33 +160,23 @@ async function executeClaimedRun(
 ): Promise<void> {
   const ownerId = String(claimed.owner_id);
   const initial = checkpointOf(claimed.checkpoint);
-  if (initial.uncertainModel) {
-    await settle(
-      runId,
-      ownerId,
-      'failed',
-      'WORKER_INTERRUPTED',
-      String(claimed.assistant_message_id),
-      token,
-    );
+  // An older worker could commit the final assistant turn before closing the run.
+  // Its checkpoint cannot distinguish a complete answer from a length stop.
+  const last = initial.thread.at(-1) as { role?: string; tool_calls?: unknown[] } | undefined;
+  const interruptedFinal = last?.role === 'assistant' && !last.tool_calls?.length && !initial.pendingCalls.length;
+  if (initial.uncertainModel || interruptedFinal) {
+    await settle(runId, token, 'failed', 'WORKER_INTERRUPTED');
     return;
   }
   if (initial.uncertainWriteId) {
-    await locked(runId, token, async (tx) => {
+    await locked(runId, token, async (tx, run) => {
       await tx.query(
         `update tool_calls set status = 'unknown', error_code = 'TOOL_OUTCOME_UNKNOWN', finished_at = now()
          where id = $1 and run_id = $2 and status = 'executing'`,
         [initial.uncertainWriteId, runId],
       );
+      await finalizeRun(tx, run, 'failed', 'TOOL_OUTCOME_UNKNOWN');
     });
-    await settle(
-      runId,
-      ownerId,
-      'failed',
-      'TOOL_OUTCOME_UNKNOWN',
-      String(claimed.assistant_message_id),
-      token,
-    );
     return;
   }
   if (!(await canContinue(runId, token))) return;
@@ -215,21 +205,14 @@ async function executeClaimedRun(
     if (!snapshot || snapshot.status !== 'running' || String(snapshot.lease_token) !== token)
       return;
     if (snapshot.cancel_requested_at) {
-      await settle(runId, ownerId, 'cancelled', null, String(snapshot.assistant_message_id), token);
+      await settle(runId, token, 'cancelled', null);
       return;
     }
     const executionMs =
       Number(snapshot.execution_ms ?? 0) +
       (Date.now() - checkpointOf(snapshot.checkpoint).executionStarted);
     if (executionMs > LIMITS.activeExecutionMs) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        'RUN_LIMIT_REACHED',
-        String(snapshot.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', 'RUN_LIMIT_REACHED');
       return;
     }
     const pending = checkpointOf(snapshot.checkpoint);
@@ -241,11 +224,9 @@ async function executeClaimedRun(
       const completed = status === 'succeeded' || status === 'rejected';
       await settle(
         runId,
-        ownerId,
+        token,
         completed ? 'completed' : 'failed',
         completed ? null : String(tool?.error_code ?? 'VALIDATION_ERROR'),
-        String(snapshot.assistant_message_id),
-        token,
         status === 'succeeded' ? 'Gmail draft created.' : status === 'rejected' ? 'Gmail draft was not created.' : undefined,
       );
       return;
@@ -269,26 +250,12 @@ async function executeClaimedRun(
       continue;
     }
     if (Number(snapshot.model_calls) >= LIMITS.modelRequests) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        'RUN_LIMIT_REACHED',
-        String(snapshot.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', 'RUN_LIMIT_REACHED');
       return;
     }
     const key = await deps.loadKey(ownerId);
     if (!key) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        'KEY_MISSING',
-        String(snapshot.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', 'KEY_MISSING');
       return;
     }
     const pin = pinnedRunKey(snapshot);
@@ -300,14 +267,7 @@ async function executeClaimedRun(
       actualSource !== pin.source ||
       actualManaged !== pin.managedKeyId
     ) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        'KEY_CHANGED',
-        String(snapshot.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', 'KEY_CHANGED');
       return;
     }
     const bundle = await readThreadInputs(runId);
@@ -350,14 +310,7 @@ async function executeClaimedRun(
           signal,
         );
     } catch (error) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        error instanceof Error && 'code' in error ? String(error.code) : 'ATTACHMENT_UNAVAILABLE',
-        String(bundle.run.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', error instanceof Error && 'code' in error ? String(error.code) : 'ATTACHMENT_UNAVAILABLE');
       return;
     }
     if (!(await canContinue(runId, token))) return;
@@ -382,14 +335,7 @@ async function executeClaimedRun(
     const toolTokens = estimateTokens(tools);
     const availableTokens = contextLength - estimateTokens(messages) - toolTokens - maxOutput;
     if (availableTokens < 0) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        'CONTEXT_LIMIT',
-        String(snapshot.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', 'CONTEXT_LIMIT');
       return;
     }
     const allowQuestion = tools.some((tool) => tool.name === 'ask_user');
@@ -415,17 +361,10 @@ async function executeClaimedRun(
         decimalNano(String(snapshot.estimated_committed_usd ?? '0')) + decimalNano(projected) >
           decimalNano(String(pricing.budgetUsd)))
     ) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        projected === null ? 'BUDGET_PRICE_UNKNOWN' : 'BUDGET_EXCEEDED',
-        String(snapshot.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', projected === null ? 'BUDGET_PRICE_UNKNOWN' : 'BUDGET_EXCEEDED');
       return;
     }
-    const marked = await locked(runId, token, async (tx, run) => {
+    const marked = await lockForSubmission(runId, token, async (tx, run) => {
       const next = checkpointOf(run.checkpoint);
       next.uncertainModel = true;
       if (projected !== null)
@@ -434,7 +373,6 @@ async function executeClaimedRun(
           [runId, projected],
         );
       next.thread = checkpoint.thread;
-      if (run.cancel_requested_at) return null;
       await tx.query(
         `update runs set checkpoint = $2::jsonb, model_calls = model_calls + 1, updated_at = now() where id = $1`,
         [runId, JSON.stringify(next)],
@@ -455,15 +393,22 @@ async function executeClaimedRun(
         ...(uiOutput?.responseSchema ? { responseSchema: uiOutput.responseSchema } : {}),
         reasoningEffort: (bundle.run.tool_snapshot as { reasoningEffort?: 'low' | 'medium' | 'high' | null }).reasoningEffort ?? null,
         modelCalls: marked,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(LIMITS.modelTimeoutMs)]),
+        signal: AbortSignal.any([signal, output.signal, AbortSignal.timeout(LIMITS.modelTimeoutMs)]),
         onDelta: output.onDelta,
       });
       await output.finish(result, signal.aborted);
     } catch (error) {
-      await output.interrupt(signal.aborted);
+      try {
+        await output.interrupt(signal.aborted);
+      } catch {
+        // A failed output transaction must never be treated as a successful
+        // generation or replayed. A lost lease also fences this settlement.
+        await settle(runId, token, 'failed', 'WORKER_INTERRUPTED');
+        return;
+      }
       const code =
         error instanceof Error && 'code' in error ? String(error.code) : 'PROVIDER_ERROR';
-      await settle(runId, ownerId, 'failed', code, String(bundle.run.assistant_message_id), token);
+      await settle(runId, token, 'failed', code);
       return;
     }
     checkpoint.thread = [...checkpoint.thread, output.message(result)];
@@ -483,49 +428,22 @@ async function executeClaimedRun(
       ) {
         await appendEvent(tx, ownerId, runId, 'usage.updated', publicUsage(usage));
       }
-      return true;
+      // Commit the final result with its terminal event. Recovery sees either an
+      // uncertain model intent or a terminal run, never a request to generate again.
+      const current = { ...run, usage, checkpoint };
+      if (result.truncated || (!result.toolCalls.length && !output.hasContent(result)))
+        return finalizeRun(tx, current, 'failed', 'PROVIDER_ERROR');
+      if (Number(run.tool_calls) + result.toolCalls.length > LIMITS.toolCalls)
+        return finalizeRun(tx, current, 'failed', 'RUN_LIMIT_REACHED');
+      if (!result.toolCalls.length || run.cancel_requested_at)
+        return finalizeRun(tx, current, 'completed', null);
+      return 'continue';
     });
-    if (!saved) return;
-    const empty = !result.toolCalls.length && !output.hasContent(result);
-    if (result.truncated || empty) {
-      // Usage is already recorded. A new paid request requires a manual retry.
-      await settle(runId, ownerId, 'failed', 'PROVIDER_ERROR', String(bundle.run.assistant_message_id), token);
-      return;
-    }
-    if (!result.toolCalls.length) {
-      await settle(
-        runId,
-        ownerId,
-        'completed',
-        null,
-        String(bundle.run.assistant_message_id),
-        token,
-      );
+    if (saved === 'completed')
       await nameFirstExchange(deps, ownerId, String(bundle.run.conversation_id), key.apiKey);
-      return;
-    }
-    if (Number(bundle.run.tool_calls) + result.toolCalls.length > LIMITS.toolCalls) {
-      await settle(
-        runId,
-        ownerId,
-        'failed',
-        'RUN_LIMIT_REACHED',
-        String(bundle.run.assistant_message_id),
-        token,
-      );
-      return;
-    }
+    if (saved !== 'continue') return;
   }
-  const tail = await readRun(runId);
-  if (tail)
-    await settle(
-      runId,
-      ownerId,
-      'failed',
-      'RUN_LIMIT_REACHED',
-      String(tail.assistant_message_id),
-      token,
-    );
+  await settle(runId, token, 'failed', 'RUN_LIMIT_REACHED');
 }
 
 async function handleTool(input: {
@@ -597,16 +515,42 @@ async function handleTool(input: {
   const hash = sha256(canonicalJson(args ?? {}));
   const write = known && isWriteTool(input.call.name);
   const question = known && !argumentError && input.call.name === 'ask_user';
-  const stored = await locked(input.runId, input.token, async (tx, run) => {
-    if (run.cancel_requested_at) return null;
+  const stored = await lockForSubmission(input.runId, input.token, async (tx, run) => {
+    // Never leave a waiting tool without its question and the matching run state.
+    async function waitForInput(toolCallId: string) {
+      const questions = (args as { questions: unknown[] }).questions;
+      const created = await tx.query(
+        `insert into agent_questions (owner_id, run_id, tool_call_id, questions, status, expires_at)
+         values ($1, $2, $3, $4::jsonb, 'pending', now() + interval '12 hours') returning id, expires_at`,
+        [input.ownerId, input.runId, toolCallId, JSON.stringify(questions)],
+      );
+      await tx.query(
+        `update runs set status = 'waiting_input', lease_token = null, lease_until = null,
+           checkpoint = $2::jsonb, execution_ms = execution_ms + $3, updated_at = now(),
+           version = version + 1 where id = $1`,
+        [
+          input.runId,
+          JSON.stringify(input.checkpoint),
+          Math.max(0, Date.now() - input.checkpoint.executionStarted),
+        ],
+      );
+      await appendEvent(tx, input.ownerId, input.runId, 'question.required', {
+        id: created.rows[0]?.id,
+        run_id: input.runId,
+        tool_call_id: toolCallId,
+        questions,
+        status: 'pending',
+        expires_at: created.rows[0]?.expires_at,
+      });
+      return { id: toolCallId, replayed: false, waiting: true };
+    }
     const previous = await tx.query(
       'select * from tool_calls where run_id = $1 and provider_call_id = $2',
       [input.runId, input.call.id],
     );
     const old = previous.rows[0];
-    if (old && old.status === 'waiting_input' && !old.safe_result) {
-      return { id: String(old.id), ordinal: Number(old.ordinal), replayed: false, waiting: true };
-    }
+    if (question && old?.status === 'waiting_input' && !old.safe_result)
+      return waitForInput(String(old.id));
     if (old) {
       // A safe read may have been interrupted between insertion and its result checkpoint.
       if (old.safe_result) {
@@ -631,7 +575,25 @@ async function handleTool(input: {
         "select 1 from tool_calls where run_id = $1 and name = 'ask_user' limit 1",
         [input.runId],
       );
-      if (asked.rowCount) return { id: '', ordinal: 0, replayed: false, limited: true };
+      if (asked.rowCount) {
+        input.checkpoint.thread.push({
+          role: 'tool',
+          tool_call_id: input.call.id,
+          content: JSON.stringify({
+            ok: false,
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Only one question is allowed per answer. Continue with the information you have.',
+              retryable: false,
+            },
+          }),
+        });
+        await tx.query('update runs set checkpoint = $2::jsonb where id = $1', [
+          input.runId,
+          JSON.stringify(input.checkpoint),
+        ]);
+        return { id: '', replayed: true };
+      }
     }
     const ordinal = Number(run.tool_calls) + 1;
     await tx.query(
@@ -664,6 +626,7 @@ async function handleTool(input: {
       name: input.call.name,
       safe_summary: input.call.name,
     });
+    if (question) return waitForInput(String(row.rows[0]?.id));
     if (write && !argumentError) {
       const created = await tx.query(
         `insert into approvals (owner_id, run_id, tool_call_id, args_hash, status, expires_at)
@@ -692,21 +655,6 @@ async function handleTool(input: {
     return { id: String(row.rows[0]?.id), ordinal, replayed: false };
   });
   if (!stored) return 'lost';
-  if (stored.limited) {
-    input.checkpoint.thread.push({
-      role: 'tool',
-      tool_call_id: input.call.id,
-      content: JSON.stringify({
-        ok: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Only one question is allowed per answer. Continue with the information you have.',
-          retryable: false,
-        },
-      }),
-    });
-    return 'continue';
-  }
   if (stored.waiting) return 'stop';
   if (stored.replayed) return 'continue';
   if (argumentError) {
@@ -722,37 +670,6 @@ async function handleTool(input: {
     await recordResult(input, stored.id, outcome, 'failed');
     return 'continue';
   }
-  if (question) {
-    const paused = await locked(input.runId, input.token, async (tx, run) => {
-      if (run.cancel_requested_at) return false;
-      const questions = (args as { questions: unknown[] }).questions;
-      const created = await tx.query(
-        `insert into agent_questions (owner_id, run_id, tool_call_id, questions, status, expires_at)
-         values ($1, $2, $3, $4::jsonb, 'pending', now() + interval '12 hours') returning id, expires_at`,
-        [input.ownerId, input.runId, stored.id, JSON.stringify(questions)],
-      );
-      await tx.query(
-        `update runs set status = 'waiting_input', lease_token = null, lease_until = null,
-           checkpoint = $2::jsonb, execution_ms = execution_ms + $3, updated_at = now(),
-           version = version + 1 where id = $1`,
-        [
-          input.runId,
-          JSON.stringify(input.checkpoint),
-          Math.max(0, Date.now() - input.checkpoint.executionStarted),
-        ],
-      );
-      await appendEvent(tx, input.ownerId, input.runId, 'question.required', {
-        id: created.rows[0]?.id,
-        run_id: input.runId,
-        tool_call_id: stored.id,
-        questions,
-        status: 'pending',
-        expires_at: created.rows[0]?.expires_at,
-      });
-      return true;
-    });
-    return paused ? 'stop' : 'lost';
-  }
   if (!(await canContinue(input.runId, input.token))) return 'stop';
   const outcome = await runRead(input.call.name, args, input, input.checkpoint);
   input.checkpoint.thread.push({
@@ -760,7 +677,6 @@ async function handleTool(input: {
     tool_call_id: input.call.id,
     content: JSON.stringify(outcome),
   });
-  await recordResult(input, stored.id, outcome, outcome.ok ? 'succeeded' : 'failed');
   if (input.checkpoint.standaloneDraft && input.deps.ports.draftDocument && ['draft_document', 'create_document'].includes(input.call.name) &&
       !input.checkpoint.pendingCalls.length && outcome.ok &&
       typeof (outcome.data as { draft_id?: unknown })?.draft_id === 'string') {
@@ -768,9 +684,10 @@ async function handleTool(input: {
     const ready = /[а-яё]/iu.test(JSON.stringify(user))
       ? 'Черновик готов. Проверьте текст в редакторе перед созданием файла.'
       : 'Draft ready. Review the text in the editor before creating the file.';
-    await settle(input.runId, input.ownerId, 'completed', null, input.assistantMessageId, input.token, ready);
+    await recordResult(input, stored.id, outcome, 'succeeded', ready);
     return 'stop';
   }
+  await recordResult(input, stored.id, outcome, outcome.ok ? 'succeeded' : 'failed');
   return 'continue';
 }
 
@@ -1035,7 +952,7 @@ export async function resumeApprovedWrite(
     return 'ok';
   }
   if (approval.status === 'pending') {
-    await locked(runId, token, async (tx) => {
+    await lockForSubmission(runId, token, async (tx) => {
       await tx.query(
         `update runs set status = 'waiting_approval', lease_token = null, lease_until = null, updated_at = now() where id = $1`,
         [runId],
@@ -1045,14 +962,7 @@ export async function resumeApprovedWrite(
   }
   if (approval.status !== 'approved' || approval.consumed_at) return 'ok';
   if (new Date(String(approval.expires_at)).getTime() <= Date.now()) {
-    await settle(
-      runId,
-      String(bundle.run.owner_id),
-      'failed',
-      'APPROVAL_EXPIRED',
-      String(bundle.run.assistant_message_id),
-      token,
-    );
+    await settle(runId, token, 'failed', 'APPROVAL_EXPIRED');
     return 'halt';
   }
   if (!hashEqual(String(approval.args_hash), String(waiting.args_hash))) return 'halt';
@@ -1065,19 +975,11 @@ export async function resumeApprovedWrite(
       );
       if ((waiting.integration_id ?? null) !== id) throw new Error('Connected account changed');
     } catch {
-      await settle(
-        runId,
-        String(bundle.run.owner_id),
-        'failed',
-        'INTEGRATION_REAUTH_REQUIRED',
-        String(bundle.run.assistant_message_id),
-        token,
-      );
+      await settle(runId, token, 'failed', 'INTEGRATION_REAUTH_REQUIRED');
       return 'halt';
     }
   }
-  const consumed = await locked(runId, token, async (tx, run) => {
-    if (run.cancel_requested_at) return false;
+  const consumed = await lockForSubmission(runId, token, async (tx) => {
     const fresh = await tx.query('select * from approvals where id = $1 for update', [approval.id]);
     const current = fresh.rows[0];
     if (!current || new Date(String(current.expires_at)).getTime() <= Date.now()) return false;
@@ -1119,7 +1021,7 @@ export async function resumeApprovedWrite(
       : outcome.ok
         ? 'succeeded'
         : 'failed';
-  await locked(runId, token, async (tx) => {
+  await locked(runId, token, async (tx, run) => {
     await tx.query(
       `update tool_calls set status = $2, safe_result = $3::jsonb, provider_reference = $4,
          error_code = $5, finished_at = now() where id = $1`,
@@ -1148,19 +1050,9 @@ export async function resumeApprovedWrite(
       safe_result: outcome,
       source_ids: [],
     });
+    if (status === 'unknown') await finalizeRun(tx, run, 'failed', 'TOOL_OUTCOME_UNKNOWN');
   });
-  if (status === 'unknown') {
-    await settle(
-      runId,
-      String(bundle.run.owner_id),
-      'failed',
-      'TOOL_OUTCOME_UNKNOWN',
-      String(bundle.run.assistant_message_id),
-      token,
-    );
-    return 'halt';
-  }
-  return 'ok';
+  return status === 'unknown' ? 'halt' : 'ok';
 }
 
 async function runWrite(name: string, args: unknown, ports: ToolPorts): Promise<ToolOutcome> {
@@ -1187,8 +1079,9 @@ async function recordResult(
   toolCallId: string,
   outcome: ToolOutcome,
   status: string,
+  completedContent?: string,
 ) {
-  await locked(input.runId, input.token, async (tx) => {
+  await locked(input.runId, input.token, async (tx, run) => {
     const sourceIds = await saveSources(tx, input.ownerId, input.runId, outcome);
     const tail = input.checkpoint.thread.at(-1) as { content?: string } | undefined;
     if (tail) tail.content = JSON.stringify(outcome);
@@ -1206,6 +1099,8 @@ async function recordResult(
       input.runId,
       JSON.stringify(input.checkpoint),
     ]);
+    if (completedContent !== undefined)
+      await finalizeRun(tx, { ...run, checkpoint: input.checkpoint }, 'completed', null, completedContent);
   });
 }
 
@@ -1267,118 +1162,141 @@ async function nameFirstExchange(
   }
 }
 
+type TerminalStatus = 'completed' | 'failed' | 'cancelled';
+
+// Stop can arrive while a tool preview, authorization or prompt is being prepared.
+// Only the current lease holder may close the run before submitting the next operation.
+async function lockForSubmission<T>(
+  runId: string,
+  token: string,
+  submit: (tx: Tx, run: Record<string, unknown>) => Promise<T>,
+) {
+  return locked(runId, token, async (tx, run) => {
+    if (!run.cancel_requested_at) return submit(tx, run);
+    await finalizeRun(tx, run, 'cancelled', null);
+    return null;
+  });
+}
+
 async function settle(
   runId: string,
-  ownerId: string,
-  status: 'completed' | 'failed' | 'cancelled',
+  token: string,
+  status: TerminalStatus,
   errorCode: string | null,
-  assistantMessageId: string,
-  token?: string,
   completedContent?: string,
 ) {
-  const apply = async (tx: Tx, run: Record<string, unknown>) => {
-    if (['completed', 'cancelled', 'failed'].includes(String(run.status))) return;
-    if (run.cancel_requested_at && errorCode !== 'TOOL_OUTCOME_UNKNOWN') {
-      status = 'cancelled';
-      errorCode = null;
-    }
+  return locked(runId, token, (tx, run) => finalizeRun(tx, run, status, errorCode, completedContent));
+}
+
+// The caller holds the run lock and has verified its lease.
+async function finalizeRun(
+  tx: Tx,
+  run: Record<string, unknown>,
+  status: TerminalStatus,
+  errorCode: string | null,
+  completedContent?: string,
+) {
+  const runId = String(run.id);
+  const ownerId = String(run.owner_id);
+  const assistantMessageId = String(run.assistant_message_id);
+  if (run.cancel_requested_at && errorCode !== 'TOOL_OUTCOME_UNKNOWN') {
+    status = 'cancelled';
+    errorCode = null;
+  }
+  await tx.query(
+    `update approvals set status = 'cancelled'
+     where run_id = $1 and (status = 'pending' or ($2 and status = 'approved' and consumed_at is null))`,
+    [runId, status === 'cancelled'],
+  );
+  if (status === 'cancelled') {
     await tx.query(
-      "update approvals set status = 'cancelled' where run_id = $1 and status = 'pending'",
+      `update tool_calls set status = 'cancelled', finished_at = now()
+       where run_id = $1 and status in ('waiting_approval', 'waiting_input')`,
       [runId],
     );
-    const message = await tx.query('select content, ui from messages where id = $1', [
-      assistantMessageId,
-    ]);
-    const replaceContent = status === 'completed' && completedContent !== undefined;
-    const content = replaceContent
-      ? completedContent
-      : String(message.rows[0]?.content ?? '');
-    let finalContent = content;
-    let ui: UiDocument | undefined = replaceContent ? undefined : uiDocumentSchema.safeParse(message.rows[0]?.ui).data;
-    const messageStatus =
-      status === 'completed'
-        ? 'complete'
-        : status === 'cancelled'
-          ? 'cancelled'
-          : content
-            ? 'partial'
-            : 'failed';
-    let prepPayload: ReturnType<typeof resolveAnswerPrep>['prep'] = null;
-    if (messageStatus === 'complete') {
-      // A provider can still suggest replies that solicit deliberately skipped data.
-      const user = await tx.query(
-        `select content, exists (
-           select 1 from agent_questions where run_id = $2 and status = 'skipped'
-         ) as skipped from messages where id = $1`,
-        [run.user_message_id, runId],
-      );
-      const resolved = resolveAnswerPrep(
-        content,
-        prepSnapshotSchema.safeParse(checkpointOf(run.checkpoint).prep).data ?? null,
-        String(user.rows[0]?.content ?? ''),
-      );
-      finalContent = resolved.content;
-      prepPayload = resolved.prep;
-      const last = ui?.blocks.at(-1);
-      if (ui && last?.type === 'markdown') {
-        const block = resolveAnswerPrep(last.props.text, null, '').content;
-        if (block !== last.props.text) {
-          ui = { ...ui, blocks: [...ui.blocks.slice(0, -1), { ...last, props: { text: block } }] };
-        }
-      }
-      await tx.query(`update messages set status = $2, content = $3, suggestions = $4::jsonb, ui = $5::jsonb where id = $1`, [
-        assistantMessageId,
-        messageStatus,
-        finalContent,
-        !user.rows[0]?.skipped && resolved.suggestions.length ? JSON.stringify(resolved.suggestions) : null,
-        ui ? JSON.stringify(ui) : null,
-      ]);
-    } else {
-      await tx.query(`update messages set status = $2 where id = $1`, [
-        assistantMessageId,
-        messageStatus,
-      ]);
-    }
-    await tx.query(
-      `update runs set status = $2, error_code = $3, finished_at = now(), lease_token = null, lease_until = null,
-         updated_at = now(), version = version + 1 where id = $1`,
-      [runId, status, errorCode],
-    );
-    const event =
-      status === 'completed'
-        ? 'run.completed'
-        : status === 'cancelled'
-          ? 'run.cancelled'
-          : 'run.failed';
-    const payload =
-      status === 'failed'
-        ? {
-            assistant_message_id: assistantMessageId,
-            partial_content: content,
-            error_code: errorCode,
-            safe_message: errorCode,
-            usage: publicUsage(run.usage),
-          }
-        : {
-            assistant_message_id: assistantMessageId,
-            final_content: finalContent,
-            ...(replaceContent ? { ui: null } : ui && finalContent !== content ? { ui } : {}),
-            ...(prepPayload ? { prep: prepPayload, conversation_id: String(run.conversation_id) } : {}),
-            usage: publicUsage(run.usage),
-          };
-    await appendEvent(tx, ownerId, runId, event, payload);
-  };
-  if (token) {
-    const done = await locked(runId, token, apply);
-    void done;
-    return;
   }
-  await workerQuery(async (tx) => {
-    const found = await tx.query('select * from runs where id = $1 for update', [runId]);
-    const run = found.rows[0];
-    if (!run || ['completed', 'cancelled', 'failed'].includes(String(run.status))) return;
-    await apply(tx, run as Record<string, unknown>);
-  });
+  const message = await tx.query('select content, ui from messages where id = $1', [
+    assistantMessageId,
+  ]);
+  const replaceContent = status === 'completed' && completedContent !== undefined;
+  const content = replaceContent
+    ? completedContent
+    : String(message.rows[0]?.content ?? '');
+  let finalContent = content;
+  let ui: UiDocument | undefined = replaceContent ? undefined : uiDocumentSchema.safeParse(message.rows[0]?.ui).data;
+  const messageStatus =
+    status === 'completed'
+      ? 'complete'
+      : status === 'cancelled'
+        ? 'cancelled'
+        : content
+          ? 'partial'
+          : 'failed';
+  let prepPayload: ReturnType<typeof resolveAnswerPrep>['prep'] = null;
+  if (messageStatus === 'complete') {
+    // A provider can still suggest replies that solicit deliberately skipped data.
+    const user = await tx.query(
+      `select content, exists (
+         select 1 from agent_questions where run_id = $2 and status = 'skipped'
+       ) as skipped from messages where id = $1`,
+      [run.user_message_id, runId],
+    );
+    const resolved = resolveAnswerPrep(
+      content,
+      prepSnapshotSchema.safeParse(checkpointOf(run.checkpoint).prep).data ?? null,
+      String(user.rows[0]?.content ?? ''),
+    );
+    finalContent = resolved.content;
+    prepPayload = resolved.prep;
+    const last = ui?.blocks.at(-1);
+    if (ui && last?.type === 'markdown') {
+      const block = resolveAnswerPrep(last.props.text, null, '').content;
+      if (block !== last.props.text) {
+        ui = { ...ui, blocks: [...ui.blocks.slice(0, -1), { ...last, props: { text: block } }] };
+      }
+    }
+    await tx.query(`update messages set status = $2, content = $3, suggestions = $4::jsonb, ui = $5::jsonb where id = $1`, [
+      assistantMessageId,
+      messageStatus,
+      finalContent,
+      !user.rows[0]?.skipped && resolved.suggestions.length ? JSON.stringify(resolved.suggestions) : null,
+      ui ? JSON.stringify(ui) : null,
+    ]);
+  } else {
+    await tx.query(`update messages set status = $2 where id = $1`, [
+      assistantMessageId,
+      messageStatus,
+    ]);
+  }
+  await tx.query(
+    `update runs set status = $2, error_code = $3, finished_at = now(), lease_token = null, lease_until = null,
+       updated_at = now(), version = version + 1 where id = $1`,
+    [runId, status, errorCode],
+  );
+  const event =
+    status === 'completed'
+      ? 'run.completed'
+      : status === 'cancelled'
+        ? 'run.cancelled'
+        : 'run.failed';
+  const payload =
+    status === 'failed'
+      ? {
+          assistant_message_id: assistantMessageId,
+          partial_content: content,
+          error_code: errorCode,
+          safe_message: errorCode,
+          usage: publicUsage(run.usage),
+        }
+      : {
+          assistant_message_id: assistantMessageId,
+          final_content: finalContent,
+          ...(replaceContent ? { ui: null } : ui && finalContent !== content ? { ui } : {}),
+          ...(prepPayload ? { prep: prepPayload, conversation_id: String(run.conversation_id) } : {}),
+          usage: publicUsage(run.usage),
+        };
+  await appendEvent(tx, ownerId, runId, event, payload);
+  return status;
 }
 
 function buildThread(
@@ -1548,14 +1466,7 @@ async function canContinue(runId: string, token: string): Promise<boolean> {
   )
     return false;
   if (!run.cancel_requested_at) return true;
-  await settle(
-    runId,
-    String(run.owner_id),
-    'cancelled',
-    null,
-    String(run.assistant_message_id),
-    token,
-  );
+  await settle(runId, token, 'cancelled', null);
   return false;
 }
 

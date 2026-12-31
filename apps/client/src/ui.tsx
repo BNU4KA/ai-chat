@@ -1,5 +1,5 @@
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useReducedMotion } from 'react-native-reanimated';
+import { useMotionPaused } from './motion';
 import { ui, cardFrame } from './ui-tokens';
 import { Pressable, Text, TextInput } from './locale-ui';
 import { FoolSpinner } from './fool-spinner';
@@ -18,6 +18,7 @@ export function Button({
   label,
   quiet = false,
   expanded,
+  selected,
   ref,
 }: {
   children: ReactNode;
@@ -28,6 +29,7 @@ export function Button({
   label?: string;
   quiet?: boolean;
   expanded?: boolean;
+  selected?: boolean;
   ref?: Ref<ComponentRef<typeof Pressable>>;
 }) {
   const { colors: c } = useTheme();
@@ -37,6 +39,8 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       aria-expanded={expanded}
+      aria-pressed={selected}
+      accessibilityState={selected === undefined ? undefined : { selected, disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed, hovered }) => ({
@@ -155,9 +159,9 @@ export function ErrorNotice({ error, centered }: { error: unknown; centered?: bo
 
 export function Loading() {
   const { colors: c } = useTheme();
-  const reduced = useReducedMotion();
-  const opacity = useRef(new Animated.Value(0)).current;
-  const scale = useRef(new Animated.Value(0.96)).current;
+  const reduced = useMotionPaused();
+  const opacity = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const scale = useRef(new Animated.Value(reduced ? 1 : 0.96)).current;
   useEffect(() => {
     if (reduced) {
       opacity.setValue(1);

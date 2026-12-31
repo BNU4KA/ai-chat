@@ -160,7 +160,7 @@ export function ReasoningEffortButton({
         >
           <ChatGptIcon name="sliders" size={17} color={value ? c.info : c.muted} />
           {wide && (
-            <Text style={{ fontSize: ui.type.caption, fontWeight: '500', color: value ? c.info : c.muted }}>
+            <Text style={{ fontSize: ui.type.caption, fontWeight: '500', color: value ? c.infoText : c.muted }}>
               {value ? labels[value] : 'Effort'}
             </Text>
           )}

@@ -13,6 +13,16 @@ tar -xzf "$archive" -C "$web"
 rm -f "$archive"
 find "$web" -type d -exec chmod 0755 {} +
 find "$web" -type f -exec chmod 0644 {} +
+oldweb=$(readlink -e /srv/ai-chat/current || true)
+# Keep lazy imports working in tabs running the preceding release. Do not
+# carry inherited symlinks into later releases or replace current files.
+if [[ -n $oldweb && -d "$web/_expo/static/js/web" ]]; then
+  for chunk in "$oldweb"/_expo/static/js/web/*-*.js; do
+    dest="$web/_expo/static/js/web/${chunk##*/}"
+    [[ -f $chunk && ! -L $chunk && ! -e $dest ]] || continue
+    ln -s "$chunk" "$dest"
+  done
+fi
 ln -sfn "$web" /srv/ai-chat/current
 curl --fail --silent --max-time 5 http://127.0.0.1:3001/health/ready >/dev/null
 readlink -f /srv/ai-chat/current

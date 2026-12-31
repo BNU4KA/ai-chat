@@ -1,5 +1,5 @@
 import { ModalPanel } from './modal-panel';
-import { useCallback, useEffect, useId, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ComponentRef } from 'react';
 import {
   Linking,
   Platform,
@@ -17,10 +17,11 @@ import { useAuth } from './auth';
 import { useTheme, type ThemeChoice } from './theme';
 import { saveProfilePreferences, useCredential, useProfile } from './queries';
 import { api, json } from './api';
-import { useReducedMotion } from 'react-native-reanimated';
+import { useMotionPaused } from './motion';
 import { ui } from './ui-tokens';
 import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
 import { Button, Copy, ErrorNotice, Field } from './ui';
+import { ReadFailure } from './read-failure';
 import { showToast } from './toast';
 import { TimezonePickerModal, deviceTimezone } from './timezone-picker';
 import type { Integration } from './types';
@@ -90,7 +91,9 @@ export function SettingsContent({
   const { choice, saveLanguage, t } = useLocale();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [languageBusy, setLanguageBusy] = useState(false);
-  const [generativeUiBusy, setGenerativeUiBusy] = useState(false);
+  const [pendingUi, setPendingUi] = useState<boolean>();
+  const generativeUiBusy = pendingUi !== undefined;
+  const themeIntent = useRef(0);
   const cache = useQueryClient();
   const auth = useAuth();
   const ownerId = auth.session?.user.id;
@@ -104,7 +107,7 @@ export function SettingsContent({
     [generativeUiDescriptionId],
   );
   const saved = useCredential();
-  const { setChoice, colors: c, isDark } = useTheme();
+  const { setChoice, colors: c } = useTheme();
   const wide = useWindowDimensions().width >= ui.desktop;
 
   const [key, setKey] = useState('');
@@ -120,7 +123,7 @@ export function SettingsContent({
     queryKey: ['integration'],
     queryFn: () => api<Integration>('/v1/integrations/google'),
     enabled: tab === 'connections',
-    refetchInterval: 5000,
+    refetchInterval: (query) => query.state.status === 'error' ? false : 5000,
     retry: false,
   });
 
@@ -134,13 +137,14 @@ export function SettingsContent({
   }, [profile.data]);
 
   async function saveKey() {
+    if (!saved.isSuccess || busy) return;
     setBusy(true);
     setError(null);
     setNotice('');
     try {
       await api(
         '/v1/credentials/openrouter',
-        json('PUT', { api_key: key }, saved.data?.version ?? 0),
+        json('PUT', { api_key: key }, saved.data.version),
       );
       setKey('');
       setNotice('Key saved securely.');
@@ -155,26 +159,29 @@ export function SettingsContent({
 
   async function appearance(theme: ThemeChoice) {
     if (!profile.data || profile.data.id !== ownerId) return;
+    const intent = ++themeIntent.current;
+    setError(null);
     try {
       const current = await saveProfilePreferences(cache, profile.data, { theme });
-      if (current && current.id === ownerId) setChoice(current.theme);
+      if (intent !== themeIntent.current || current?.id !== ownerId || current.theme !== theme) return;
+      setChoice(theme);
       showToast('Appearance updated.');
     } catch (e) {
-      setError(e);
+      if (intent === themeIntent.current) setError(e);
     }
   }
 
   const saveGenerativeUi = useCallback(
     async (enabled: boolean) => {
       if (!profile.data || profile.data.id !== ownerId || generativeUiBusy) return;
-      setGenerativeUiBusy(true);
+      setPendingUi(enabled);
       setError(null);
       try {
         await saveProfilePreferences(cache, profile.data, { generative_ui: enabled });
       } catch (e) {
         setError(e);
       } finally {
-        setGenerativeUiBusy(false);
+        setPendingUi(undefined);
       }
     },
     [cache, generativeUiBusy, ownerId, profile.data],
@@ -191,6 +198,7 @@ export function SettingsContent({
   }
 
   async function connectGoogle(capability: 'gmail' | 'calendar') {
+    if (!integration.isSuccess || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -208,15 +216,20 @@ export function SettingsContent({
   }
 
   async function disconnectGoogle(capability: 'gmail' | 'calendar') {
+    if (!integration.isSuccess || busy) return;
+    setBusy(true);
+    setError(null);
     try {
       await api(
         `/v1/integrations/google/capabilities/${capability}`,
-        json('DELETE', undefined, integration.data?.version),
+        json('DELETE', undefined, integration.data.version),
       );
       await cache.invalidateQueries({ queryKey: ['integration'] });
       await cache.invalidateQueries({ queryKey: ['capabilities'] });
     } catch (e) {
       setError(e);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -350,7 +363,7 @@ export function SettingsContent({
             gap: wide ? 12 : 8,
           }}
         >
-          <ErrorNotice error={error ?? profile.error ?? saved.error} />
+          <ErrorNotice error={error ?? profile.error} />
           {!!notice && (
             <View
               style={{
@@ -358,10 +371,10 @@ export function SettingsContent({
                 paddingHorizontal: 12,
                 paddingVertical: 8,
                 borderRadius: ui.radius.row,
-                backgroundColor: isDark ? 'rgba(16, 163, 127, 0.16)' : 'rgba(16, 163, 127, 0.1)',
+                backgroundColor: c.successSoft,
               }}
             >
-              <Text style={{ fontSize: ui.type.caption, color: c.success }}>{notice}</Text>
+              <Text style={{ fontSize: ui.type.caption, color: c.successText }}>{notice}</Text>
             </View>
           )}
 
@@ -372,6 +385,8 @@ export function SettingsContent({
                   {(['system', 'light', 'dark'] as ThemeChoice[]).map((theme) => (
                     <Button
                       key={theme}
+                      disabled={!profile.data}
+                      selected={profile.data?.theme === theme}
                       secondary={profile.data?.theme !== theme}
                       onPress={() => void appearance(theme)}
                     >
@@ -393,7 +408,7 @@ export function SettingsContent({
                   accessibilityHint={Platform.select({ native: t(generativeUiDescription) })}
                   disabled={!profile.data || generativeUiBusy}
                   onValueChange={saveGenerativeUi}
-                  value={profile.data?.generative_ui === true}
+                  value={pendingUi ?? (profile.data?.generative_ui === true)}
                 />
               </SettingRow>
 
@@ -508,17 +523,22 @@ export function SettingsContent({
               label="OpenRouter key"
               description="Your key is encrypted on the server. Model requests use your OpenRouter balance. Other service costs are separate."
             >
-              <Copy small muted>
-                {!saved.data?.configured
-                  ? 'No key connected'
-                  : saved.data.source === 'managed'
-                    ? saved.data.has_personal_key
-                      ? 'Using an administrator key. Your saved key is not in use.'
-                      : 'Using an administrator key.'
-                    : `Connected · ••••${saved.data.last_four ?? ''}`}
-              </Copy>
+              {saved.isPending && <Copy small muted>Checking the OpenRouter key…</Copy>}
+              <ReadFailure queries={[saved]} message="Could not check the OpenRouter key." />
+              {saved.data && (saved.isSuccess || saved.data.configured) && (
+                <Copy small muted>
+                  {!saved.data.configured
+                    ? 'No key connected'
+                    : saved.data.source === 'managed'
+                      ? saved.data.has_personal_key
+                        ? 'Using an administrator key. Your saved key is not in use.'
+                        : 'Using an administrator key.'
+                      : `Connected · ••••${saved.data.last_four ?? ''}`}
+                </Copy>
+              )}
               <Field
                 accessibilityLabel="OpenRouter API key"
+                editable={saved.isSuccess && !busy}
                 placeholder="New OpenRouter API key"
                 value={key}
                 onChangeText={setKey}
@@ -530,12 +550,13 @@ export function SettingsContent({
                 <Button secondary onPress={() => setShow(!show)}>
                   {show ? 'Hide key' : 'Show key'}
                 </Button>
-                <Button disabled={busy || !key.trim()} onPress={() => void saveKey()}>
+                <Button disabled={!saved.isSuccess || busy || !key.trim()} onPress={() => void saveKey()}>
                   {busy ? 'Validating…' : 'Save key'}
                 </Button>
                 {saved.data?.has_personal_key && (
                   <Button
                     secondary
+                    disabled={!saved.isSuccess || busy}
                     onPress={() =>
                       void api(
                         '/v1/credentials/openrouter',
@@ -568,7 +589,8 @@ export function SettingsContent({
                 label="Google connections"
                 description="Connect only the services you want the agent to use. Writes require a separate confirmation in the chat."
               >
-                <ErrorNotice error={integration.error} />
+                {integration.isPending && <Copy small muted>Checking Google connections…</Copy>}
+                <ReadFailure queries={[integration]} message="Could not check Google connections." />
                 {integration.data?.account_email && (
                   <Copy small>Connected account: {integration.data.account_email}</Copy>
                 )}
@@ -583,23 +605,27 @@ export function SettingsContent({
                       : 'Read primary-calendar events, check availability, and create or update approved events.'
                   }
                 >
-                  <Copy small muted>
-                    {integration.data?.capabilities[capability]
-                      ? integration.data.status === 'reauth_required'
-                        ? 'Authorization expired — reconnect'
-                        : 'Connected'
-                      : 'Not connected'}
-                  </Copy>
-                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                    {integration.data?.capabilities[capability] && (
-                      <Button secondary onPress={() => void disconnectGoogle(capability)}>
-                        Disconnect and stop related tasks
+                  {integration.data && (integration.isSuccess || integration.data.capabilities[capability]) && (
+                    <Copy small muted>
+                      {integration.data.capabilities[capability]
+                        ? integration.data.status === 'reauth_required'
+                          ? 'Authorization expired — reconnect'
+                          : 'Connected'
+                        : 'Not connected'}
+                    </Copy>
+                  )}
+                  {integration.isSuccess && (
+                    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                      {integration.data.capabilities[capability] && (
+                        <Button secondary disabled={busy} onPress={() => void disconnectGoogle(capability)}>
+                          Disconnect and stop related tasks
+                        </Button>
+                      )}
+                      <Button disabled={busy} onPress={() => void connectGoogle(capability)}>
+                        {integration.data.capabilities[capability] ? 'Reconnect' : 'Connect'}
                       </Button>
-                    )}
-                    <Button disabled={busy} onPress={() => void connectGoogle(capability)}>
-                      {integration.data?.capabilities[capability] ? 'Reconnect' : 'Connect'}
-                    </Button>
-                  </View>
+                    </View>
+                  )}
                 </SettingRow>
               ))}
               <View style={{ paddingTop: 12 }}>
@@ -706,7 +732,7 @@ export function SettingsModal({
   initialTab?: SettingsTab;
 }) {
   const { isDark } = useTheme();
-  const reduced = useReducedMotion();
+  const reduced = useMotionPaused();
   const [bodyReady, setBodyReady] = useState(false);
 
 
@@ -715,7 +741,11 @@ export function SettingsModal({
       setBodyReady(false);
       return;
     }
-    const t = setTimeout(() => setBodyReady(true), reduced ? 0 : 100);
+    if (reduced) {
+      setBodyReady(true);
+      return;
+    }
+    const t = setTimeout(() => setBodyReady(true), 100);
     return () => clearTimeout(t);
   }, [visible, reduced]);
 

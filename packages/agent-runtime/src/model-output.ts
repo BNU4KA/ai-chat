@@ -36,20 +36,31 @@ export function createModelOutput({
   let rejected = 0;
   let projection = '';
   let buffer = '';
-  let lastFlush = Date.now();
-  const flush = async (force: boolean) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  let pending = Promise.resolve();
+  const failure = new AbortController();
+
+  // A timed write can still hold the lease lock when another delta, a widget
+  // or the terminal response arrives. Admit all of them in arrival order.
+  const enqueue = (write: () => Promise<void>) => {
+    pending = pending.then(write);
+    // The timer has no awaiting caller. Interrupt the provider on failure and
+    // retain the rejected promise so the terminal path observes it as well.
+    void pending.catch((error: unknown) => {
+      clearTimeout(timer);
+      timer = undefined;
+      failure.abort(error);
+    });
+    return pending;
+  };
+  const flush = async () => {
+    clearTimeout(timer);
+    timer = undefined;
     if (!buffer) return;
-    if (
-      !force &&
-      Buffer.byteLength(buffer) < LIMITS.eventFlushBytes &&
-      Date.now() - lastFlush < LIMITS.eventFlushMs
-    ) {
-      return;
-    }
     const delta = buffer;
     buffer = '';
-    lastFlush = Date.now();
-    await locked(runId, token, async (tx, run) => {
+    const saved = await locked(runId, token, async (tx, run) => {
       if (generativeUi) {
         const current = await tx.query('select ui from messages where id = $1', [
           run.assistant_message_id,
@@ -74,6 +85,16 @@ export function createModelOutput({
         delta,
       });
     });
+    if (saved === null) throw new Error('Worker lease lost');
+  };
+  const append = async (text: string) => {
+    if (!text) return;
+    buffer += text;
+    if (Buffer.byteLength(buffer) >= LIMITS.eventFlushBytes) return flush();
+    if (!closed && !timer) {
+      timer = setTimeout(() => void enqueue(flush), LIMITS.eventFlushMs);
+      timer.unref();
+    }
   };
   const accept = async (pieces: ReturnType<NonNullable<typeof uiStream>['push']>) => {
     for (const piece of pieces) {
@@ -87,8 +108,7 @@ export function createModelOutput({
       if (piece.kind === 'text') {
         const text = piece.text.replaceAll('\0', '\uFFFD').replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
         projection += text;
-        buffer += text;
-        await flush(false);
+        await append(text);
         continue;
       }
       const valid = piece.block;
@@ -96,7 +116,7 @@ export function createModelOutput({
         rejected++;
         continue;
       }
-      await flush(true);
+      await flush();
       const fallback = await locked(runId, token, async (tx, run) => {
         if (run.cancel_requested_at) return '';
         const current = await tx.query('select content, ui from messages where id = $1', [
@@ -135,24 +155,33 @@ export function createModelOutput({
         });
         return delta;
       });
-      projection += fallback ?? '';
+      if (fallback === null) throw new Error('Worker lease lost');
+      projection += fallback;
     }
   };
   let streamed = false;
-  const onDelta = async (text: string) => {
+  const ingest = async (text: string) => {
     if (!text || requireDraft) return;
     streamed = true;
     if (uiStream) return accept(uiStream.push(text));
-    buffer += text;
-    await flush(false);
+    await append(text);
   };
+  const onDelta = (text: string) => closed ? Promise.resolve() : enqueue(() => ingest(text));
+
+  function close(aborted: boolean, result?: ModelResult) {
+    if (closed) return pending;
+    closed = true;
+    clearTimeout(timer);
+    return enqueue(async () => {
+      if (!streamed && result?.text) await ingest(result.text);
+      // Only complete records may survive a length stop or cancellation.
+      if (uiStream && !aborted && !result?.truncated) await accept(uiStream.finish());
+      await flush();
+    });
+  }
 
   async function finish(result: ModelResult, aborted: boolean) {
-    if (!streamed && result.text) await onDelta(result.text);
-    // A length stop can split a JSON string or a tool call. Keep only the
-    // complete records already emitted, and never execute a partial call.
-    if (uiStream && !aborted && !result.truncated) await accept(uiStream.finish());
-    await flush(true);
+    await close(aborted, result);
     if (rejected)
       console.warn({
         service: 'worker',
@@ -191,12 +220,8 @@ export function createModelOutput({
     }
     return assistantMessage;
   }
-  async function interrupt(aborted: boolean) {
-    if (uiStream && !aborted) await accept(uiStream.finish());
-    await flush(true);
-  }
   function hasContent(result: ModelResult) {
     return !!hideModelSuffix(uiStream ? projection : result.text).trim();
   }
-  return { onDelta, finish, interrupt, message, hasContent };
+  return { onDelta, finish, interrupt: close, message, hasContent, signal: failure.signal };
 }

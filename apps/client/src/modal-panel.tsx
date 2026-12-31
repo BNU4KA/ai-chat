@@ -23,11 +23,12 @@ import {
   type ViewProps,
   type ViewStyle,
 } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { useMotionPaused } from './motion';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from './locale-ui';
 import { useTheme } from './theme';
 import { ui } from './ui-tokens';
+import { usePanelFocus } from './overlay-focus';
 
 const Target = createContext<RefObject<ComponentRef<typeof View> | null> | undefined>(undefined);
 
@@ -72,10 +73,12 @@ export function ModalPanel({
   const target = useContext(Target);
   const inset = useSafeAreaInsets();
   const sheet = useWindowDimensions().width < ui.desktop;
-  const reduced = useReducedMotion();
+  const reduced = useMotionPaused();
   const progress = useRef(new Animated.Value(0)).current;
   const drag = useRef(new Animated.Value(0)).current;
   const [present, setPresent] = useState(visible);
+  const panel = useRef<ComponentRef<typeof View>>(null);
+  usePanelFocus(panel, visible);
   // Preserve the last contents and anchor while the parent clears its selection.
   const last = useRef({ children: visible ? children : null, desktopStyle });
   const hidden = useRef(onHidden);
@@ -177,6 +180,7 @@ export function ModalPanel({
           }}
         >
           <Animated.View
+            ref={panel}
             testID={testID}
             accessibilityViewIsModal
             onAccessibilityEscape={close}

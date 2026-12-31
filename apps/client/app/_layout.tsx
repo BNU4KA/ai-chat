@@ -21,12 +21,25 @@ import { useProfile } from '../src/queries';
 import { rememberReturnPath, consumeReturnPath } from '../src/return-path';
 import { useVisualViewportFrame } from '../src/visual-viewport';
 
+import { ReducedMotionConfig, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
+import { useMotionPaused } from '../src/motion';
 import { LaunchSplash } from '../src/launch-splash';
 
 if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync();
 
+// Reanimated captures the system setting on launch. Apply a single override
+// for all layout/entry transitions without subscribing every history row.
+function MotionPolicy() {
+  const initial = useReducedMotion();
+  const paused = useMotionPaused();
+  return paused === initial ? null : (
+    <ReducedMotionConfig mode={paused ? ReduceMotion.Always : ReduceMotion.Never} />
+  );
+}
+
 function Navigation() {
-  const { session, ready } = useAuth();
+  const paused = useMotionPaused(Platform.OS !== 'web');
+  const { session, ready, signedOut } = useAuth();
   const offline = useSyncExternalStore(watchConnection, disconnected, () => false);
   const path = usePathname();
   const { colors, isDark, ready: themeReady, setChoice } = useTheme();
@@ -54,10 +67,10 @@ function Navigation() {
   useEffect(() => {
     if (!ready || !navigation?.key) return;
     if (!session && !isPublic) {
-      rememberReturnPath(path);
+      if (!signedOut) rememberReturnPath(path);
       router.replace('/sign-in');
     } else if (session && path === '/sign-in') router.replace((consumeReturnPath() ?? '/') as Href);
-  }, [ready, session, isPublic, path, router, navigation?.key]);
+  }, [ready, session, signedOut, isPublic, path, router, navigation?.key]);
   return (
     <SafeAreaProvider>
       <View style={[styles.fill, { backgroundColor: colors.background }]}>
@@ -69,7 +82,7 @@ function Navigation() {
             screenOptions={{
               headerShown: false,
               contentStyle: { backgroundColor: colors.background },
-              animation: Platform.OS === 'web' ? 'none' : 'default',
+              animation: Platform.OS === 'web' || paused ? 'none' : 'default',
             }}
           >
             <Stack.Screen
@@ -97,7 +110,7 @@ function Navigation() {
   );
 }
 
-export default function RootLayout() {
+function AccountCache() {
   const [cache] = useState(
     () =>
       new QueryClient({
@@ -107,18 +120,31 @@ export default function RootLayout() {
         },
       }),
   );
+  useEffect(() => () => cache.clear(), [cache]);
+  return (
+    <QueryClientProvider client={cache}>
+      <LocaleProvider>
+        <Navigation />
+      </LocaleProvider>
+    </QueryClientProvider>
+  );
+}
+
+function AccountNavigation() {
+  const { session } = useAuth();
+  return <AccountCache key={session?.user.id ?? 'anonymous'} />;
+}
+
+export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.fill}>
       <KeyboardProvider>
-        <QueryClientProvider client={cache}>
-          <ThemeProvider>
-            <AuthProvider>
-              <LocaleProvider>
-                <Navigation />
-              </LocaleProvider>
-            </AuthProvider>
-          </ThemeProvider>
-        </QueryClientProvider>
+        <MotionPolicy />
+        <ThemeProvider>
+          <AuthProvider>
+            <AccountNavigation />
+          </AuthProvider>
+        </ThemeProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>
   );

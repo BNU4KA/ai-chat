@@ -1,7 +1,8 @@
 import { ui } from './ui-tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { transferDraft } from './draft-transfer';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import * as Clipboard from 'expo-clipboard';
 import { Platform, ScrollView, Share, View, useWindowDimensions } from 'react-native';
 import { useRouter, useLocalSearchParams, type Href } from 'expo-router';
 import { Dialog } from './dialog';
@@ -12,19 +13,23 @@ import {
   type z,
   type projectSchema,
   type documentSchema,
+  type documentSummarySchema,
   type scheduleSchema,
 } from '@ai-chat/contracts';
-import { api, apiEnvelope, authorizedFetch, json } from './api';
+import { api, ApiError, apiEnvelope, authorizedFetch, json } from './api';
+import { accountScope } from './account-scope';
+import { documentEdits, forgetDocumentEdits, hasEdits } from './document-edits';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
 import { Button, Copy, ErrorNotice, Field, Panel, Choice } from './ui';
-import { Pressable, Text } from './locale-ui';
+import { Text } from './locale-ui';
 import { Markdown } from './markdown';
 import { useModels, useCredential, useProfile, useCapabilities } from './queries';
 import { useLocale } from './locale';
 import { ConversationSidebar, useSidebarMotion } from './sidebar';
 import { ConversationDrawer } from './conversation-drawer';
-import { ChatGptIcon } from './chatgpt-icons';
+import { IconButton } from './icon-button';
+import { ConversationActionDialog, type ConversationAction } from './conversation-action-dialog';
 import { usePinnedChats } from './pinned-chats';
 import { SearchModal } from './search-modal';
 import { EmptySection, SectionAction, SectionItem, SectionFormHeader } from './workspace-section';
@@ -32,24 +37,48 @@ import { SettingsModal } from './settings-modal';
 import type { Conversation } from './types';
 export type Project = z.infer<typeof projectSchema>;
 export type Document = z.infer<typeof documentSchema>;
-const headerControl = {
-  width: 36,
-  height: 36,
-  borderRadius: 18,
-  alignItems: 'center',
-  justifyContent: 'center',
-} as const;
-
 export type Schedule = z.infer<typeof scheduleSchema>;
-export function useProjects() {
-  return useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/v1/projects') });
+export function useProjects(enabled: boolean) {
+  return useQuery({
+    queryKey: ['projects'], enabled,
+    queryFn: ({ signal }) => api<Project[]>('/v1/projects', { signal }),
+  });
 }
-export function useDocuments() {
-  return useQuery({ queryKey: ['documents'], queryFn: () => api<Document[]>('/v1/documents') });
+export function useDocuments(enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ['documents', 'summary'],
+    enabled,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      apiEnvelope<z.infer<typeof documentSummarySchema>[]>(
+        '/v1/documents?view=summary' + (pageParam ? '&cursor=' + encodeURIComponent(pageParam) : ''),
+        { signal },
+      ),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    select: (result) => result.pages.flatMap((page) => page.data),
+  });
+}
+export function useDocument(id: string | undefined) {
+  return useQuery({
+    queryKey: ['document', id],
+    queryFn: ({ signal }) => api<Document>(`/v1/documents/${id}`, { signal }),
+    enabled: !!id,
+  });
+}
+export function MoreDocuments({ list }: { list: ReturnType<typeof useDocuments> }) {
+  if (!list.hasNextPage) return null;
+  return (
+    <Button secondary disabled={list.isFetchingNextPage}
+      onPress={() => void list.fetchNextPage({ cancelRefetch: false })}>
+      Load more documents
+    </Button>
+  );
 }
 export async function exportDocument(doc: Document, format: 'md' | 'html') {
+  const { signal } = accountScope();
   const response = await authorizedFetch(`/v1/documents/${doc.id}/export?format=${format}`);
   const text = await response.text();
+  if (signal.aborted) return;
   if (Platform.OS === 'web') {
     const url = URL.createObjectURL(
       new Blob([text], { type: format === 'html' ? 'text/html' : 'text/markdown' }),
@@ -62,41 +91,40 @@ export async function exportDocument(doc: Document, format: 'md' | 'html') {
   } else await Share.share({ title: doc.title, message: text });
 }
 export function DocumentEditor({
-  document: doc,
-  onSaved,
+  document: source,
   onRefine,
 }: {
   document: Document;
-  onSaved: (doc: Document) => void;
   onRefine?: (prompt: string) => void;
 }) {
-  const [title, setTitle] = useState(doc.title),
-    [content, setContent] = useState(doc.content),
-    [preview, setPreview] = useState(false);
-  const [selection, setSelection] = useState({ start: 0, end: 0 }),
-    [replacement, setReplacement] = useState(''),
-    [instruction, setInstruction] = useState('');
-  const [error, setError] = useState<unknown>(),
-    [busy, setBusy] = useState(false),
-    [showVersions, setShowVersions] = useState(false);
+  const [{ signal }] = useState(accountScope);
+  const [editor] = useState(() => documentEdits(signal, source));
+  const edit = useSyncExternalStore(editor.subscribe, editor.read, editor.read);
+  const { base: doc, title, content, selection, replacement, instruction, busy, error } = edit;
+  const [preview, setPreview] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [actionError, setActionError] = useState<unknown>();
+  const conflict = error instanceof ApiError && error.code === 'VERSION_CONFLICT';
   const cache = useQueryClient();
-  useEffect(() => {
-    setTitle(doc.title);
-    setContent(doc.content);
-    setSelection({ start: 0, end: 0 });
-  }, [doc.id, doc.version, doc.title, doc.content]);
+  useLayoutEffect(() => editor.receive(source), [editor, source]);
   const versions = useQuery({
     queryKey: ['document-versions', doc.id, doc.version],
     queryFn: () => api<(Document & { document_id: string })[]>(`/v1/documents/${doc.id}/revisions`),
     enabled: showVersions,
   });
-  async function save(range = false) {
-    setBusy(true);
-    setError(null);
+  async function save(mode: 'save' | 'replace' | 'reload' = 'save') {
+    const submitted = editor.read();
+    if (submitted.busy || signal.aborted) return;
+    const range = mode === 'replace';
+    const reload = mode === 'reload';
+    setCopied(false);
+    setActionError(null);
+    editor.update({ busy: true, error: reload ? error : null });
     try {
       const updated = await api<Document>(
         range ? `/v1/documents/${doc.id}/replace` : `/v1/documents/${doc.id}`,
-        json(
+        reload ? undefined : json(
           range ? 'POST' : 'PATCH',
           range
             ? {
@@ -108,33 +136,37 @@ export function DocumentEditor({
           doc.version,
         ),
       );
-      onSaved(updated);
-      setReplacement('');
-      await cache.invalidateQueries({ queryKey: ['documents'] });
+      if (signal.aborted) return;
+      editor.saved(submitted, updated, range);
+      const newer = (current?: Document) => current && current.version > updated.version ? current : updated;
+      cache.setQueryData<Document>(['document', updated.id], newer);
+      void cache.invalidateQueries({ queryKey: ['documents'] });
     } catch (e) {
-      setError(e);
-    } finally {
-      setBusy(false);
+      if (reload) setActionError(e);
+      editor.update({ busy: false, error: reload ? error : e });
     }
   }
   return (
     <Panel testID="document-editor">
-      <Copy>Document · version {doc.version}</Copy>
-      <Field accessibilityLabel="Document title" value={title} onChangeText={setTitle} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Copy>Document · version {doc.version}</Copy>
+        {hasEdits(edit) && <Copy small muted>Unsaved changes</Copy>}
+      </View>
+      <Field accessibilityLabel="Document title" value={title} onChangeText={(title) => editor.update({ title })} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Button quiet secondary onPress={() => setPreview(!preview)}>
           {preview ? 'Edit' : 'Preview'}
         </Button>
-        <Button disabled={busy} onPress={() => void save()}>
+        <Button disabled={busy || conflict} onPress={() => void save()}>
           Save version
         </Button>
         <Button quiet secondary onPress={() => setShowVersions(!showVersions)}>
           Versions
         </Button>
-        <Button quiet secondary onPress={() => void exportDocument(doc, 'md').catch(setError)}>
+        <Button quiet secondary onPress={() => void exportDocument(doc, 'md').catch(setActionError)}>
           Export Markdown
         </Button>
-        <Button quiet secondary onPress={() => void exportDocument(doc, 'html').catch(setError)}>
+        <Button quiet secondary onPress={() => void exportDocument(doc, 'html').catch(setActionError)}>
           Export HTML
         </Button>
       </View>
@@ -145,8 +177,8 @@ export function DocumentEditor({
           accessibilityLabel="Document content"
           multiline
           value={content}
-          onChangeText={setContent}
-          onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
+          onChangeText={(content) => editor.update({ content })}
+          onSelectionChange={(e) => editor.update({ selection: e.nativeEvent.selection })}
           style={{ minHeight: 220, maxHeight: 420, textAlignVertical: 'top', borderRadius: 16 }}
         />
       )}
@@ -159,12 +191,12 @@ export function DocumentEditor({
             placeholder="Replacement text"
             multiline
             value={replacement}
-            onChangeText={setReplacement}
+            onChangeText={(replacement) => editor.update({ replacement })}
           />
           <Button
             secondary
-            disabled={busy || content !== doc.content}
-            onPress={() => void save(true)}
+            disabled={busy || conflict || content !== doc.content}
+            onPress={() => void save('replace')}
           >
             Replace selection and save
           </Button>
@@ -176,7 +208,7 @@ export function DocumentEditor({
             accessibilityLabel="Document revision instruction"
             placeholder="How should the selected passage or document change?"
             value={instruction}
-            onChangeText={setInstruction}
+            onChangeText={(instruction) => editor.update({ instruction })}
           />
           <Button
             secondary
@@ -201,18 +233,32 @@ export function DocumentEditor({
             key={v.version}
             secondary
             onPress={() => {
-              setTitle(v.title);
-              setContent(v.content);
+              editor.update({ title: v.title, content: v.content, selection: { start: 0, end: 0 } });
               setPreview(false);
             }}
           >
             Load version {v.version} into editor
           </Button>
         ))}
-      <ErrorNotice error={error ?? versions.error} />
+      <ErrorNotice error={actionError ?? error ?? versions.error} />
+      {conflict && (
+        <>
+          <Copy>This draft changed elsewhere. Reload replaces your edits.</Copy>
+          <Button quiet onPress={() => void Clipboard.setStringAsync(title + '\n\n' + content).then(setCopied).catch(setActionError)}>
+            {copied ? 'Copied' : 'Copy local text'}
+          </Button>
+          <Button secondary disabled={busy} onPress={() => void save('reload')}>Reload draft</Button>
+        </>
+      )}
     </Panel>
   );
 }
+function workspaceTab(tab?: string) {
+  if (tab === 'notices') return 'notifications';
+  return tab === 'documents' || tab === 'search' || tab === 'schedules' || tab === 'notifications'
+    ? tab : 'projects';
+}
+
 export default function WorkspacePage() {
   const inset = useSafeAreaInsets();
   const params = useLocalSearchParams<{ document?: string; tab?: string }>();
@@ -225,22 +271,12 @@ export default function WorkspacePage() {
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const { columnRef, headerRef } = useSidebarMotion(wide, sidebarExpanded);
   const [drawer, setDrawer] = useState(false);
+  const [conversationAction, setConversationAction] = useState<ConversationAction | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState<'general' | 'connections' | null>(null);
-  const normalizeTab = (val?: string) => (val === 'notices' ? 'notifications' : val || 'projects');
-  const [tab, setTab] = useState(normalizeTab(params.tab)),
-    [error, setError] = useState<unknown>(),
+  const tab = params.document ? 'documents' : workspaceTab(params.tab);
+  const [error, setError] = useState<unknown>(),
     [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (
-      params.tab &&
-      ['projects', 'documents', 'search', 'schedules', 'notifications', 'notices'].includes(
-        params.tab,
-      )
-    ) {
-      setTab(normalizeTab(params.tab));
-    }
-  }, [params.tab]);
   const history = useInfiniteQuery({
     queryKey: ['conversations', ''],
     initialPageParam: null as string | null,
@@ -250,14 +286,15 @@ export default function WorkspacePage() {
       ),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
-  const projects = useProjects(),
-    documents = useDocuments(),
+  const projects = useProjects(tab === 'projects' || tab === 'schedules'),
+    documents = useDocuments(tab === 'documents'),
     credential = useCredential(),
-    models = useModels(!!credential.data?.configured),
+    models = useModels(tab === 'schedules' && !!credential.data?.configured),
     profile = useProfile(),
     caps = useCapabilities();
   const schedules = useQuery({
     queryKey: ['schedules'],
+    enabled: tab === 'schedules',
     queryFn: () => api<Schedule[]>('/v1/schedules'),
     refetchInterval: 10000,
   });
@@ -272,31 +309,23 @@ export default function WorkspacePage() {
   const [project, setProject] = useState<Project | null>(null),
     [name, setName] = useState(''),
     [memory, setMemory] = useState('');
-  const [doc, setDoc] = useState<Document | null>(null),
-    [docTitle, setDocTitle] = useState('');
+  const [docTitle, setDocTitle] = useState('');
   const [modelDialog, setModelDialog] = useState(false),
     [modelSearch, setModelSearch] = useState('');
-  const sourceDocument = useQuery({
-    queryKey: ['document', params.document],
-    queryFn: () => api<Document>(`/v1/documents/${params.document}`),
-    enabled: !!params.document,
-  });
-  useEffect(() => {
-    if (sourceDocument.data) {
-      setDoc(sourceDocument.data);
-      setTab('documents');
-    }
-  }, [sourceDocument.data]);
+  const sourceDocument = useDocument(params.document);
+  const doc = sourceDocument.data;
+  const documentRoute = useRef(0);
+  useLayoutEffect(() => () => { documentRoute.current++; }, [tab, params.document]);
   const [query, setQuery] = useState(''),
     [search, setSearch] = useState(''),
     [offset, setOffset] = useState(0);
   const results = useQuery({
     queryKey: ['message-search', search, offset],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ id: string; conversation_id: string; title: string; snippet: string }[]>(
-        `/v1/search/messages?query=${encodeURIComponent(search)}&offset=${offset}`,
+        `/v1/search/messages?query=${encodeURIComponent(search)}&offset=${offset}`, { signal },
       ),
-    enabled: !!search,
+    enabled: tab === 'search' && !!search,
   });
   const [scheduleTitle, setScheduleTitle] = useState(''),
     [prompt, setPrompt] = useState(''),
@@ -321,7 +350,7 @@ export default function WorkspacePage() {
           conversation_id?: string;
         }[]
       >(`/v1/schedules/${historyId}/history`),
-    enabled: !!historyId,
+    enabled: tab === 'schedules' && !!historyId,
     refetchInterval: 10000,
   });
   useEffect(() => {
@@ -405,9 +434,17 @@ export default function WorkspacePage() {
         router.replace(`/chat/${cid}`);
       }}
       onTogglePin={(item) => togglePin(item.id)}
+      onRename={(target) => {
+        setError(null);
+        setConversationAction({ mode: 'rename', target });
+      }}
+      onDelete={(target) => {
+        setError(null);
+        setConversationAction({ mode: 'delete', target });
+      }}
       onWorkspace={(next) => {
         setDrawer(false);
-        setTab(normalizeTab(next));
+        if (workspaceTab(next) !== tab) router.setParams({ tab: workspaceTab(next), document: undefined });
       }}
       onConnections={() => {
         setDrawer(false);
@@ -443,7 +480,11 @@ export default function WorkspacePage() {
           </View>
         </View>
       )}
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View
+        importantForAccessibility={!wide && drawer ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!wide && drawer}
+        style={{ flex: 1, minWidth: 0 }}
+      >
         <View
           style={{
             height: 52 + inset.top,
@@ -456,18 +497,14 @@ export default function WorkspacePage() {
           }}
         >
           {!wide && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open conversation history"
-              hitSlop={5}
+            <IconButton
+              testID="history-trigger"
+              label="Open conversation history"
+              icon="sidebarHidden"
+              variant="header"
+              expanded={drawer}
               onPress={() => setDrawer(true)}
-              style={({ hovered, pressed }) => ({
-                ...headerControl,
-                backgroundColor: hovered || pressed ? c.hover : c.control,
-              })}
-            >
-              <ChatGptIcon name="sidebarHidden" size={ui.icon.secondary} color={c.text} />
-            </Pressable>
+            />
           )}
           <View ref={headerRef} style={{ flex: 1 }}>
           <Text
@@ -500,18 +537,12 @@ export default function WorkspacePage() {
               ← Back
             </Button>
           ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Back to conversations"
-              hitSlop={5}
+            <IconButton
+              label="Back to conversations"
+              icon="close"
+              variant="header"
               onPress={() => router.replace('/')}
-              style={({ hovered, pressed }) => ({
-                ...headerControl,
-                backgroundColor: hovered || pressed ? c.hover : c.control,
-              })}
-            >
-              <ChatGptIcon name="close" size={ui.icon.secondary} color={c.text} />
-            </Pressable>
+            />
           )}
         </View>
 
@@ -533,7 +564,8 @@ export default function WorkspacePage() {
             gap: 18,
           }}
         >
-          <ErrorNotice error={error ?? projects.error ?? documents.error ?? sourceDocument.error} />
+          <ErrorNotice error={error ?? (tab === 'documents' ? documents.error ?? sourceDocument.error
+            : tab === 'projects' || tab === 'schedules' ? projects.error : null)} />
           {tab === 'projects' && (
             <>
               {creating !== 'projects' &&
@@ -716,18 +748,21 @@ export default function WorkspacePage() {
                     disabled={busy || !docTitle.trim()}
                     onPress={() =>
                       void act(async () => {
-                        setDoc(
-                          await api<Document>(
-                            '/v1/documents',
-                            json('POST', {
-                              title: docTitle,
-                              content: '',
-                              project_id: project?.id ?? null,
-                            }),
-                          ),
+                        const route = documentRoute.current;
+                        const created = await api<Document>(
+                          '/v1/documents',
+                          json('POST', {
+                            title: docTitle,
+                            content: '',
+                            project_id: project?.id ?? null,
+                          }),
                         );
-                        setDocTitle('');
-                        setCreating(null);
+                        cache.setQueryData(['document', created.id], created);
+                        if (route === documentRoute.current) {
+                          router.setParams({ tab: 'documents', document: created.id });
+                          setDocTitle('');
+                          setCreating(null);
+                        }
                         await cache.invalidateQueries({ queryKey: ['documents'] });
                       })
                     }
@@ -736,7 +771,7 @@ export default function WorkspacePage() {
                   </Button>
                 </Panel>
               ) : (
-                documents.isSuccess &&
+                documents.data &&
                 (documents.data.length === 0 && !doc ? (
                   <EmptySection
                     testID="documents-empty"
@@ -756,19 +791,20 @@ export default function WorkspacePage() {
                           title={d.title}
                           detail={'v' + d.version}
                           selected={doc?.id === d.id}
-                          onPress={() => setDoc(d)}
+                          onPress={() => router.setParams({ tab: 'documents', document: d.id })}
                         />
                       ))}
                     </View>
+                    <MoreDocuments list={documents} />
                   </>
                 ))
               )}
+              {params.document && !doc && sourceDocument.isPending && <Copy>Loading…</Copy>}
               {doc && (
                 <>
                   <DocumentEditor
                     key={doc.id}
                     document={doc}
-                    onSaved={setDoc}
                     onRefine={(draft) => {
                       if (profile.data?.id) transferDraft(profile.data.id, 'home', draft);
                       router.push('/');
@@ -779,11 +815,17 @@ export default function WorkspacePage() {
                     disabled={busy}
                     onPress={() =>
                       void act(async () => {
+                        const route = documentRoute.current;
+                        const { signal } = accountScope();
                         await api(
                           `/v1/documents/${doc.id}`,
                           json('DELETE', undefined, doc.version),
                         );
-                        setDoc(null);
+                        forgetDocumentEdits(signal, doc.id);
+                        if (route === documentRoute.current)
+                          router.setParams({ tab: 'documents', document: undefined });
+                        cache.removeQueries({ queryKey: ['document', doc.id] });
+                        cache.removeQueries({ queryKey: ['document-versions', doc.id] });
                         await cache.invalidateQueries({ queryKey: ['documents'] });
                       })
                     }
@@ -1153,6 +1195,15 @@ export default function WorkspacePage() {
           {sidebar(true)}
         </ConversationDrawer>
       )}
+      <ConversationActionDialog
+        action={conversationAction}
+        close={() => setConversationAction(null)}
+        onDeleted={(deleted) => setShareChat((current) => current === deleted ? '' : current)}
+        onConflict={(error) => {
+          setDrawer(false);
+          setError(error);
+        }}
+      />
       <SearchModal
         visible={searchOpen}
         close={() => setSearchOpen(false)}

@@ -11,8 +11,15 @@ export function revealFrame(current: number, text: string, elapsed: number, stre
 }
 
 export function splitStreamTail(value: string): [string, string] {
-  const tail = value.match(/(\S+\s*)$/u)?.[1] ?? '';
+  // Only the last twelve code points can be animated. Bound the regex even
+  // for a long URL or a paragraph without whitespace.
+  const tail = value.slice(-26).match(/(\S+\s*)$/u)?.[1] ?? '';
   const points = Array.from(tail);
   const suffix = points.length > 12 ? points.slice(-12).join('') : tail;
   return [value.slice(0, value.length - suffix.length), suffix];
+}
+// Keep short answers fluid. For large bursts, let several frames coalesce
+// before reconciling another group of Markdown nodes.
+export function revealInterval(length: number) {
+  return length < 1200 ? 14 : length < 4000 ? 28 : length < 10000 ? 45 : 64;
 }

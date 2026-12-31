@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useReducedMotion } from 'react-native-reanimated';
+import { motionPaused, watchMotion } from './motion';
 import { Text } from './locale-ui';
 import { useTheme } from './theme';
 
@@ -14,7 +14,6 @@ export function showToast(message: string) {
 
 export function ToastHost() {
   const { colors: c } = useTheme();
-  const reduced = useReducedMotion();
   const inset = useSafeAreaInsets();
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
   const slide = useRef(new Animated.Value(120)).current;
@@ -27,48 +26,50 @@ export function ToastHost() {
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!toast) return;
-    if (reduced) {
+    let animation: Animated.CompositeAnimation | undefined;
+    let exiting = false;
+    const dismiss = () => setToast((current) => current === toast ? null : current);
+    const settle = () => {
+      if (!motionPaused()) return;
+      animation?.stop();
+      if (exiting) return dismiss();
       slide.setValue(0);
       opacity.setValue(1);
-      const timer = setTimeout(() => setToast(null), 2400);
-      return () => clearTimeout(timer);
-    }
-    slide.setValue(120);
-    opacity.setValue(0);
-    Animated.parallel([
-      Animated.timing(slide, {
-        toValue: 0,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 220,
-        useNativeDriver: true,
-      }),
-    ]).start();
-    const hide = setTimeout(() => {
-      Animated.parallel([
+    };
+    const animate = (out: boolean) => {
+      exiting = out;
+      if (motionPaused()) return settle();
+      animation = Animated.parallel([
         Animated.timing(slide, {
-          toValue: 140,
-          duration: 260,
-          easing: Easing.in(Easing.cubic),
+          toValue: out ? 140 : 0,
+          duration: out ? 260 : 280,
+          easing: out ? Easing.in(Easing.cubic) : Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
-          toValue: 0,
+          toValue: out ? 0 : 1,
           duration: 220,
           useNativeDriver: true,
         }),
-      ]).start(({ finished }) => {
-        if (finished) setToast(null);
+      ]);
+      animation.start(({ finished }) => {
+        if (out && finished) dismiss();
       });
-    }, 2400);
-    return () => clearTimeout(hide);
-  }, [toast, slide, opacity, reduced]);
+    };
+    slide.setValue(120);
+    opacity.setValue(0);
+    animate(false);
+    // Keep the original reading time when motion or visibility changes.
+    const unsubscribe = watchMotion(settle);
+    const hide = setTimeout(() => animate(true), 2400);
+    return () => {
+      clearTimeout(hide);
+      unsubscribe();
+      animation?.stop();
+    };
+  }, [toast, slide, opacity]);
 
   if (!toast) return null;
 

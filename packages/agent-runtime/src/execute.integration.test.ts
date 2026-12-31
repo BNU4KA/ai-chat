@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import * as database from '@ai-chat/database';
 import {
   closePool,
   createConversation,
@@ -595,6 +596,122 @@ it('does not let duplicate delivery fail another worker with a live lease', asyn
   await executeRun(f.runId, deps);
   expect((await getSnapshot(f.owner, f.runId)).run.status).toBe('completed');
 });
+
+it.each([
+  { text: 'Complete reply', truncated: false, status: 'completed' },
+  { text: 'Partial reply', truncated: true, status: 'failed' },
+  { text: '', truncated: false, status: 'failed' },
+])('commits model usage and the terminal event together ($text)', async ({ text, truncated, status }) => {
+  const f = await fixture();
+  const complete = vi.fn(async () => ({
+    ...result(text),
+    truncated,
+    usage: { input_tokens: 4, output_tokens: 2, cost_usd: '0.001', cost_status: 'confirmed' as const },
+  }));
+  const deps = dependencies({ complete });
+  await executeRun(f.runId, deps);
+  await executeRun(f.runId, deps);
+  const snap = await getSnapshot(f.owner, f.runId);
+  expect(snap.run.status).toBe(status);
+  expect(snap.assistant_message.content).toBe(text);
+  expect(complete).toHaveBeenCalledTimes(1);
+  const events = await workerQuery(async (tx) => (await tx.query(
+    `select xmin::text as transaction_id, type, payload from run_events
+     where run_id = $1 and type in ('usage.updated', 'run.completed', 'run.failed') order by seq`,
+    [f.runId],
+  )).rows);
+  expect(events.map((event) => event.type)).toEqual(['usage.updated', `run.${status}`]);
+  // A crash cannot leave a durable usage checkpoint eligible for another paid generation.
+  expect(events[1]!.transaction_id).toBe(events[0]!.transaction_id);
+  expect(events[1]!.payload.usage).toEqual(events[0]!.payload);
+  expect(events[1]!.payload.usage.input_tokens).toBe(4);
+});
+
+it('does not resubmit a generation after a crash just before the terminal commit', async () => {
+  const f = await fixture();
+  const complete = vi.fn(scriptedModel([{ text: 'First answer' }, { text: 'Second answer' }]).complete);
+  const deps = dependencies({ complete });
+  const append = database.appendEvent;
+  const writeEvent = vi.spyOn(database, 'appendEvent').mockImplementation(async (...args) => {
+    if (args[2] === f.runId && args[3] === 'run.completed') throw new Error('Simulated finalization failure');
+    return append(...args);
+  });
+  try {
+    await expect(executeRun(f.runId, deps)).rejects.toThrow('Simulated finalization failure');
+  } finally {
+    writeEvent.mockRestore();
+  }
+  await workerQuery(async (tx) => {
+    await tx.query("update runs set lease_until=now()-interval '1 second' where id=$1", [f.runId]);
+  });
+  await recoverExpiredRuns();
+  await executeRun(f.runId, deps);
+  const snap = await getSnapshot(f.owner, f.runId);
+  expect(snap.run).toMatchObject({ status: 'failed', error_code: 'WORKER_INTERRUPTED' });
+  expect(snap.assistant_message).toMatchObject({ content: 'First answer', status: 'partial' });
+  expect(complete).toHaveBeenCalledTimes(1);
+  const events = await eventsAfter(f.owner, f.runId, 0n);
+  expect(events.filter((event) => ['run.completed', 'run.failed'].includes(event.type))).toHaveLength(1);
+});
+
+it('never regenerates an incomplete terminal checkpoint left by an older worker', async () => {
+  const f = await fixture();
+  await workerQuery(async (tx) => {
+    const checkpoint = {
+      uncertainModel: false,
+      thread: [{ role: 'user', content: 'Test' }, { role: 'assistant', content: 'Existing answer' }],
+      pendingCalls: [],
+    };
+    await tx.query('update runs set checkpoint = $2, model_calls = 1 where id = $1', [f.runId, checkpoint]);
+    await tx.query("update messages set content='Existing answer' where run_id=$1 and role='assistant'", [f.runId]);
+  });
+  const complete = vi.fn(async () => result('New answer'));
+  await executeRun(f.runId, dependencies({ complete }));
+  expect(complete).not.toHaveBeenCalled();
+  const snap = await getSnapshot(f.owner, f.runId);
+  expect(snap.run.error_code).toBe('WORKER_INTERRUPTED');
+  expect(snap.assistant_message.content).toBe('Existing answer');
+});
+
+it.each(['preview', 'authorization', 'submitted'])('settles Stop during write %s without waiting for lease expiry', async (step) => {
+  const f = await fixture(['gmail']);
+  const sendMail = vi.fn(async () => {
+    await cancelRun(f.owner, f.runId);
+    throw new Error('Synthetic loss of acknowledgment');
+  });
+  const deps = dependencies(scriptedModel([{ calls: [{
+    name: 'send_mail',
+    arguments: { to: [{ address: 'synthetic@example.test' }], subject: 'Test', body_text: 'Test' },
+  }] }]), { sendMail });
+  deps.prepareWrite = async (_owner, _runId, _name, args) => {
+    if (step === 'preview') await cancelRun(f.owner, f.runId);
+    return { args };
+  };
+  await executeRun(f.runId, deps);
+  if (step !== 'preview') {
+    const approval = (await getSnapshot(f.owner, f.runId)).approvals[0]!;
+    await decideApproval(f.owner, approval.id, 'approve', approval.args_hash);
+    deps.authorizeTool = async () => {
+      if (step === 'authorization') await cancelRun(f.owner, f.runId);
+      return null;
+    };
+    await executeRun(f.runId, deps);
+  }
+  const snap = await getSnapshot(f.owner, f.runId);
+  if (step === 'submitted') {
+    expect(snap.run).toMatchObject({ status: 'failed', error_code: 'TOOL_OUTCOME_UNKNOWN' });
+    expect(snap.tool_calls[0]?.status).toBe('unknown');
+    await executeRun(f.runId, deps);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    return;
+  }
+  expect(snap.run.status).toBe('cancelled');
+  expect(snap.approvals.every((a) => a.status === 'cancelled')).toBe(true);
+  expect(sendMail).not.toHaveBeenCalled();
+  const events = await eventsAfter(f.owner, f.runId, 0n);
+  expect(events.filter((event) => event.type === 'run.cancelled')).toHaveLength(1);
+});
+
 it('keeps cancellation terminal even if a model returns after Stop', async () => {
   const f = await fixture();
   await executeRun(
@@ -611,12 +728,112 @@ it('keeps cancellation terminal even if a model returns after Stop', async () =>
   expect(snap.run.status).toBe('cancelled');
   expect(snap.assistant_message.content).toBe('Partial');
 });
+
+it('persists a quiet delta, flushes at 2 KiB in UTF-8 and replays only the remaining events', async () => {
+  const f = await fixture();
+  const block = 'я'.repeat(1024);
+  let cursor = 0n;
+  await executeRun(f.runId, dependencies({
+    async complete(request) {
+      await request.onDelta('Hello');
+      await vi.waitFor(async () => {
+        const snapshot = await getSnapshot(f.owner, f.runId);
+        expect(snapshot.run.status).toBe('running');
+        expect(snapshot.assistant_message.content).toBe('Hello');
+        cursor = BigInt(snapshot.run.last_event_seq);
+      }, { timeout: 2000, interval: 20 });
+      await request.onDelta(block);
+      expect((await getSnapshot(f.owner, f.runId)).assistant_message.content).toBe('Hello' + block);
+      await request.onDelta('!');
+      return result('Hello' + block + '!');
+    },
+  }));
+  const final = await getSnapshot(f.owner, f.runId);
+  expect(final.run.status).toBe('completed');
+  expect(final.assistant_message.content).toBe('Hello' + block + '!');
+  const remaining = await eventsAfter(f.owner, f.runId, cursor);
+  expect(remaining.map((e) => e.type)).toEqual(['message.delta', 'message.delta', 'run.completed']);
+  expect(remaining.slice(0, 2).map((e) => e.payload.delta)).toEqual([block, '!']);
+});
+
+it('waits for a slow timed write before committing the terminal result', async () => {
+  const f = await fixture();
+  const append = database.appendEvent;
+  let markWriting!: () => void;
+  let release!: () => void;
+  const writing = new Promise<void>((resolve) => { markWriting = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const delayed = vi.spyOn(database, 'appendEvent').mockImplementation(async (...args) => {
+    if (args[2] === f.runId && args[3] === 'message.delta') {
+      markWriting();
+      await released;
+    }
+    return append(...args);
+  });
+  let lateDelta: Parameters<ModelAdapter['complete']>[0]['onDelta'] | undefined;
+  try {
+    const execution = executeRun(f.runId, dependencies({
+      async complete(request) {
+        lateDelta = request.onDelta;
+        await request.onDelta('First');
+        await writing;
+        return result('First');
+      },
+    }));
+    try {
+      await writing;
+      const partial = await getSnapshot(f.owner, f.runId);
+      expect(partial.run.status).toBe('running');
+      expect(partial.assistant_message.content).toBe('');
+    } finally {
+      release();
+      await execution;
+    }
+    await lateDelta?.('late');
+    const completed = await getSnapshot(f.owner, f.runId);
+    expect(completed.assistant_message.content).toBe('First');
+    const events = await eventsAfter(f.owner, f.runId, 0n);
+    expect(events.slice(-2).map((e) => e.type)).toEqual(['message.delta', 'run.completed']);
+  } finally {
+    delayed.mockRestore();
+  }
+});
+
+it('aborts a quiet provider and rolls back a failed timer write before reporting failure', async () => {
+  const f = await fixture();
+  const append = database.appendEvent;
+  const broken = vi.spyOn(database, 'appendEvent').mockImplementation(async (...args) => {
+    if (args[2] === f.runId && args[3] === 'message.delta') throw new Error('Delta write failed');
+    return append(...args);
+  });
+  let aborted = false;
+  try {
+    await executeRun(f.runId, dependencies({
+      async complete(request) {
+        await request.onDelta('Rolled back');
+        await vi.waitFor(() => expect(request.signal.aborted).toBe(true), { timeout: 2000 });
+        aborted = true;
+        throw new Error('Provider stopped');
+      },
+    }));
+  } finally {
+    broken.mockRestore();
+  }
+  expect(aborted).toBe(true);
+  const final = await getSnapshot(f.owner, f.runId);
+  expect(final.run).toMatchObject({ status: 'failed', error_code: 'WORKER_INTERRUPTED' });
+  expect(final.assistant_message.content).toBe('');
+  expect((await eventsAfter(f.owner, f.runId, 0n)).map((e) => e.type))
+    .toEqual(['run.started', 'run.failed']);
+});
+
 it('aborts a live model connection when cancellation is requested', async () => {
   const f = await fixture();
   await executeRun(
     f.runId,
     dependencies({
       complete: async (req) => {
+        await req.onDelta('Partial before Stop');
         await cancelRun(f.owner, f.runId);
         await new Promise<void>((resolve) =>
           req.signal.addEventListener('abort', () => resolve(), { once: true }),
@@ -625,7 +842,11 @@ it('aborts a live model connection when cancellation is requested', async () => 
       },
     }),
   );
-  expect((await getSnapshot(f.owner, f.runId)).run.status).toBe('cancelled');
+  const cancelled = await getSnapshot(f.owner, f.runId);
+  expect(cancelled.run.status).toBe('cancelled');
+  expect(cancelled.assistant_message.content).toBe('Partial before Stop');
+  expect((await eventsAfter(f.owner, f.runId, 0n)).slice(-2).map((e) => e.type))
+    .toEqual(['message.delta', 'run.cancelled']);
 });
 it('does not start another tool from the same batch after Stop', async () => {
   const f = await fixture(['web']);
@@ -779,8 +1000,8 @@ it('purges a deleted conversation but preserves other chats and retries storage 
       [fileId, f.owner, f.chat.id, `${f.owner}/synthetic`],
     );
   });
-  await expect(deleteConversation(ownerB, f.chat.id)).rejects.toMatchObject({ status: 404 });
-  await deleteConversation(f.owner, f.chat.id);
+  await expect(deleteConversation(ownerB, f.chat.id, 1)).rejects.toMatchObject({ status: 404 });
+  await deleteConversation(f.owner, f.chat.id, (await getConversation(f.owner, f.chat.id)).version);
   await expect(getSnapshot(f.owner, f.runId)).rejects.toMatchObject({ status: 404 });
   await expect(
     purgeConversation(f.owner, f.chat.id, async () => {

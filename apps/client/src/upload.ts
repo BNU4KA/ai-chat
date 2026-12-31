@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { File as NativeFile } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
+import { accountScope } from './account-scope';
 import { api, json } from './api';
 import type { FileRecord } from './types';
 import {
@@ -23,24 +24,26 @@ async function fromNativeUri(name: string, mime: string, uri: string): Promise<P
   return finishPickedFile(name, mime, new NativeFile(uri));
 }
 
-async function fromImageAsset(asset: ImagePicker.ImagePickerAsset): Promise<PickedFile> {
+async function fromImageAsset(asset: ImagePicker.ImagePickerAsset, signal: AbortSignal): Promise<PickedFile> {
   const mime = asset.mimeType ?? 'image/jpeg';
   const name = asset.fileName ?? `photo-${Date.now()}${extensionForMime(mime)}`;
   if (Platform.OS === 'web') {
-    const response = await fetch(asset.uri);
+    const response = await fetch(asset.uri, { signal });
     const blob = await response.blob();
+    signal.throwIfAborted();
     return finishPickedFile(name, mime, blob);
   }
   return fromNativeUri(name, mime, asset.uri);
 }
 
 export async function pickFile(): Promise<PickedFile | null> {
+  const { signal } = accountScope();
   const result = await DocumentPicker.getDocumentAsync({
     multiple: false,
     copyToCacheDirectory: true,
     type: uploadFileTypes,
   });
-  if (result.canceled) return null;
+  if (signal.aborted || result.canceled) return null;
   const asset = result.assets[0]!;
   const blob = Platform.OS === 'web' ? asset.file : new NativeFile(asset.uri);
   if (!blob) throw new Error('File could not be opened.');
@@ -50,31 +53,41 @@ export async function pickFile(): Promise<PickedFile | null> {
 }
 
 export async function pickFromLibrary(): Promise<PickedFile | null> {
+  const { signal } = accountScope();
   const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (signal.aborted) return null;
   if (!permission.granted) throw new Error('Photo library permission is required to attach a photo.');
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
     quality: 1,
     allowsMultipleSelection: false,
   });
-  if (result.canceled) return null;
-  return fromImageAsset(result.assets[0]!);
+  if (signal.aborted || result.canceled) return null;
+  return fromImageAsset(result.assets[0]!, signal);
 }
 
 export async function pickFromCamera(): Promise<PickedFile | null> {
+  const { signal } = accountScope();
   const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (signal.aborted) return null;
   if (!permission.granted) throw new Error('Camera permission is required to take a photo.');
   const result = await ImagePicker.launchCameraAsync({
     mediaTypes: ['images'],
     quality: 1,
   });
-  if (result.canceled) return null;
-  return fromImageAsset(result.assets[0]!);
+  if (signal.aborted || result.canceled) return null;
+  return fromImageAsset(result.assets[0]!, signal);
 }
 
-export async function uploadPicked(picked: PickedFile, chat: string | (() => Promise<string>)) {
+export async function uploadPicked(
+  picked: PickedFile,
+  chat: string | (() => Promise<string>),
+  signal = accountScope().signal,
+) {
+  signal.throwIfAborted();
   const { blob } = picked;
   const chatId = typeof chat === 'function' ? await chat() : chat;
+  signal.throwIfAborted();
   const prepared = await api<{
     file: FileRecord;
     upload_url: string;
@@ -88,12 +101,16 @@ export async function uploadPicked(picked: PickedFile, chat: string | (() => Pro
       declared_mime: picked.mime,
     }),
   );
+  signal.throwIfAborted();
   const bytes = await blob.arrayBuffer();
+  signal.throwIfAborted();
   const uploaded = await expoFetch(prepared.upload_url, {
     method: 'PUT',
+    signal,
     headers: { ...prepared.required_headers, 'content-type': picked.mime },
     body: bytes,
   });
+  signal.throwIfAborted();
   if (!uploaded.ok) throw new Error('Upload failed. Please select the file again.');
   return api<FileRecord>(`/v1/files/${prepared.file.id}/finalize`, json('POST', {}));
 }

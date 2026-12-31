@@ -1,4 +1,4 @@
-import { ui } from './ui-tokens';
+import { light, dark } from './theme-colors';
 import {
   createContext,
   useCallback,
@@ -14,66 +14,6 @@ import * as SecureStore from 'expo-secure-store';
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
 const THEME_KEY = 'ai-chat.theme';
-
-const light = {
-  background: '#ffffff',
-  surface: '#ffffff',
-  raised: '#f9f9f9',
-  sidebar: '#f7f7f8',
-  sidebarDivider: '#e2e2e4',
-  sidebarHover: '#ececec',
-  sidebarSelected: '#e5e5e5',
-  composer: '#ffffff',
-  userBubble: '#f4f4f4',
-  control: '#f4f4f4',
-  hover: '#ececec',
-  selected: '#e5e5e5',
-  greeting: '#0d0d0d',
-  text: '#0d0d0d',
-  muted: '#5d5d5d',
-  subtle: '#757575',
-  border: '#e5e5e5',
-  borderSubtle: '#efefef',
-  accent: '#0d0d0d',
-  accentText: '#ffffff',
-  info: ui.blue,
-  infoSoft: 'rgba(2, 133, 255, 0.1)',
-  codeBg: '#f9f9f9',
-  codeHeader: '#f3f3f3',
-  danger: '#dc2626',
-  dangerText: '#ffffff',
-  success: '#10a37f',
-};
-
-const dark: typeof light = {
-  background: '#000000',
-  surface: '#212121',
-  raised: '#2f2f2f',
-  sidebar: '#111111',
-  sidebarDivider: '#222222',
-  sidebarHover: '#202020',
-  sidebarSelected: '#2c2c2c',
-  composer: '#212121',
-  userBubble: '#252525',
-  control: '#2f2f2f',
-  hover: '#2a2a2a',
-  selected: '#2f2f2f',
-  greeting: '#ececec',
-  text: '#ececec',
-  muted: '#b4b4b4',
-  subtle: '#8e8e8e',
-  border: 'rgba(255, 255, 255, 0.1)',
-  borderSubtle: 'rgba(255, 255, 255, 0.06)',
-  accent: '#ffffff',
-  accentText: '#0d0d0d',
-  info: '#63a8f8',
-  infoSoft: 'rgba(99, 168, 248, 0.14)',
-  codeBg: '#0d0d0d',
-  codeHeader: '#2f2f2f',
-  danger: '#f87171',
-  dangerText: '#181818',
-  success: '#10a37f',
-};
 
 function parseTheme(value: string | null | undefined): ThemeChoice | null {
   if (value === 'system' || value === 'light' || value === 'dark') return value;

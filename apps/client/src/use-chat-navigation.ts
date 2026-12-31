@@ -1,12 +1,28 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Keyboard } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, json } from './api';
+import { defaultChatModel } from './popular-models';
 import { writeComposerDraft, writeRetryAttachments } from './composer-drafts';
 import type { Conversation, Message } from './types';
 import type { ComposerDraft } from './use-chat-drafts';
 type OptimisticSend = { navigation: number; usesDraft: boolean; user: Message; assistant: Message };
+type Destination = { id?: string; project?: string; message?: string };
+
+function destination(id: string | undefined, params: Omit<Destination, 'id'>): Destination {
+  return id ? { id, message: params.message } : { project: params.project };
+}
+
+function webDestination() {
+  const { pathname, searchParams } = new URL(window.location.href);
+  const chat = pathname.match(/^\/chat\/([^/]+)\/?$/);
+  if (!chat && pathname !== '/') return;
+  return destination(chat?.[1], {
+    message: searchParams.get('message') || undefined,
+    project: searchParams.get('project') || undefined,
+  });
+}
 // On web, Keyboard.dismiss blurs the focused input, so taps and scrolls in the thread
 // would take focus away from the composer while an answer streams.
 export const dismissKeyboardOnNative = () => {
@@ -15,7 +31,7 @@ export const dismissKeyboardOnNative = () => {
 
 export function useChatNavigation(
   routeId: string | undefined,
-  project: string | undefined,
+  params: Omit<Destination, 'id'>,
   composer: ComposerDraft,
   setError: (e: unknown) => void,
 ) {
@@ -30,31 +46,46 @@ export function useChatNavigation(
     setLocalFiles,
   } = composer;
   const [createdChat, setCreatedChat] = useState<Conversation | null>(null);
-  const [activeId, setActiveId] = useState<string | undefined>(routeId);
+  const [route, setRoute] = useState(() => destination(routeId, params));
+  const { id: activeId, message: messageTarget, project } = route;
   const [optimisticSend, setOptimisticSend] = useState<OptimisticSend | null>(null);
   const navigation = useRef(0);
   const creating = useRef<Promise<string> | null>(null);
-  const [homeModel, setHomeModel] = useState('anthropic/claude-haiku-5.5');
-  useLayoutEffect(() => {
+  const [homeModel, setHomeModel] = useState(defaultChatModel.id);
+  const navigate = useCallback((next: Destination) => {
     navigation.current += 1;
     creating.current = null;
     setCreatedChat(null);
     setOptimisticSend(null);
-    setActiveId(routeId);
-  }, [routeId]);
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
+    setRoute(next);
+  }, []);
+  const { project: initialProject, message: initialMessage } = params;
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      navigate(destination(routeId, { project: initialProject, message: initialMessage }));
+      return;
+    }
+    // Local sidebar navigation keeps this workspace mounted. The router's
+    // initial params may therefore differ from the current history entry.
     const onPop = () => {
-      navigation.current += 1;
-      creating.current = null;
-      const match = window.location.pathname.match(/^\/chat\/([^/]+)$/);
-      setActiveId(match ? decodeURIComponent(match[1]!) : undefined);
-      setCreatedChat(null);
-      setOptimisticSend(null);
+      const next = webDestination();
+      if (next) navigate(next);
     };
+    onPop();
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [routeId, initialMessage, initialProject, navigate]);
+  const clearMessageTarget = useCallback(() => {
+    if (!activeId || !messageTarget) return;
+    setRoute((current) =>
+      current.id === activeId && current.message === messageTarget ? { id: activeId } : current,
+    );
+    if (Platform.OS === 'web') {
+      const current = webDestination();
+      if (current?.id === activeId && current.message === messageTarget)
+        window.history.replaceState(null, '', `/chat/${activeId}`);
+    }
+  }, [activeId, messageTarget]);
   const id = activeId ?? createdChat?.id;
   const router = useRouter();
   const cache = useQueryClient();
@@ -97,22 +128,19 @@ export function useChatNavigation(
   }
 
   async function createChat(fromPull = false) {
-    navigation.current += 1;
     const current = activeId ?? 'home';
     if (owner && current !== 'home' && submittedSlot.current !== current)
       writeComposerDraft(owner, current, draftRef.current);
     if (owner) writeComposerDraft(owner, 'home', '');
     if (owner) writeRetryAttachments(owner, 'home');
     if (fromPull && routeId && Platform.OS !== 'web') {
+      navigation.current += 1;
       router.replace({ pathname: '/', params: { transition: 'instant' } });
       return;
     }
     draftSlot.current = 'home';
     setHomeShortReplies(true);
-    creating.current = null;
-    setCreatedChat(null);
-    setActiveId(undefined);
-    setOptimisticSend(null);
+    navigate({});
     setDraft('');
     setSelectedFiles([]);
     setLocalFiles([]);
@@ -120,7 +148,7 @@ export function useChatNavigation(
     setDrawer(false);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/');
-    } else if (routeId) {
+    } else if (routeId || project) {
       router.replace('/');
     }
     requestAnimationFrame(() => composerInput.current?.focus());
@@ -128,21 +156,18 @@ export function useChatNavigation(
 
   function openChat(conversationId: string) {
     if (conversationId === activeId) {
+      clearMessageTarget();
       setDrawer(false);
       return;
     }
-    navigation.current += 1;
-    creating.current = null;
-    setCreatedChat(null);
-    setOptimisticSend(null);
+    navigate({ id: conversationId });
     setError(null);
     setDrawer(false);
     dismissKeyboardOnNative();
-    setActiveId(conversationId);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.history.replaceState(null, '', `/chat/${conversationId}`);
     } else if (routeId) {
-      router.setParams({ id: conversationId });
+      router.setParams({ id: conversationId, message: undefined, project: undefined });
     }
   }
 
@@ -154,7 +179,9 @@ export function useChatNavigation(
     navigation,
     currentSend,
     setOptimisticSend,
-    setActiveId,
+    setActiveId: (id: string) => setRoute({ id }),
+    messageTarget,
+    clearMessageTarget,
     ensureChat,
     createChat,
     openChat,

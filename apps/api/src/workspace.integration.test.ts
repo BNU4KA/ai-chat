@@ -242,7 +242,7 @@ it('shares only explicitly selected ready files and revokes future project reads
     ports.readFile!({ ownerId: owner, conversationId: b.id, fileId: file }),
   ).rejects.toMatchObject({ status: 404 });
   await shareProjectFile(owner, String(p.id), file);
-  await deleteConversation(owner, a.id);
+  await deleteConversation(owner, a.id, a.version);
   expect((await ports.listFiles!(b.id, owner)).data).toEqual([]);
 });
 it('searches private message text, opens older hits and branches without modifying originals', async () => {
@@ -1049,7 +1049,7 @@ it('removes an owned project with hidden deleted chats while preserving document
     content: 'Keep this',
     project_id: String(p.id),
   });
-  await deleteConversation(owner, c.id);
+  await deleteConversation(owner, c.id, (await getConversation(owner, c.id)).version);
   await expect(removeProject(other, String(p.id), 1)).rejects.toMatchObject({ status: 404 });
   await expect(removeProject(owner, String(p.id), 1)).resolves.toBeUndefined();
   const deleted = await withWorker(
@@ -1207,4 +1207,99 @@ it('accepts a title-only calendar revision from the form without clearing attend
   await decideApproval(owner, updated.id, 'approve', updated.args_hash);
   await executeRun(r.body.run.id, deps);
   expect(writes).toEqual([{ ...args, title: 'Edited title' }]);
+});
+
+it('H03 requires the locked conversation version before cancelling work or scheduling deletion', async () => {
+  const c = await chat();
+  const url = `/v1/conversations/${c.id}`;
+  const changed = await updateConversation(owner, c.id, c.version, { title: 'Updated elsewhere' });
+  const queued = await run(c.id);
+  const remove = (version?: number, who = token) => request('DELETE', url, {}, version, who);
+  expect((await remove()).statusCode).toBe(428);
+  expect((await remove(changed.version, otherToken)).statusCode).toBe(404);
+  const stale = await remove(c.version);
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json().error.code).toBe('VERSION_CONFLICT');
+  expect((await getSnapshot(owner, queued.body.run.id)).run.status).toBe('queued');
+  expect((await request('GET', url + '/messages')).json().data).toHaveLength(2);
+  const purges = () => withWorker((tx) => tx.query(
+    "select id from outbox where topic='conversation.purge' and payload->>'conversationId'=$1",
+    [c.id],
+  ));
+  expect((await purges()).rowCount).toBe(0);
+  expect((await remove(changed.version)).statusCode).toBe(202);
+  expect((await request('GET', url)).statusCode).toBe(404);
+  expect((await purges()).rowCount).toBe(1);
+});
+
+it('H06 rejects stale settings on new runs but replays an acknowledged run after a settings change', async () => {
+  const c = await chat();
+  const url = `/v1/conversations/${c.id}/messages`;
+  const send = async (version: number, key: string, clientId: string) => app.inject({
+    method: 'POST', url,
+    headers: { ...(await headers()), 'if-match': `"${version}"`, 'idempotency-key': key },
+    payload: { text: 'Budget test', client_message_id: clientId, file_ids: [] },
+  });
+  const changed = await updateConversation(owner, c.id, c.version, { budgetUsd: '1' });
+  const key = randomUUID(), clientId = randomUUID();
+  expect((await send(c.version, key, clientId)).statusCode).toBe(409);
+  expect((await request('GET', url)).json().data).toEqual([]);
+  const created = await send(changed.version, key, clientId);
+  expect(created.statusCode).toBe(202);
+  await updateConversation(owner, c.id, changed.version, { title: 'Another device' });
+  const replay = await send(changed.version, key, clientId);
+  expect(replay.headers['idempotent-replayed']).toBe('true');
+  expect(replay.json().data.run.id).toBe(created.json().data.run.id);
+  await executeRun(created.json().data.run.id, {
+    now: () => new Date(), model: scriptedModel([{ text: 'Done' }]), ports: {}, loadKey,
+  });
+  for (const action of ['retry', 'edit']) {
+    const response = await app.inject({
+      method: 'POST', url: `/v1/messages/${created.json().data.message.id}/${action}`,
+      headers: { ...(await headers()), 'if-match': `"${changed.version}"`, 'idempotency-key': randomUUID() },
+      payload: action === 'edit' ? { text: 'Another message' } : {},
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error.code).toBe('VERSION_CONFLICT');
+  }
+});
+
+it('M01 pages a body-free library with tied timestamps and owner isolation', async () => {
+  const title = 'Index ' + randomUUID();
+  await withOwner(owner, (tx) => tx.query(
+    `insert into documents (id, owner_id, title, content)
+     select gen_random_uuid(), $1, $2, 'Content for the detail view' from generate_series(1, 31)`,
+    [owner, title],
+  ));
+  const path = '/v1/documents?view=summary';
+  const first = (await request('GET', path)).json();
+  expect(first.data).toHaveLength(30);
+  expect(first.data[0]).not.toHaveProperty('content');
+  expect(first.data[0]).not.toHaveProperty('stamp');
+  const next = (await request('GET', path + '&cursor=' + encodeURIComponent(first.next_cursor))).json();
+  const ids = [...first.data, ...next.data].filter((d) => d.title === title).map((d) => d.id);
+  expect(new Set(ids).size).toBe(31);
+  expect(ids.length).toBe(31);
+  expect((await request('GET', '/v1/documents/' + ids[0])).json().data.content).toBe('Content for the detail view');
+  expect((await request('GET', '/v1/documents')).json().data[0]).toHaveProperty('content');
+  expect((await request('GET', path, undefined, undefined, otherToken)).json().data)
+    .not.toContainEqual(expect.objectContaining({ title }));
+  expect((await request('GET', path + '&cursor=invalid')).statusCode).toBe(422);
+});
+
+it('M01 a late seen receipt for an earlier reply cannot mark a later reply read', async () => {
+  const c = await chat();
+  const complete = async (label: string) => {
+    const turn = await run(c.id, label);
+    await executeRun(turn.body.run.id, {
+      now: () => new Date(), model: scriptedModel([{ text: 'Reply ' + label }]), ports: {}, loadKey,
+    });
+    return turn.body.run.id;
+  };
+  const first = await complete('One');
+  const second = await complete('Two');
+  const path = '/v1/conversations/' + c.id + '/seen';
+  expect((await request('POST', path, { run_id: first })).json().data.activity).toBe('unread');
+  expect((await request('POST', path, { run_id: second })).json().data.activity).toBe('idle');
+  expect((await request('POST', path, { run_id: first })).json().data.activity).toBe('idle');
 });

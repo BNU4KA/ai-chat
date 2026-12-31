@@ -13,6 +13,7 @@ import {
   lastFour,
   loadKeyring,
   migrate,
+  recoverExpiredRuns,
   saveOpenRouter,
   seal,
   workerQuery,
@@ -118,6 +119,48 @@ it('pauses for a question, resumes with the chosen option, and records the answe
     ok: true,
     data: { answers: [{ question: 'Which format should the report use?', selected: 'Detailed' }] },
   });
+});
+
+it('records a second question refusal before resuming the model, even across a restart', async () => {
+  const owner = randomUUID();
+  await setupProfile(owner);
+  const chat = await createConversation(owner, { modelId: 'synthetic/model', enabledTools: [] });
+  const created = await createMessageRun(owner, chat.id, randomUUID(), {
+    clientMessageId: randomUUID(), fileIds: [], text: 'Write a report',
+  });
+  const runId = created.body.run.id;
+  const question = { name: 'ask_user', arguments: questionArgs };
+  await executeRun(runId, deps(scriptedModel([{ calls: [question, question] }])));
+  const waiting = await getSnapshot(owner, runId);
+  expect(waiting.questions).toHaveLength(1);
+  await answerAgentQuestion(owner, waiting.questions[0]!.id, {
+    answers: [{ question_id: 'format', option_index: 1 }],
+  });
+  // Fail just before the next request, after draining both calls.
+  await expect(executeRun(runId, {
+    ...deps(scriptedModel([])),
+    loadKey: async () => { throw new Error('Simulated worker restart'); },
+  })).rejects.toThrow('Simulated worker restart');
+  await workerQuery(async (tx) => {
+    await tx.query("update runs set lease_until=now()-interval '1 second' where id=$1", [runId]);
+  });
+  await recoverExpiredRuns();
+  const continuation = scriptedModel([{ text: 'Detailed result' }]);
+  const complete = continuation.complete;
+  continuation.complete = async (request) => {
+    const tools = (request.messages as { role: string; tool_call_id?: string; content: string }[])
+      .filter((message) => message.role === 'tool');
+    expect(tools.map((tool) => tool.tool_call_id)).toEqual(['call_1_0', 'call_1_1']);
+    expect(tools[0]!.content).toContain('Detailed');
+    expect(JSON.parse(tools[1]!.content)).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } });
+    return complete(request);
+  };
+  await executeRun(runId, deps(continuation));
+  const done = await getSnapshot(owner, runId);
+  expect(done.run.status).toBe('completed');
+  expect(done.assistant_message.content).toBe('Detailed result');
+  const events = await eventsAfter(owner, runId, 0n);
+  expect(events.filter((event) => event.type === 'question.required')).toHaveLength(1);
 });
 
 it('lets the user skip a question and answers only once', async () => {

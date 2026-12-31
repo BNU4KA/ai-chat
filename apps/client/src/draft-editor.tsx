@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { DOMProps } from 'expo/dom';
 import { documentContentSchema, type DocumentBlock } from '@ai-chat/contracts';
-import { EditorState, Selection, type Command } from 'prosemirror-state';
+import { EditorState, Selection, TextSelection, type Command } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { baseKeymap } from 'prosemirror-commands';
 import { keymap } from 'prosemirror-keymap';
@@ -20,10 +20,19 @@ import {
 import { paths, type Icon } from './draft-icons';
 import { translate } from './locale-core';
 
+export type DraftCursor = {
+  head: number;
+  anchor: number;
+  top: number;
+  focus: 'body' | 'title' | null;
+  titleStart: number;
+  titleEnd: number;
+};
+
 interface Props {
   dom?: DOMProps;
-  initialPosition: { head: number; top: number } | null;
-  onPosition: (head: number, top: number) => Promise<void>;
+  initialPosition: DraftCursor | null;
+  onPosition: (cursor: DraftCursor) => Promise<void>;
   title: string;
   blocks: DocumentBlock[];
   revision: number;
@@ -71,7 +80,10 @@ export default function DraftDocument(props: Props) {
     const view = new EditorView(host.current!, {
       state: EditorState.create({
         doc,
-        selection: saved ? Selection.near(doc.resolve(Math.min(saved.head, doc.content.size))) : undefined,
+        selection: saved ? TextSelection.between(
+          doc.resolve(Math.min(saved.anchor, doc.content.size)),
+          doc.resolve(Math.min(saved.head, doc.content.size)),
+        ) : undefined,
         plugins: [
           keymap({
             Enter: canvasEnter,
@@ -110,24 +122,48 @@ export default function DraftDocument(props: Props) {
       },
     });
     const scroll = host.current!.closest<HTMLElement>('.canvas-scroll')!;
+    const heading = title.current!;
     let frame = 0;
+    function capture(current: EditorView) {
+      const { head, anchor } = current.state.selection;
+      void latest.current.onPosition({
+        head, anchor, top: scroll.scrollTop,
+        focus: document.activeElement === heading ? 'title' : current.hasFocus() ? 'body' : null,
+        titleStart: heading.selectionStart,
+        titleEnd: heading.selectionEnd,
+      });
+    }
     function remember(current: EditorView) {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        void latest.current.onPosition(current.state.selection.head, scroll.scrollTop);
-      });
+      frame = requestAnimationFrame(() => capture(current));
     }
     const moved = () => remember(view);
     scroll.addEventListener('scroll', moved);
+    heading.addEventListener('select', moved);
+    heading.addEventListener('input', moved);
+    heading.addEventListener('focus', moved);
+    view.dom.addEventListener('focus', moved);
     editor.current = view;
     setActive(currentKind(view.state));
     fitTitle();
-    if (saved) scroll.scrollTop = saved.top;
+    if (saved) {
+      if (saved.focus === 'body') view.focus();
+      if (saved.focus === 'title') {
+        heading.focus({ preventScroll: true });
+        heading.setSelectionRange(saved.titleStart, saved.titleEnd);
+      }
+      scroll.scrollTop = saved.top;
+    }
     window.addEventListener('resize', fitTitle);
     return () => {
       window.removeEventListener('resize', fitTitle);
       cancelAnimationFrame(frame);
+      capture(view);
       scroll.removeEventListener('scroll', moved);
+      heading.removeEventListener('select', moved);
+      heading.removeEventListener('input', moved);
+      heading.removeEventListener('focus', moved);
+      view.dom.removeEventListener('focus', moved);
       view.destroy();
       editor.current = null;
     };

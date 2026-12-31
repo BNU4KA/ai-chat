@@ -70,9 +70,13 @@ export async function readThreadInputs(runId: string): Promise<{
       )
     ).rows[0];
     if (!chat) return null;
+    // Older clients could leave a summary on a different branch. Never
+    // suppress visible history using a boundary absent from this thread.
+    const through = String(chat.context_through_seq ?? 0);
+    const visible = through === '0' || messages.rows.some((message) => String(message.seq) === through);
     return {
-      contextNote: String(chat.context_note ?? ''),
-      contextThroughSeq: String(chat.context_through_seq ?? 0),
+      contextNote: visible ? String(chat.context_note ?? '') : '',
+      contextThroughSeq: visible ? through : '0',
       run,
       messages: messages.rows as Row[],
       attempts: attempts.rows as Row[],

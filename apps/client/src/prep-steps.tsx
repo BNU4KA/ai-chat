@@ -67,7 +67,7 @@ export function PrepSteps({ steps, disabled = false, timed = true, onAttempt }: 
                 onPress={() => onAttempt(step, '')}
                 style={[styles.action, { backgroundColor: c.infoSoft }]}
               >
-                <Text style={{ color: c.info }}>Ask with options</Text>
+                <Text style={{ color: c.infoText }}>Ask with options</Text>
               </Pressable>
             )}
             {expanded && onAttempt && step.kind !== 'quiz' && (
@@ -88,7 +88,7 @@ export function PrepSteps({ steps, disabled = false, timed = true, onAttempt }: 
                   onPress={() => onAttempt(step, draft.trim())}
                   style={[styles.action, { backgroundColor: c.infoSoft, opacity: draft.trim() ? 1 : 0.5 }]}
                 >
-                  <Text style={{ color: c.info }}>Check answer</Text>
+                  <Text style={{ color: c.infoText }}>Check answer</Text>
                 </Pressable>
               </View>
             )}

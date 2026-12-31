@@ -97,6 +97,15 @@ for attempt in {1..30}; do
 done
 test "$ready" = true
 phase=verify
+# Keep lazy imports working in tabs running the preceding release. Do not
+# carry inherited symlinks into later releases or replace current files.
+if [[ -n $oldweb && -d "$web/_expo/static/js/web" ]]; then
+  for chunk in "$oldweb"/_expo/static/js/web/*-*.js; do
+    dest="$web/_expo/static/js/web/${chunk##*/}"
+    [[ -f $chunk && ! -L $chunk && ! -e $dest ]] || continue
+    ln -s "$chunk" "$dest"
+  done
+fi
 ln -sfnT "$web" /srv/ai-chat/current
 sleep 5
 for service in ai-chat-api ai-chat-worker; do

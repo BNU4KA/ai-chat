@@ -63,6 +63,13 @@ export function applicationOpenApi() {
       path.endsWith('/edit')
         ? [
             {
+              name: 'If-Match',
+              in: 'header',
+              required: false,
+              schema: { type: 'string' },
+              description: 'Quoted conversation version confirmed by the sender',
+            },
+            {
               name: 'Idempotency-Key',
               in: 'header',
               required: true,
@@ -73,7 +80,12 @@ export function applicationOpenApi() {
     paths[path] ??= {};
     paths[path][method] = {
       operationId: method + path.replace(/[^a-z0-9]/gi, '_'),
-      parameters: [...params, ...concurrency, ...idempotency],
+      parameters: [...params, ...concurrency, ...idempotency,
+        ...(path === '/v1/documents' && method === 'get' ? [
+          { name: 'view', in: 'query', schema: { type: 'string', enum: ['summary'] } },
+          { name: 'cursor', in: 'query', schema: { type: 'string' } },
+        ] : []),
+      ],
       responses: response(responseName, collection),
       ...(body ? { requestBody: request(body) } : {}),
     };
@@ -99,6 +111,9 @@ export function applicationOpenApi() {
   route('/v1/conversations/{id}/pin', 'put', 'conversationSchema');
   route('/v1/conversations/{id}/pin', 'delete', 'conversationSchema');
   route('/v1/conversations/{id}/seen', 'post', 'conversationSchema');
+  Object.assign(paths['/v1/conversations/{id}/seen']!.post!, {
+    requestBody: { ...request('markSeenSchema'), required: false },
+  });
   route('/v1/conversations/{id}/messages', 'get', 'messageSchema', undefined, true);
   route('/v1/conversations/{id}/messages', 'post', undefined, 'messageCreateSchema');
   route('/v1/messages/{id}/retry', 'post', undefined, 'prepRetrySchema');
@@ -125,7 +140,7 @@ export function applicationOpenApi() {
   route('/v1/projects/{id}', 'delete');
   route('/v1/projects/{id}/files', 'get');
   route('/v1/projects/{id}/files', 'post');
-  route('/v1/documents', 'get', 'documentSchema', undefined, true);
+  route('/v1/documents', 'get', 'documentListItemSchema', undefined, true);
   route('/v1/documents', 'post', 'documentSchema', 'documentInputSchema');
   route('/v1/documents/{id}', 'get', 'documentSchema');
   route('/v1/documents/{id}', 'patch', 'documentSchema', 'documentInputSchema');

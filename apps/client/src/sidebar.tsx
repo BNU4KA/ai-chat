@@ -1,10 +1,15 @@
 import { ModalPanel } from './modal-panel';
+import { IconButton } from './icon-button';
+import { focusableItems, ownsKeyboard } from './overlay-focus';
+import { useLocale } from './locale';
+import { useMotionPaused } from './motion';
 import { BRAND_NAME } from './brand';
 import { ui } from './ui-tokens';
 import { Pressable, Text } from './locale-ui';
 import { AnsweringSpark, FoolSpinner } from './fool-spinner';
 import { type ComponentRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  BackHandler,
   Platform,
   ScrollView,
   StyleSheet,
@@ -23,12 +28,15 @@ export function useSidebarMotion(wide: boolean, expanded: boolean) {
   const columnRef = useRef<ComponentRef<typeof View>>(null);
   const headerRef = useRef<ComponentRef<typeof View>>(null);
   const previous = useRef(expanded);
+  const paused = useMotionPaused(wide && Platform.OS === 'web');
   const residual = useRef(0);
   useLayoutEffect(() => {
     const changed = previous.current !== expanded;
     previous.current = expanded;
-    if (!wide || !changed || Platform.OS !== 'web' ||
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (paused || !changed) {
+      residual.current = 0;
+      return;
+    }
     const shift = (expanded ? -208 : 208) + residual.current;
     residual.current = 0;
     const animations = [columnRef, headerRef].map(({ current }, index) => {
@@ -44,27 +52,8 @@ export function useSidebarMotion(wide: boolean, expanded: boolean) {
       residual.current = shift * (1 - progress);
       animations.forEach(animation => animation?.cancel());
     };
-  }, [wide, expanded]);
+  }, [paused, expanded]);
   return { columnRef, headerRef };
-}
-
-function useSidebarTransition() {
-  const [reduced, setReduced] = useState(true);
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return Platform.OS === 'web'
-    ? {
-        transitionProperty: 'width' as const,
-        transitionDuration: reduced ? '0ms' : '220ms',
-        transitionTimingFunction: 'cubic-bezier(0.2, 0, 0, 1)' as const,
-      }
-    : {};
 }
 
 function dateBucket(iso: string): string {
@@ -100,9 +89,9 @@ type SidebarProps = {
   onOpenSearch: () => void;
   onSelect: (id: string) => void;
   onMore?: () => void;
-  onTogglePin?: (item: Conversation) => void;
-  onRename?: (item: Conversation) => void;
-  onDelete?: (item: Conversation) => void;
+  onTogglePin: (item: Conversation) => void;
+  onRename: (item: Conversation) => void;
+  onDelete: (item: Conversation) => void;
   onWorkspace?: (tab: 'projects' | 'documents' | 'schedules' | 'notices') => void;
   onConnections?: () => void;
   onSettings?: () => void;
@@ -132,6 +121,19 @@ function SidebarNavRow({
 }) {
   const { colors: c, isDark } = useTheme();
   const [hovered, setHovered] = useState(false);
+  if (!expanded && !comingSoon) {
+    return (
+      <IconButton
+        label={accessibilityLabel ?? label}
+        icon={icon}
+        size={19}
+        variant="sidebar"
+        selected={active}
+        disabled={disabled}
+        onPress={onPress}
+      />
+    );
+  }
   return (
     <View
       style={{ position: 'relative' }}
@@ -185,12 +187,12 @@ function SidebarNavRow({
               height: 18,
               borderRadius: 9,
               paddingHorizontal: 5,
-              backgroundColor: c.info,
+              backgroundColor: c.badge,
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Text translate={false} style={{ color: '#ffffff', fontSize: 11, fontWeight: '600' }}>
+            <Text translate={false} style={{ color: c.badgeText, fontSize: 11, fontWeight: '600' }}>
               {badge > 99 ? '99+' : badge}
             </Text>
           </View>
@@ -233,16 +235,17 @@ const HistoryRow = memo(function HistoryRow({
   menuOpen: boolean;
   pinned: boolean;
   onSelect: (id: string) => void;
-  openRowMenu?: (item: Conversation, target: RowTarget) => void;
+  openRowMenu: (item: Conversation, target: RowTarget) => void;
 }) {
   const { colors: c } = useTheme();
+  const { t } = useLocale();
   return (
     <View
       // @ts-expect-error web data attribute for hover CSS
       dataSet={{ active: selected || menuOpen ? 'true' : 'false' }}
       testID="sidebar-chat-row"
       style={{
-        height: 40,
+        height: ui.target,
         flexDirection: 'row',
         alignItems: 'center',
         borderRadius: ui.radius.row,
@@ -256,7 +259,7 @@ const HistoryRow = memo(function HistoryRow({
         onPress={() => onSelect(item.id)}
         style={({ pressed }) => ({
           flex: 1,
-          height: 40,
+          height: ui.target,
           flexDirection: 'row',
           alignItems: 'center',
           gap: 6,
@@ -297,47 +300,105 @@ const HistoryRow = memo(function HistoryRow({
           />
         )}
       </Pressable>
-      {openRowMenu && (
-        <Pressable
-          testID="sidebar-row-more"
-          accessibilityRole="button"
-          accessibilityLabel={`Actions for ${item.title}`}
-          onPress={(event) =>
-            openRowMenu(
-              item,
-              event.currentTarget as unknown as RowTarget,
-            )
-          }
-          style={({ hovered }) => ({
-            width: 28,
-            height: 28,
-            marginRight: 4,
-            borderRadius: 6,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: hovered || menuOpen ? c.sidebarHover : 'transparent',
-          })}
-        >
-          <ChatGptIcon name="dots" size={14} color={c.muted} />
-        </Pressable>
-      )}
+      <IconButton
+        testID="sidebar-row-more"
+        variant="sidebar"
+        label={`${t('Actions for')} ${item.title}`}
+        icon="dots"
+        size={14}
+        expanded={menuOpen}
+        onPress={(target) => openRowMenu(item, target as RowTarget)}
+      />
     </View>
   );
 });
 
+function useProfileMenu(expanded: boolean, desktop: boolean) {
+  const [profileMenu, setProfileMenu] = useState(false);
+  const trigger = useRef<ComponentRef<typeof View>>(null);
+  const menu = useRef<ComponentRef<typeof View>>(null);
+  const last = useRef(false);
+  useLayoutEffect(() => {
+    if (!expanded) {
+      setProfileMenu(false);
+      return;
+    }
+    if (!desktop) return;
+    if (Platform.OS !== 'web') {
+      if (!profileMenu) return;
+      const back = BackHandler.addEventListener('hardwareBackPress', () => {
+        setProfileMenu(false);
+        trigger.current?.focus();
+        return true;
+      });
+      return () => back.remove();
+    }
+    const button = trigger.current as unknown as HTMLElement;
+    const panel = menu.current as unknown as HTMLElement | null;
+    const items = panel ? focusableItems(panel) : [];
+    if (panel) {
+      (last.current ? items.at(-1) : items[0])?.focus({ preventScroll: true });
+      last.current = false;
+    }
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !ownsKeyboard(button)) return;
+      if (!panel) {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        last.current = event.key === 'ArrowUp';
+        setProfileMenu(true);
+      } else {
+        const index = items.findIndex((item) => item === document.activeElement);
+        const next = event.key === 'Home' ? 0
+          : event.key === 'End' ? items.length - 1
+          : event.key === 'ArrowUp' ? (index + items.length - 1) % items.length
+          : event.key === 'ArrowDown' ? (index + 1) % items.length
+          : undefined;
+        if (next !== undefined) items[next]?.focus({ preventScroll: true });
+        else if (event.key === 'Escape' ||
+          (event.key === 'Tab' && !event.shiftKey && index === items.length - 1)) {
+          setProfileMenu(false);
+          button.focus({ preventScroll: true });
+        } else return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const leave = (event: Event) => {
+      const node = event.target;
+      if (node instanceof Node && !panel?.contains(node) && !button.contains(node))
+        setProfileMenu(false);
+    };
+    button.addEventListener('keydown', key);
+    panel?.addEventListener('keydown', key);
+    if (panel) {
+      document.addEventListener('focusin', leave);
+      document.addEventListener('pointerdown', leave, true);
+    }
+    return () => {
+      button.removeEventListener('keydown', key);
+      panel?.removeEventListener('keydown', key);
+      document.removeEventListener('focusin', leave);
+      document.removeEventListener('pointerdown', leave, true);
+    };
+  }, [profileMenu, desktop, expanded]);
+  return { profileMenu, setProfileMenu, trigger, menu };
+}
+
 function ConversationSidebarView(props: SidebarProps) {
   const { colors: c } = useTheme();
+  const { t } = useLocale();
   const inset = useSafeAreaInsets();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
-  const transition = useSidebarTransition();
   const [menuTarget, setMenuTarget] = useState<{
     item: Conversation;
     left: number;
     top: number;
   } | null>(null);
-  const [profileMenu, setProfileMenu] = useState(false);
+  const { profileMenu, setProfileMenu, trigger, menu } = useProfileMenu(
+    props.expanded, winWidth >= ui.desktop,
+  );
   const pendingAction = useRef<(() => void) | undefined>(undefined);
-  function finishProfileAction() {
+  function finishPendingAction() {
     const action = pendingAction.current;
     pendingAction.current = undefined;
     action?.();
@@ -345,7 +406,11 @@ function ConversationSidebarView(props: SidebarProps) {
   function chooseProfileAction(action?: () => void) {
     setProfileMenu(false);
     if (winWidth < ui.desktop) pendingAction.current = action;
-    else action?.();
+    else {
+      if (Platform.OS === 'web')
+        (trigger.current as unknown as HTMLElement | null)?.focus({ preventScroll: true });
+      action?.();
+    }
   }
   const profileActions = (
     <>
@@ -461,7 +526,6 @@ function ConversationSidebarView(props: SidebarProps) {
       testID={props.mobile ? 'conversation-drawer' : 'conversation-sidebar'}
       style={[
         styles.sidebar,
-        !props.mobile && transition,
         {
           width: props.mobile ? '100%' : props.expanded ? 260 : 52,
           backgroundColor: c.sidebar,
@@ -477,14 +541,13 @@ function ConversationSidebarView(props: SidebarProps) {
           width: props.mobile ? '100%' : (props.expanded ? 260 : 52) - StyleSheet.hairlineWidth,
           paddingTop: Math.max(8, inset.top),
           paddingBottom: Math.max(8, inset.bottom),
-          paddingHorizontal: props.expanded ? 8 : 6,
+          paddingHorizontal: props.expanded ? 8 : 3,
       }}>
       <View
         style={[
           styles.topRow,
           {
             justifyContent: props.expanded ? 'space-between' : 'center',
-            paddingHorizontal: props.expanded ? 4 : 0,
           },
         ]}
       >
@@ -495,8 +558,8 @@ function ConversationSidebarView(props: SidebarProps) {
               accessibilityLabel={BRAND_NAME}
               onPress={triggerKawasaki}
               style={({ hovered }) => ({
-                height: 40,
-                paddingHorizontal: 8,
+                height: ui.target,
+                paddingLeft: 10,
                 borderRadius: ui.radius.row,
                 justifyContent: 'center',
                 backgroundColor: hovered ? c.sidebarHover : 'transparent',
@@ -516,40 +579,23 @@ function ConversationSidebarView(props: SidebarProps) {
         )}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
           {props.expanded && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Search conversation history"
-              onPress={props.onOpenSearch}
-              style={({ pressed, hovered }) => [
-                styles.iconButton,
-                { backgroundColor: pressed || hovered ? c.sidebarHover : 'transparent' },
-              ]}
-            >
-              <ChatGptIcon name="search" size={16} color={c.muted} />
-            </Pressable>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              props.mobile
-                ? 'Close conversation history'
-                : props.expanded
-                  ? 'Collapse conversation sidebar'
-                  : 'Expand conversation sidebar'
-            }
-            accessibilityState={{ expanded: props.expanded }}
-            onPress={props.onToggle}
-            style={({ pressed, hovered }) => [
-              styles.iconButton,
-              { backgroundColor: pressed || hovered ? c.sidebarHover : 'transparent' },
-            ]}
-          >
-            <ChatGptIcon
-              name={props.expanded ? 'sidebar' : 'sidebarHidden'}
+            <IconButton
+              variant="sidebar"
+              label="Search conversation history"
+              icon="search"
               size={16}
-              color={c.muted}
+              onPress={props.onOpenSearch}
             />
-          </Pressable>
+          )}
+          <IconButton
+            variant="sidebar"
+            label={props.mobile ? 'Close conversation history'
+              : props.expanded ? 'Collapse conversation sidebar' : 'Expand conversation sidebar'}
+            icon={props.expanded ? 'sidebar' : 'sidebarHidden'}
+            size={16}
+            expanded={props.expanded}
+            onPress={props.onToggle}
+          />
         </View>
       </View>
 
@@ -636,7 +682,7 @@ function ConversationSidebarView(props: SidebarProps) {
                     menuOpen={menuTarget?.item.id === item.id}
                     pinned={pinnedSet.has(item.id)}
                     onSelect={selectRow}
-                    openRowMenu={props.onTogglePin || props.onRename || props.onDelete ? openRowMenu : undefined}
+                    openRowMenu={openRowMenu}
                   />
                 ))}
               </View>
@@ -688,15 +734,15 @@ function ConversationSidebarView(props: SidebarProps) {
             visible={props.expanded && profileMenu}
             close={() => setProfileMenu(false)}
             closeLabel="Close menu"
-            onDismiss={Platform.OS === 'ios' ? finishProfileAction : undefined}
-            onHidden={Platform.OS === 'ios' ? undefined : finishProfileAction}
+            onDismiss={Platform.OS === 'ios' ? finishPendingAction : undefined}
+            onHidden={Platform.OS === 'ios' ? undefined : finishPendingAction}
             testID="popover-menu"
             padding={ui.gap.medium}
           >
             {profileActions}
           </ModalPanel>
         ) : props.expanded && profileMenu && (
-          <View testID="popover-menu" style={{
+          <View ref={menu} role="group" accessibilityLabel={t('Account menu')} testID="popover-menu" style={{
             padding: 6, borderRadius: ui.radius.row, backgroundColor: c.raised,
             borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, gap: 2,
           }}>
@@ -704,6 +750,7 @@ function ConversationSidebarView(props: SidebarProps) {
           </View>
         )}
         <Pressable
+          ref={trigger}
           accessibilityRole="button"
           accessibilityLabel={props.expanded ? (props.displayName ?? 'Account menu') : 'Settings'}
           accessibilityState={{ expanded: profileMenu }}
@@ -747,6 +794,8 @@ function ConversationSidebarView(props: SidebarProps) {
       <ModalPanel
         visible={!!menuTarget}
         close={() => setMenuTarget(null)}
+        onDismiss={Platform.OS === 'ios' ? finishPendingAction : undefined}
+        onHidden={Platform.OS === 'ios' ? undefined : finishPendingAction}
         closeLabel="Close menu"
         testID="popover-menu"
         padding={6}
@@ -760,65 +809,59 @@ function ConversationSidebarView(props: SidebarProps) {
       >
         {menuTarget && (
           <View accessibilityRole="menu">
-            {props.onTogglePin && (
-              <Pressable
-                accessibilityRole="menuitem"
-                onPress={() => {
-                  props.onTogglePin?.(menuTarget.item);
-                  setMenuTarget(null);
-                }}
-                style={({ hovered }) => [
-                  styles.menuItem,
-                  {
-                    minHeight: winWidth < ui.desktop ? 48 : undefined,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  },
-                ]}
-              >
-                <ChatGptIcon name="pin" size={14} color={c.text} />
-                <Text style={{ fontSize: ui.type.caption, color: c.text }}>
-                  {pinnedSet.has(menuTarget.item.id) ? 'Unpin' : 'Pin'}
-                </Text>
-              </Pressable>
-            )}
-            {props.onRename && (
-              <Pressable
-                accessibilityRole="menuitem"
-                onPress={() => {
-                  props.onRename?.(menuTarget.item);
-                  setMenuTarget(null);
-                }}
-                style={({ hovered }) => [
-                  styles.menuItem,
-                  {
-                    minHeight: winWidth < ui.desktop ? 48 : undefined,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  },
-                ]}
-              >
-                <ChatGptIcon name="edit" size={14} color={c.text} />
-                <Text style={{ fontSize: ui.type.caption, color: c.text }}>Rename</Text>
-              </Pressable>
-            )}
-            {props.onDelete && (
-              <Pressable
-                accessibilityRole="menuitem"
-                onPress={() => {
-                  props.onDelete?.(menuTarget.item);
-                  setMenuTarget(null);
-                }}
-                style={({ hovered }) => [
-                  styles.menuItem,
-                  {
-                    minHeight: winWidth < ui.desktop ? 48 : undefined,
-                    backgroundColor: hovered ? c.hover : 'transparent',
-                  },
-                ]}
-              >
-                <ChatGptIcon name="trash" size={14} color={c.danger} />
-                <Text style={{ fontSize: ui.type.caption, color: c.danger }}>Delete</Text>
-              </Pressable>
-            )}
+            <Pressable
+              accessibilityRole="menuitem"
+              onPress={() => {
+                props.onTogglePin(menuTarget.item);
+                setMenuTarget(null);
+              }}
+              style={({ hovered }) => [
+                styles.menuItem,
+                {
+                  minHeight: winWidth < ui.desktop ? 48 : undefined,
+                  backgroundColor: hovered ? c.hover : 'transparent',
+                },
+              ]}
+            >
+              <ChatGptIcon name="pin" size={14} color={c.text} />
+              <Text style={{ fontSize: ui.type.caption, color: c.text }}>
+                {pinnedSet.has(menuTarget.item.id) ? 'Unpin' : 'Pin'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="menuitem"
+              onPress={() => {
+                pendingAction.current = () => props.onRename(menuTarget.item);
+                setMenuTarget(null);
+              }}
+              style={({ hovered }) => [
+                styles.menuItem,
+                {
+                  minHeight: winWidth < ui.desktop ? 48 : undefined,
+                  backgroundColor: hovered ? c.hover : 'transparent',
+                },
+              ]}
+            >
+              <ChatGptIcon name="edit" size={14} color={c.text} />
+              <Text style={{ fontSize: ui.type.caption, color: c.text }}>Rename</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="menuitem"
+              onPress={() => {
+                pendingAction.current = () => props.onDelete(menuTarget.item);
+                setMenuTarget(null);
+              }}
+              style={({ hovered }) => [
+                styles.menuItem,
+                {
+                  minHeight: winWidth < ui.desktop ? 48 : undefined,
+                  backgroundColor: hovered ? c.hover : 'transparent',
+                },
+              ]}
+            >
+              <ChatGptIcon name="trash" size={14} color={c.danger} />
+              <Text style={{ fontSize: ui.type.caption, color: c.danger }}>Delete</Text>
+            </Pressable>
           </View>
         )}
       </ModalPanel>
@@ -835,13 +878,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     height: ui.target,
     marginBottom: 8,
-  },
-  iconButton: {
-    width: 34,
-    height: 34,
-    borderRadius: ui.radius.row,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   footerRow: {
     height: ui.target,

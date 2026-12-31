@@ -1,4 +1,4 @@
-import { WidgetMap } from './widget-map';
+import { WidgetMap } from '../deferred-features';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { hideModelSuffix, uiDocumentSchema, widgetMarkdown } from '@ai-chat/contracts';

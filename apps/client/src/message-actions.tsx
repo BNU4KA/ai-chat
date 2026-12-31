@@ -5,75 +5,20 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { Platform, Share, View, useWindowDimensions } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
-import { ChatGptIcon, type ChatGptIconName } from './chatgpt-icons';
-import { haptic } from './motion';
+import { ChatGptIcon } from './chatgpt-icons';
+import { IconButton } from './icon-button';
+import { haptic, useMotionPaused } from './motion';
 import { useTheme } from './theme';
 
 const ICON_ENTERING = ZoomIn.duration(160);
 
-function IconButton({
-  icon,
-  label,
-  onPress,
-  disabled = false,
-}: {
-  icon: ChatGptIconName;
-  label: string;
-  onPress: (target: unknown) => void;
-  disabled?: boolean;
-}) {
+function CopiedIcon() {
   const { colors: c } = useTheme();
-  const [hovered, setHovered] = useState(false);
+  const paused = useMotionPaused();
   return (
-    <View style={{ position: 'relative' }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        disabled={disabled}
-        onPress={(e) => {
-          setHovered(false);
-          onPress(e.currentTarget);
-        }}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        style={({ pressed }) => ({
-          width: ui.target,
-          height: ui.target,
-          borderRadius: 8,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: hovered || pressed ? c.hover : 'transparent',
-          opacity: disabled ? 0.35 : hovered || pressed ? 1 : 0.72,
-        })}
-      >
-        {icon === 'check' ? (
-          <Animated.View entering={ICON_ENTERING}>
-            <ChatGptIcon name={icon} size={ui.icon.secondary} color={c.text} />
-          </Animated.View>
-        ) : (
-          <ChatGptIcon name={icon} size={ui.icon.secondary} color={hovered ? c.text : c.muted} />
-        )}
-      </Pressable>
-      {hovered && Platform.OS === 'web' && (
-        <View
-          testID="action-tooltip"
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            bottom: 38,
-            left: 0,
-            paddingVertical: 4,
-            paddingHorizontal: 8,
-            borderRadius: 6,
-            backgroundColor: c.text,
-            minWidth: 96,
-            zIndex: 30,
-          }}
-        >
-          <Text style={{ fontSize: 11, color: c.background }}>{label}</Text>
-        </View>
-      )}
-    </View>
+    <Animated.View entering={paused ? undefined : ICON_ENTERING}>
+      <ChatGptIcon name="check" size={ui.icon.secondary} color={c.text} />
+    </Animated.View>
   );
 }
 
@@ -182,11 +127,13 @@ export function MessageActions({
         }}
       >
         <IconButton
-          icon={copied ? 'check' : 'copy'}
+          icon="copy"
           label={copied ? 'Copied' : 'Copy message'}
           disabled={!text}
           onPress={() => void copy()}
-        />
+        >
+          {copied ? <CopiedIcon /> : null}
+        </IconButton>
         {!assistant && onEdit && (
           <EditButton onEdit={onEdit} />
         )}

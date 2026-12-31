@@ -231,7 +231,7 @@ function MessageRowView({
                       { backgroundColor: hovered || pressed ? c.hover : 'transparent' },
                     ]}
                   >
-                    <Text style={{ fontSize: 13, fontWeight: '500', color: c.info }}>
+                    <Text style={{ fontSize: 13, fontWeight: '500', color: c.infoText }}>
                       {expanded ? 'Show less' : 'Show more'}
                     </Text>
                   </Pressable>
@@ -277,14 +277,14 @@ function MessageRowView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Previous version"
-            disabled={message.branch.index <= 1}
+            disabled={busy || message.branch.index <= 1}
             onPress={() =>
               onSelectVariant(message.id, message.branch!.message_ids[message.branch!.index - 2]!)
             }
             style={({ hovered, pressed }) => [
               styles.branchButton,
               { backgroundColor: hovered || pressed ? c.hover : 'transparent' },
-              message.branch!.index <= 1 && { opacity: 0.35 },
+              (busy || message.branch!.index <= 1) && { opacity: 0.35 },
             ]}
           >
             <Text style={{ fontSize: 18, color: c.muted }}>‹</Text>
@@ -295,14 +295,14 @@ function MessageRowView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Next version"
-            disabled={message.branch.index >= message.branch.count}
+            disabled={busy || message.branch.index >= message.branch.count}
             onPress={() =>
               onSelectVariant(message.id, message.branch!.message_ids[message.branch!.index]!)
             }
             style={({ hovered, pressed }) => [
               styles.branchButton,
               { backgroundColor: hovered || pressed ? c.hover : 'transparent' },
-              message.branch!.index >= message.branch!.count && { opacity: 0.35 },
+              (busy || message.branch!.index >= message.branch!.count) && { opacity: 0.35 },
             ]}
           >
             <Text style={{ fontSize: 18, color: c.muted }}>›</Text>

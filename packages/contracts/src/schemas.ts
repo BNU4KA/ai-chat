@@ -148,6 +148,7 @@ export const createConversationSchema = z
   })
   .strict();
 
+export const markSeenSchema = z.object({ run_id: z.uuid().optional() }).strict();
 export const conversationPatchSchema = z
   .object({
     title: z.string().trim().min(1).max(LIMITS.manualTitleCodePoints).optional(),
@@ -170,6 +171,7 @@ export const messageSchema = z.object({
   id: z.uuid(),
   conversation_id: z.uuid(),
   run_id: z.uuid().nullable(),
+  user_message_id: z.uuid().optional(),
   seq: z.string(),
   role: z.enum(['user', 'assistant']),
   content: z.string(),
@@ -337,6 +339,8 @@ export const documentSchema = documentInputSchema.extend({
   created_at: timestamp,
   updated_at: timestamp,
 });
+export const documentSummarySchema = documentSchema.omit({ content: true });
+export const documentListItemSchema = z.union([documentSchema, documentSummarySchema]);
 export const rangeEditSchema = z
   .object({
     start: z.number().int().nonnegative(),

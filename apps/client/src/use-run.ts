@@ -62,9 +62,12 @@ export function useRun(runId:string|undefined,onEvent?:(event:RunEvent)=>void){
  const onEventRef=useRef(onEvent);onEventRef.current=onEvent;
  const query=useQuery({...runQuery(runId),select:withoutLiveText,enabled:!!runId,refetchInterval:q=>q.state.data&&activeStatus(q.state.data.run.status)?5000:false});
  useEffect(()=>{if(!runId)return;const controller=new AbortController();let mounted=true;
- void(async()=>{let delay=1000;while(!controller.signal.aborted){try{
-   const incoming=await runQuery(runId).queryFn({signal:controller.signal});if(!mounted)return;
-   const snapshot=cache.setQueryData<Snapshot>(['run',runId],old=>latestSnapshot(old,incoming))??incoming;
+ void(async()=>{let delay=1000;let initial=true;while(!controller.signal.aborted){try{
+   // Join the observer's in-flight read. Reconnects need a fresh cursor.
+   const incoming=await cache.fetchQuery({...runQuery(runId),staleTime:initial?3000:0});
+   initial=false;
+   if(!mounted)return;
+   const snapshot=cache.getQueryData<Snapshot>(['run',runId])??incoming;
    if(!activeStatus(snapshot.run.status))break;
    setReconnecting(false);
    let queued:RunEvent[]=[];let frame:ReturnType<typeof setTimeout>|null=null;

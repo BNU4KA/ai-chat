@@ -4,11 +4,13 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import { PullPreview, useNewChatPull } from './new-chat-pull';
 import { ui } from './ui-tokens';
 import { ModelList } from './model-list';
+import { defaultChatModel } from './popular-models';
 import { ComposerInput } from './composer-input';
 import { EMPTY_SHAPE, sameShape, type ComposerShape } from './composer-shape';
 import { useChatNavigation, dismissKeyboardOnNative } from './use-chat-navigation';
 import { useChatAttachments } from './use-chat-attachments';
 import { useChatSend } from './use-chat-send';
+import { accountScope } from './account-scope';
 import { useComposerDraft, useChatDrafts } from './use-chat-drafts';
 import { Pressable, Text } from './locale-ui';
 import {
@@ -35,10 +37,10 @@ import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThreadScroll } from './use-thread-scroll';
-import { MessageHistory } from './message-history';
+import { initialHistoryRows, MessageHistory } from './message-history';
 import { ChatScrollView } from './chat-scroll-view';
 import { ImageViewer } from './image-viewer';
-import { useLocalSearchParams, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { ChatExtras, RunUsage } from './chat-extras';
 import { openSource } from './open-source';
 import {
@@ -57,7 +59,11 @@ import {
   type PrepStep,
   type WidgetActionRef,
 } from '@ai-chat/contracts';
-import { api, apiEnvelope, json } from './api';
+import { api, apiEnvelope, ApiError, json } from './api';
+import { updateSeenActivity } from './conversation-cache';
+import { ConversationActionDialog, type ConversationAction } from './conversation-action-dialog';
+import { IconButton } from './icon-button';
+import { beginPendingSend, finishPendingSend, isSendRejected } from './pending-sends';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
 import { useLocale } from './locale';
@@ -66,6 +72,7 @@ import { useRun, activeStatus } from './use-run';
 import type { RunEvent } from './stream';
 import { Button, Copy, ErrorNotice, Field, Panel } from './ui';
 import { ConversationMissing } from './conversation-missing';
+import { ReadFailure } from './read-failure';
 import { Dialog } from './dialog';
 import {
   ConversationSidebar,
@@ -75,14 +82,15 @@ import { ConversationDrawer } from './conversation-drawer';
 import { SearchModal } from './search-modal';
 import { SettingsModal, type SettingsTab } from './settings-modal';
 import { FocusedWidgetInputs } from './generative-ui/input-focus';
-import { clearWidgetState } from './generative-ui/persistence';
 import { WidgetActions } from './generative-ui/widget-action';
 import { ApprovalCard } from './approval';
+import { runErrorMessage } from './action-copy';
 import { AgentQuestionDock } from './agent-question';
 import { DraftLink, DraftPanel, type DraftPosition } from './draft-panel';
 import { PREP_PANEL_WIDTH, PrepPanel } from './prep-panel';
 import { PrepSteps } from './prep-steps';
 import { Attachment } from './attachment';
+import { attachmentLink } from './attachment-link';
 import { ComposerFrame } from './composer-frame';
 import { GreetingName } from './greeting-name';
 import { ChatThreadSkeleton, FoolSpinner } from './fool-spinner';
@@ -92,7 +100,7 @@ import { haptic } from './motion';
 import { ReasoningEffortButton } from './reasoning-effort';
 import { EditingDisabled } from './message-actions';
 import { MessageRow } from './message-row';
-import { collapseAttempts } from './visible-messages';
+import { runForTail, visibleThread } from './visible-messages';
 import { usePinnedChats } from './pinned-chats';
 import type { Conversation, Message, Run, FileRecord, Snapshot } from './types';
 
@@ -144,6 +152,8 @@ const conversationSwitches = [
   { key: 'calendar', label: 'Google Calendar', icon: 'scheduled' },
 ] as const;
 const KNOWN_TOOLS = new Set<string>(ALL_TOOLS);
+const missingConversation = (error: unknown) =>
+  error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND';
 const LANGUAGE_HINT =
   'Respond in the same language as the conversation so far (not the language of this instruction).';
 
@@ -186,10 +196,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const [documentSeed, setDocumentSeed] = useState<{ text: string; key: string }>();
   const profile = useProfile();
   const [error, setError] = useState<unknown>(null);
-  const composerDraft = useComposerDraft(routeId, profile.data?.id);
+  const composerDraft = useComposerDraft(routeId, auth.session?.user.id);
   const { draftRef, composerInput, setDraft, getDraft, onComposerText, restore,
     localFiles, selectedFiles, setSelectedFiles } = composerDraft;
-  const nav = useChatNavigation(routeId, params.project, composerDraft, setError);
+  const nav = useChatNavigation(routeId, params, composerDraft, setError);
+  const { messageTarget, clearMessageTarget } = nav;
   const { router, id, activeId, createdChat, currentSend, createChat, openChat, drawer, setDrawer,
     homeModel, setHomeModel, homeShortReplies, setHomeShortReplies, homeTools, setHomeTools } = nav;
   const cache = useQueryClient();
@@ -223,6 +234,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     [c.background],
   );
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const sidebarWidth = sidebarExpanded ? 260 : 52;
   const { columnRef, headerRef } = useSidebarMotion(wide, sidebarExpanded);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
@@ -232,18 +244,21 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     (next: ComposerShape) => setShape((prev) => (sameShape(prev, next) ? prev : next)),
     [],
   );
-  const pendingSettings = useRef(0);
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const pendingSettings = useRef(new Set<string>());
+  const [savingChats, setSavingChats] = useState<ReadonlySet<string>>(() => new Set());
+  const savingSettings = !!id && savingChats.has(id);
+  const pendingBranches = useRef(new Set<string>());
+  const [switchingChats, setSwitchingChats] = useState<ReadonlySet<string>>(() => new Set());
+  const [sending, setBusy] = useState(false);
+  const busy = sending || (!!id && switchingChats.has(id));
   const canSendRef = useRef(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [dialog, setDialog] = useState<
-    'attach' | 'models' | 'tools' | 'rename' | 'delete' | 'retry' | 'files' | null
+    'attach' | 'models' | 'tools' | 'retry' | 'files' | null
   >(null);
-  const [targetChat, setTargetChat] = useState<Conversation | null>(null);
   const [modelSearch, setModelSearch] = useState('');
-  const [title, setTitle] = useState('');
+  const [conversationAction, setConversationAction] = useState<ConversationAction | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const { uploading, waitFilesReady, onPasteFile, onAttachPress, attachment, launchAttachment,
     onDropFiles, removeAttachment } = useChatAttachments(nav, composerDraft, setError, setDialog);
@@ -305,30 +320,32 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   });
   const chat = useQuery({
     queryKey: ['conversation', id],
-    queryFn: () => api<Conversation>(`/v1/conversations/${id}`),
+    queryFn: ({ signal }) => api<Conversation>(`/v1/conversations/${id}`, { signal }),
     enabled: !!id,
-    refetchInterval: 30000,
+    retry: (count, error) => count < 1 && !missingConversation(error),
+    refetchInterval: (query) => missingConversation(query.state.error) ? false : 30000,
   });
-  const pageSize = Platform.OS !== 'web' && !wide && !params.message ? 12 : 50;
+  const pageSize = Platform.OS !== 'web' && !wide && !messageTarget ? 12 : 50;
   const messages = useInfiniteQuery({
     queryKey: ['messages', id],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       apiEnvelope<Message[]>(
         `/v1/conversations/${id}/messages?tail=true&limit=${pageSize}${pageParam ? '&before_seq=' + pageParam : ''}`,
+        { signal },
       ),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: !!id && !currentSend,
   });
   const runs = useQuery({
     queryKey: ['runs', id],
-    queryFn: () => api<Run[]>(`/v1/conversations/${id}/runs?limit=30`),
+    queryFn: ({ signal }) => api<Run[]>(`/v1/conversations/${id}/runs?limit=1`, { signal }),
     enabled: !!id && !currentSend,
     refetchInterval: 10000,
   });
   const files = useQuery({
     queryKey: ['files', id],
-    queryFn: () => api<FileRecord[]>(`/v1/conversations/${id}/files`),
+    queryFn: ({ signal }) => api<FileRecord[]>(`/v1/conversations/${id}/files`, { signal }),
     enabled: !!id,
     refetchInterval: (query) =>
       query.state.data?.some((file) => file.status === 'pending_upload' || file.status === 'processing')
@@ -336,12 +353,32 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         : 30000,
   });
   const targetMessage = useQuery({
-    queryKey: ['message-context', params.message],
-    queryFn: () => api<Message[]>(`/v1/messages/${params.message}/context`),
-    enabled: !!params.message,
+    queryKey: ['message-context', id, messageTarget],
+    queryFn: async ({ signal }) => {
+      if (!id || !messageTarget) return [];
+      const rows = await api<Message[]>(`/v1/messages/${encodeURIComponent(messageTarget)}/context`, { signal });
+      if (!rows.some((row) => row.id === messageTarget && row.conversation_id === id)) return [];
+      return rows.filter((row) => row.conversation_id === id);
+    },
+    enabled: !!id && !!messageTarget,
   });
+  useEffect(() => {
+    if (messageTarget && (targetMessage.isError || targetMessage.data?.length === 0))
+      clearMessageTarget();
+  }, [messageTarget, targetMessage.isError, targetMessage.data, clearMessageTarget]);
 
-  const latest = runs.data?.[0];
+  const missing = missingConversation(chat.error);
+  const newest = missing ? undefined : runs.data?.[0];
+  const tail = messages.data?.pages[0]?.data.at(-1);
+  const latest = runForTail(tail, newest);
+  const staleHistory = !missing && !!messages.data && !!runs.data && !currentSend && !latest && !!(newest || tail?.run_id);
+  useEffect(() => {
+    // Polling may first discover a run after it has already finished, without
+    // a terminal stream event. Reconcile once per poll, including after errors.
+    if (!id || !staleHistory) return;
+    for (const kind of ['messages', 'conversation', 'message-context'])
+      void cache.invalidateQueries({ queryKey: [kind, id] }, { cancelRefetch: false });
+  }, [cache, id, staleHistory, runs.dataUpdatedAt]);
   const [prep, setPrep] = useState<PrepSnapshot | null>(null);
   const [prepCollapsed, setPrepCollapsed] = useState(true);
   const [prepSheet, setPrepSheet] = useState(false);
@@ -350,15 +387,16 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const chatIdRef = useRef(id);
   chatIdRef.current = id;
   const onRunEvent = useCallback((event: RunEvent) => {
-    if (event.type !== 'run.completed') return;
+    if (event.type !== 'run.completed' || event.run_id !== latest?.id) return;
     if (String(event.payload.conversation_id ?? '') !== (chatIdRef.current ?? '')) return;
     const parsed = prepSnapshotSchema.safeParse(event.payload.prep);
     if (!parsed.success) return;
     setPrep((local) =>
       local?.mode === 'coach' && parsed.data.mode === 'check' ? { ...parsed.data, mode: 'coach' } : parsed.data,
     );
-  }, []);
-  const snapshot = useRun(latest?.id, onRunEvent);
+  }, [latest?.id]);
+  const incoming = useRun(newest?.id, onRunEvent);
+  const snapshot = latest ? incoming : { data: undefined, reconnecting: false };
   const running = !!latest && activeStatus(snapshot.data?.run.status ?? latest.status);
   useEffect(() => {
     const next = id ?? null;
@@ -372,17 +410,26 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   }, [id]);
   const { workToolsOpen, setWorkToolsOpen, openDraftId, setOpenDraftId, openDraftWidth,
     setDraftWidth, openDraft, awaitingDraft, draftsByMessage } =
-    useChatDrafts(id, activeId, width, latest, snapshot.data, running);
+    useChatDrafts(id, activeId, width, wide ? width - sidebarWidth : 0, latest, snapshot.data, running);
+  const marked = useRef<string | null>(null);
+  const pendingReply = (snapshot.data?.assistant_message ?? tail)?.status === 'pending';
+  const completedRun = !running && !pendingReply && !currentSend && !missing ? latest?.id : undefined;
   useEffect(() => {
-    if (!id || running) return;
-    void api(`/v1/conversations/${id}/seen`, { method: 'POST' })
-      .then(() => cache.invalidateQueries({ queryKey: ['conversations'] }))
-      .catch(() => undefined);
-  }, [id, running, cache]);
+    if (!id || !completedRun || marked.current === completedRun) return;
+    marked.current = completedRun;
+    void api<Conversation>(`/v1/conversations/${id}/seen`, json('POST', { run_id: completedRun }))
+      .then((seen) => {
+        if (seen.id === id && marked.current === completedRun) updateSeenActivity(cache, seen);
+      })
+      .catch(() => {
+        if (marked.current === completedRun) marked.current = null;
+      });
+  }, [id, completedRun, cache, runs.dataUpdatedAt]);
   const retryTargetId = snapshot.data?.run.assistant_message_id ?? latest?.assistant_message_id;
-  const currentModel = models.data?.find(
-    (model) => model.id === (chat.data?.model_id ?? homeModel),
-  );
+  const settingsReady = !id || (!staleHistory && chat.isSuccess && chat.data?.id === id);
+  const menuTarget = chat.data?.id === id ? chat.data : undefined;
+  const selectedModel = id ? chat.data?.model_id ?? null : homeModel;
+  const currentModel = models.data?.find((model) => model.id === selectedModel);
   const activeTools =
     chat.data?.enabled_tools ??
     homeTools ??
@@ -418,21 +465,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   }
 
   const liveMessage = snapshot.data?.assistant_message;
-  const visibleMessages = useMemo(() => {
-    const list =
-      messages.data?.pages
-        .slice()
-        .reverse()
-        .flatMap((page) => page.data) ?? [];
-    const merged = list.map((message) => (message.id === liveMessage?.id ? liveMessage : message));
-    if (liveMessage && !merged.some((message) => message.id === liveMessage.id))
-      merged.push(liveMessage);
-    if (targetMessage.data) {
-      for (const m of targetMessage.data) if (!merged.some((v) => v.id === m.id)) merged.push(m);
-      merged.sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1));
-    }
-    return collapseAttempts(merged);
-  }, [messages.data, liveMessage, targetMessage.data]);
+  const visibleMessages = useMemo(
+    () => missing ? [] : visibleThread(messages.data?.pages, liveMessage, targetMessage.data),
+    [missing, messages.data, liveMessage, targetMessage.data],
+  );
 
   const lastMessage = visibleMessages.at(-1);
   const showPractice = useMemo(() => !!prep?.steps.length && requestsPractice(
@@ -443,18 +479,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       ? (lastMessage.suggestions ?? [])
       : [];
   const isHome = !activeId && !visibleMessages.length && !currentSend;
+  const threadFailed = chat.isError || messages.isError || runs.isError;
+  const threadReady = chat.isSuccess && messages.isSuccess && runs.isSuccess && !staleHistory;
   const loadingThread =
     !!id &&
     createdChat?.id !== id &&
     !visibleMessages.length &&
     !currentSend &&
-    (chat.isPending || messages.isPending);
+    !threadFailed && !threadReady;
 
   // Keep the optimistic thread mounted when its server ID arrives.
   const threadKey = isLocallyCreated ? undefined : activeId;
   const { scroll, followBottom, jump } = useThreadScroll(
     threadKey, !isHome && !loadingThread,
-    () => stickRef.current && !params.message && !focusedWidgetInputs.size &&
+    () => stickRef.current && !messageTarget && !focusedWidgetInputs.size &&
       (!composerFocused || busy || running),
   );
   // The outgoing sheet retains its input until the final frame. Mount the
@@ -477,32 +515,50 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
 
 
-  async function patch(body: Partial<Conversation>, explicitTarget?: Conversation | null) {
-    const target = explicitTarget ?? chat.data;
+  // All settings that affect the next run share a synchronous guard. Keep
+  // unrelated chats usable while an earlier request is still in flight.
+  async function saveSettings(target: Conversation, update: () => Promise<void>) {
+    const { signal } = accountScope();
+    if (pendingSettings.current.has(target.id)) return;
+    pendingSettings.current.add(target.id);
+    setSavingChats(new Set(pendingSettings.current));
+    try {
+      await cache.cancelQueries({ queryKey: ['conversation', target.id] });
+      signal.throwIfAborted();
+      await update();
+      void cache.invalidateQueries({ queryKey: ['conversations'] });
+    } catch (e) {
+      await cache.invalidateQueries({ queryKey: ['conversation', target.id] });
+      throw e;
+    } finally {
+      pendingSettings.current.delete(target.id);
+      setSavingChats(new Set(pendingSettings.current));
+    }
+  }
+
+  async function patch(body: Partial<Conversation>) {
+    const target = chat.data;
+    if (!settingsReady || busy || uploading) return;
     if (!target) {
+      if (id) return;
       if (body.model_id) setHomeModel(body.model_id);
       if (body.enabled_tools) setHomeTools(body.enabled_tools);
       if (body.short_replies !== undefined) setHomeShortReplies(body.short_replies);
       if (!body.enabled_tools && body.short_replies === undefined) setDialog(null);
       return;
     }
-    pendingSettings.current++;
-    setSavingSettings(true);
     try {
-      const value = await api<Conversation>(
-        `/v1/conversations/${target.id}`,
-        json('PATCH', body, target.version),
-      );
-      cache.setQueryData(['conversation', target.id], value);
-      void cache.invalidateQueries({ queryKey: ['conversations'] });
-      if (chatIdRef.current !== id) return;
-      setTargetChat(null);
-      if (!body.enabled_tools && body.short_replies === undefined) setDialog(null);
+      await saveSettings(target, async () => {
+        const value = await api<Conversation>(
+          `/v1/conversations/${target.id}`,
+          json('PATCH', body, target.version),
+        );
+        cache.setQueryData(['conversation', target.id], value);
+        if (chatIdRef.current !== id) return;
+        if (!body.enabled_tools && body.short_replies === undefined) setDialog(null);
+      });
     } catch (e) {
-      setError(e);
-      if (target.id === chatIdRef.current) await chat.refetch();
-    } finally {
-      if (--pendingSettings.current === 0) setSavingSettings(false);
+      if (chatIdRef.current === id) setError(e);
     }
   }
 
@@ -510,8 +566,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     files.data?.some((file) => file.id === fileId && file.status === 'ready'),
   );
   const { send, sentKeys } = useChatSend(nav, composerDraft, {
-    pendingSettings, running, uploading, signedIn: !!auth.session,
-    configured: !!credential.data?.configured && !!(chat.data?.model_id ?? homeModel),
+    pendingSettings, version: chat.data?.version, running, uploading, signedIn: !!auth.session,
+    configured: settingsReady && !!credential.data?.configured && !!selectedModel,
     modelReady: !incompatible && !imageIncompatible && fileReady, widgetModelError,
     setBusy, setError, prep, setPrep, stickRef, setAtBottom, setComposerExpanded,
     waitFilesReady, awaitingDraft,
@@ -561,67 +617,119 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     }
   }
 
+  // The dialog keeps its children during exit, so consume each confirmation synchronously.
+  const retryTarget = useRef(retryTargetId);
+  const retryPrompt = useRef<{ target: string; sending: boolean } | null>(null);
+  const openRetry = useCallback(() => {
+    if (!retryTarget.current || retryPrompt.current?.sending) return;
+    retryPrompt.current = { target: retryTarget.current, sending: false };
+    setDialog('retry');
+  }, []);
+  function closeRetry() {
+    if (!retryPrompt.current?.sending) retryPrompt.current = null;
+    setDialog((current) => current === 'retry' ? null : current);
+  }
+  useLayoutEffect(() => {
+    retryTarget.current = retryTargetId;
+    if (dialog !== 'retry') {
+      if (!retryPrompt.current?.sending) retryPrompt.current = null;
+    } else if (running || retryPrompt.current?.target !== retryTargetId) closeRetry();
+  }, [dialog, running, retryTargetId]);
   async function retry() {
-    if (pendingSettings.current) return;
+    const prompt = retryPrompt.current;
+    const { owner, signal } = accountScope();
+    if (
+      !prompt || prompt.sending || prompt.target !== retryTargetId || busy || running ||
+      !settingsReady || !latest || !id || pendingSettings.current.has(id) || !owner || owner !== auth.session?.user.id
+    ) return;
+    prompt.sending = true;
     setDialog(null);
-    const user = [...visibleMessages].reverse().find((message) => message.role === 'user');
-    if (!user) return;
+    setError(null);
     setBusy(true);
+    let key: string | undefined;
     try {
+      const saved = await beginPendingSend(owner, id, { kind: 'retry', messageId: prompt.target, prep }, signal);
+      if (signal.aborted) return;
+      key = saved.key;
       await api(
-        `/v1/messages/${user.id}/retry`,
-        json('POST', prep ? { prep } : {}, undefined, Crypto.randomUUID()),
+        `/v1/messages/${latest.user_message_id}/retry`,
+        json('POST', saved.prep ? { prep: saved.prep } : {}, chat.data?.version, key),
       );
-      await cache.invalidateQueries({ queryKey: ['runs', id] });
-      await cache.invalidateQueries({ queryKey: ['messages', id] });
+      if (signal.aborted) return;
+      finishPendingSend(owner, key);
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['runs', id] }),
+        cache.invalidateQueries({ queryKey: ['messages', id] }),
+      ]);
     } catch (e) {
-      setError(e);
+      if (signal.aborted) return;
+      if (key && isSendRejected(e)) finishPendingSend(owner, key);
+      if (e instanceof Error && 'code' in e && e.code === 'VERSION_CONFLICT')
+        void cache.invalidateQueries({ queryKey: ['conversation', id] });
+      if (chatIdRef.current === id) setError(e);
     } finally {
-      setBusy(false);
+      retryPrompt.current = null;
+      if (!signal.aborted) setBusy(false);
     }
   }
 
   const startEdit = useCallback((messageId: string) => setEditingMessageId(messageId), []);
-  const selectVariant = useCallback(
-    async (messageId: string, variantId: string) => {
-      if (!id) return;
-      setError(null);
-      try {
-        await api(`/v1/messages/${messageId}/select-variant`, {
-          ...json('POST', { message_id: variantId }),
-        });
-        haptic();
-        await cache.invalidateQueries({ queryKey: ['messages', id] });
-      } catch (e) {
-        setError(e);
-      }
-    },
-    [cache, id],
-  );
   const cancelEdit = useCallback(() => setEditingMessageId(null), []);
-  const submitEdit = useCallback(
-    async (messageId: string, text: string) => {
-      if (!id || pendingSettings.current) return false;
+  const { navigation } = nav;
+  const changeBranch = useCallback(
+    async (messageId: string, action: { text: string } | { variantId: string }) => {
+      if (!id || !settingsReady || pendingSettings.current.has(id) || pendingBranches.current.has(id))
+        return false;
+      const { signal } = accountScope();
+      const epoch = navigation.current;
+      const stillHere = () => navigation.current === epoch && chatIdRef.current === id;
+      pendingBranches.current.add(id);
+      setSwitchingChats(new Set(pendingBranches.current));
       setError(null);
       try {
-        const value = await api<{ run: Run }>(
-          `/v1/messages/${messageId}/edit`,
-          json('POST', { text }, undefined, Crypto.randomUUID()),
-        );
-        haptic();
-        cache.setQueryData(['runs', id], (old: Run[] | undefined) => [value.run, ...(old ?? [])]);
-        setEditingMessageId(null);
-        setAtBottom(true);
-        void cache.invalidateQueries({ queryKey: ['messages', id] });
+        if ('text' in action) {
+          await api(`/v1/messages/${messageId}/edit`,
+            json('POST', { text: action.text }, chat.data?.version, Crypto.randomUUID()));
+        } else {
+          await api(`/v1/messages/${messageId}/select-variant`,
+            json('POST', { message_id: action.variantId }));
+        }
+        if (signal.aborted) return false;
+        if (stillHere()) {
+          haptic();
+          clearMessageTarget();
+          setPrep(null);
+          setPrepSheet(false);
+          setEditingMessageId(null);
+          setPassageOpenId(null);
+          if ('text' in action) setAtBottom(true);
+        }
+        cache.removeQueries({ queryKey: ['message-context', id] });
+        await Promise.all(['messages', 'runs', 'conversation'].map((kind) =>
+          cache.invalidateQueries({ queryKey: [kind, id] }),
+        ));
         return true;
       } catch (e) {
-        setError(e);
+        if (signal.aborted) return false;
+        if (e instanceof Error && 'code' in e && e.code === 'VERSION_CONFLICT')
+          void cache.invalidateQueries({ queryKey: ['conversation', id] });
+        if (stillHere()) setError(e);
         return false;
+      } finally {
+        pendingBranches.current.delete(id);
+        if (!signal.aborted) setSwitchingChats(new Set(pendingBranches.current));
       }
     },
-    [cache, id],
+    [cache, id, settingsReady, chat.data?.version, clearMessageTarget, navigation],
   );
-  const openRetry = useCallback(() => setDialog('retry'), []);
+  const selectVariant = useCallback(
+    (messageId: string, variantId: string) => void changeBranch(messageId, { variantId }),
+    [changeBranch],
+  );
+  const submitEdit = useCallback(
+    (messageId: string, text: string) => changeBranch(messageId, { text }),
+    [changeBranch],
+  );
   const openCitation = useCallback(
     (run: string, id: string) => {
       const source = cache.getQueryData<Snapshot>(['run', run])?.sources.find((s) => s.citation_id === id);
@@ -647,45 +755,41 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   );
   const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
   const closeViewer = useCallback(() => setViewer(null), []);
+  const fileRequest = useRef(0);
+  useFocusEffect(useCallback(() => () => {
+    fileRequest.current++;
+    setViewer(null);
+  }, [id]));
   const openFile = useCallback(
     (fileId: string) => {
+      const request = ++fileRequest.current;
+      const epoch = navigation.current;
+      const { signal } = accountScope();
+      const current = () => !signal.aborted && request === fileRequest.current &&
+        navigation.current === epoch && id === chatIdRef.current;
       const known = cache
         .getQueryData<FileRecord[]>(['files', id])
         ?.find((file) => file.id === fileId);
-      void api<{ url: string }>(`/v1/files/${fileId}/download`)
+      // Recheck access for each explicit open, even when a thumbnail is cached.
+      void cache.fetchQuery({ ...attachmentLink(fileId), staleTime: 0, retry: false })
         .then((value) => {
+          if (!current()) return;
           if (known?.detected_mime?.startsWith('image/'))
             setViewer({ url: value.url, name: known.filename });
-          else void Linking.openURL(value.url);
+          else return Linking.openURL(value.url);
         })
         .catch((error: unknown) => {
+          if (!current()) return;
           if (error instanceof Error && 'code' in error && error.code === 'ATTACHMENT_UNAVAILABLE')
             setError(new Error('Attachment temporarily unavailable'));
           else setError(error);
         });
     },
-    [cache, id],
+    [cache, id, navigation],
   );
   const scrollToHighlight = useCallback((y: number) => {
     scroll.current?.scrollTo({ y: Math.max(0, y - 30), animated: false });
   }, []);
-
-  async function removeChat() {
-    const target = targetChat ?? chat.data;
-    if (!target) return;
-    try {
-      await api(`/v1/conversations/${target.id}`, json('DELETE', undefined, target.version));
-      if (target.id === id) void createChat();
-      if (auth.session?.user.id) clearWidgetState(auth.session.user.id, target.id);
-      cache.removeQueries({ queryKey: ['conversation', target.id], exact: true });
-      cache.removeQueries({ queryKey: ['messages', target.id], exact: true });
-      setDialog(null);
-      setTargetChat(null);
-      await cache.invalidateQueries({ queryKey: ['conversations'] });
-    } catch (e) {
-      setError(e);
-    }
-  }
 
   const handlers = useRef({
     send,
@@ -735,15 +839,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       },
       onSelect: (conversationId: string) => handlers.current.openChat(conversationId),
       onTogglePin: (item: Conversation) => handlers.current.togglePin(item.id),
-      onRename: (item: Conversation) => {
-        setTargetChat(item);
-        setTitle(item.title);
-        setDialog('rename');
-      },
-      onDelete: (item: Conversation) => {
-        setTargetChat(item);
-        setDialog('delete');
-      },
+      onRename: (target: Conversation) => setConversationAction({ mode: 'rename', target }),
+      onDelete: (target: Conversation) => setConversationAction({ mode: 'delete', target }),
       onWorkspace: (tab: 'projects' | 'documents' | 'schedules' | 'notices') => {
         setDrawer(false);
         handlers.current.router.push({ pathname: '/workspace', params: { tab } } as Href);
@@ -773,7 +870,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     !busy &&
     !uploading &&
     !!credential.data?.configured &&
-    !!(chat.data?.model_id ?? homeModel) &&
+    settingsReady && !!selectedModel &&
     !incompatible &&
     !imageIncompatible &&
     fileReady &&
@@ -854,7 +951,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           style={{
             fontSize: ui.type.caption,
             fontWeight: '500',
-            color: webEnabled && webAvailable ? c.info : c.muted,
+            color: webEnabled && webAvailable ? c.infoText : c.muted,
           }}
         >
           Tools
@@ -929,7 +1026,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
           Connection interrupted. Reconnecting…
         </Copy>
       )}
-      {!credential.data?.configured && (
+      {credential.isError && (
+        <ReadFailure queries={[credential]} message="Could not check the OpenRouter key." />
+      )}
+      {credential.isSuccess && credential.data.configured === false && (
         <Button secondary onPress={() => router.push('/onboarding/key')}>
           Add your OpenRouter key to send a message
         </Button>
@@ -938,6 +1038,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         <ErrorNotice error={toolError} />
       )}
       <ErrorNotice error={error} />
+      {composerDraft.storageFailed && (
+        <Text accessibilityLiveRegion="polite" style={{ color: c.muted, fontSize: ui.type.caption }}>
+          Your draft is only in memory. Reloading this tab may lose it.
+        </Text>
+      )}
       {(!!selectedFiles.length || !!localFiles.length) && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {localFiles.map((file) => (
@@ -959,7 +1064,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         </View>
       )}
 
-      {snapshot.data?.questions?.[0] && <AgentQuestionDock question={snapshot.data.questions[0]} />}
+      {snapshot.data?.questions?.[0] && <AgentQuestionDock key={snapshot.data.questions[0].id} question={snapshot.data.questions[0]} />}
       {suggestionsVisible && (
         <ScrollView
           horizontal
@@ -1158,7 +1263,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       {greetingText}
     </Pressable>
   );
-  const modelLabel = (currentModel?.name ?? 'Claude Haiku 5.5').replace(
+  const fallbackModel = selectedModel === defaultChatModel.id ? defaultChatModel.name : selectedModel;
+  const modelLabel = (currentModel?.name ?? fallbackModel ?? (chat.isPending ? '…' : t('Choose a model'))).replace(
     /^(Google|OpenAI|Anthropic): /,
     '',
   );
@@ -1175,6 +1281,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         ),
       ]
     : visibleMessages;
+
+  // Native scroll views contain one wrapped thread. Track its height only
+  // when the page prefix changes, independent of streamed text at the end.
+  const nativeLayout = useRef<{ thread?: string; first: string; height: number } | null>(null);
+  function measureThread(event: LayoutChangeEvent) {
+    const first = rows[0]?.id;
+    const prev = nativeLayout.current;
+    const height = event.nativeEvent.layout.height;
+    nativeLayout.current = first ? { thread: threadKey, first, height } : null;
+    if (prev && prev.thread === threadKey && prev.first !== first && !messageTarget &&
+        rows.some((row) => row.id === prev.first) && height > prev.height) {
+      scroll.current?.scrollTo({ y: scrollY.current + height - prev.height, animated: false });
+    }
+  }
 
   const prepPanel = (
     <PrepPanel
@@ -1194,7 +1314,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.background }}>
       {wide && (
         <View
-          style={{ width: sidebarExpanded ? 260 : 52, flexShrink: 0, zIndex: 20 }}
+          style={{ width: sidebarWidth, flexShrink: 0, zIndex: 20 }}
         >
           <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}>
             {sidebar()}
@@ -1203,6 +1323,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
       )}
 
       <View
+        importantForAccessibility={!wide && drawer ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!wide && drawer}
         style={{
           flex: 1,
           minWidth: 0,
@@ -1242,25 +1364,20 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             }}
           >
             {!wide && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open conversation history"
+              <IconButton
+                testID="history-trigger"
+                label="Open conversation history"
+                icon="sidebarHidden"
+                variant="header"
+                size={ui.icon.primary}
+                expanded={drawer}
                 onPress={() => setDrawer(true)}
-                style={({ hovered, pressed }) => ({
-                  width: ui.target,
-                  height: ui.target,
-                  borderRadius: ui.radius.pill,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
-                })}
-              >
-                <ChatGptIcon name="sidebarHidden" size={ui.icon.primary} color={c.muted} />
-              </Pressable>
+              />
             )}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Choose model"
+              disabled={!settingsReady || savingSettings || busy || uploading}
               aria-expanded={dialog === 'models'}
               onPress={() => setDialog(dialog === 'models' ? null : 'models')}
               style={({ hovered, pressed }) => ({
@@ -1344,24 +1461,13 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               </Pressable>
             )}
             {!!id && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Conversation menu"
-                onPress={() => {
-                  setTargetChat(chat.data ?? null);
-                  setDialog('tools');
-                }}
-                style={({ hovered, pressed }) => ({
-                  width: ui.target,
-                  height: ui.target,
-                  borderRadius: ui.radius.pill,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: hovered || pressed ? c.hover : wide ? 'transparent' : c.control,
-                })}
-              >
-                <ChatGptIcon name="dots" size={ui.icon.primary} color={c.muted} />
-              </Pressable>
+              <IconButton
+                label="Conversation menu"
+                icon="dots"
+                size={ui.icon.primary}
+                variant={wide ? 'action' : 'header'}
+                onPress={() => setDialog('tools')}
+              />
             )}
           </View>
         </View>
@@ -1451,7 +1557,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   models={(models.data ?? []).filter((m) =>
                     `${m.name} ${m.id}`.toLowerCase().includes(modelSearch.toLowerCase()),
                   )}
-                  selected={chat.data?.model_id ?? homeModel}
+                  selected={selectedModel}
                   onSelect={(model) => void patch({ model_id: model.id })}
                 />
               </ScrollView>
@@ -1460,6 +1566,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         )}
 
         <ChatExtras
+          saveSettings={saveSettings}
+          settingsBusy={!settingsReady || savingSettings || busy || uploading}
           chat={chat.data}
           messages={visibleMessages}
           getDraft={getDraft}
@@ -1537,7 +1645,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 {...pull.handlers}
                 ref={scroll}
                 testID={isHome ? undefined : 'chat-thread-scroll'}
-                style={styles.column}
+                style={[styles.column, Platform.OS === 'web' && ({ overflowAnchor: 'none' } as object)]}
                 keyboardLiftBehavior="whenAtEnd"
                 offset={inset.bottom}
                 extraContentPadding={dockPadding}
@@ -1583,7 +1691,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   }
                   if (
                     focusedWidgetInputs.size ||
-                    params.message ||
+                    messageTarget ||
                     (composerFocused && !busy && !running)
                   ) {
                     if (atBottom) setAtBottom(false);
@@ -1593,20 +1701,25 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 onContentSizeChange={followBottom}
               >
               {!isHome && <Pressable
+                onLayout={Platform.OS === 'web' ? undefined : measureThread}
                 accessible={false}
                 onPress={dismissKeyboardOnNative}
                 style={[styles.thread, Platform.OS === 'web' ? ({ userSelect: 'text' } as object) : null]}
               >
-                {messages.hasNextPage && (
-                  <Button secondary disabled={!!currentSend} onPress={() => void messages.fetchNextPage()}>
+                {!missing && messages.hasNextPage && (
+                  <Button secondary disabled={!!currentSend || messages.isFetchingNextPage} onPress={() => {
+                    stickRef.current = false;
+                    setAtBottom(false);
+                    void messages.fetchNextPage({ cancelRefetch: false });
+                  }}>
                     Load earlier messages
                   </Button>
                 )}
-                {id && chat.isError && (
+                {id && missing && (
                   <ConversationMissing onBack={() => void createChat()} />
                 )}
                 {loadingThread && <ChatThreadSkeleton />}
-                {!loadingThread && !chat.isError && !rows.length && (
+                {threadReady && !rows.length && (
                   <View style={{ paddingVertical: wide ? 80 : 40, alignItems: 'center', gap: 14 }}>
                     {greetingText}
                   </View>
@@ -1614,8 +1727,8 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               <WidgetActions.Provider value={widgetActions}>
               <FocusedWidgetInputs.Provider value={focusedWidgetInputs}>
               {rows.length > 0 && (
-              <EditingDisabled.Provider value={busy || running}>
-              <MessageHistory scroll={scroll} highlighted={!!params.message}>
+              <EditingDisabled.Provider value={busy || running || !settingsReady || savingSettings}>
+              <MessageHistory scroll={scroll} highlighted={!!messageTarget} initialRows={initialHistoryRows(rows, width)}>
               {rows.map((message) => {
                 const draft = draftsByMessage.get(message.id);
                 return (
@@ -1624,10 +1737,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                       entering={message.id === currentSend?.user.id || message.id === currentSend?.assistant.id}
                       message={message}
                       files={files.data}
-                      highlighted={params.message === message.id}
+                      highlighted={messageTarget === message.id}
                       editing={editingMessageId === message.id}
                       canRetry={!running && message.id === retryTargetId}
-                      busy={(busy || running) && (message.id === editingMessageId || message.id === retryTargetId)}
+                      busy={message.branch
+                        ? busy || running || !settingsReady || savingSettings
+                        : (busy || running) && (message.id === editingMessageId || message.id === retryTargetId)}
                       passageOpen={passageOpenId === message.id}
                       onStartEdit={startEdit}
                       onCancelEdit={cancelEdit}
@@ -1682,15 +1797,24 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 )
                 .map((tool) => <ToolActivity key={tool.id} tool={tool} />)}
               {snapshot.data?.approvals.map((approval) => (
-                <ApprovalCard key={approval.id} approval={approval} />
+                <ApprovalCard key={approval.id} approval={approval} timezone={profile.data?.timezone} />
               ))}
               <RunUsage run={snapshot.data?.run} />
               {snapshot.data?.run.error_code && (
                 <ErrorNotice
-                  error={new Error(snapshot.data.run.error_code.replaceAll('_', ' ').toLowerCase())}
+                  error={runErrorMessage(snapshot.data.run.error_code, language)}
                 />
               )}
-              <ErrorNotice error={messages.error ?? runs.error} />
+              {!missing && threadFailed && (
+                <ReadFailure
+                  queries={[chat, messages, runs]}
+                  message={chat.isError
+                    ? 'Could not load conversation details.'
+                    : messages.isError
+                      ? 'Could not load messages.'
+                      : 'Could not load recent activity.'}
+                />
+              )}
               </Pressable>}
             </ChatScrollView>
                 </Animated.View>
@@ -1708,6 +1832,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                   testID="jump-latest"
                   accessibilityLabel="Jump to latest ↓"
                   onPress={() => {
+                    clearMessageTarget();
                     stickRef.current = true;
                     setAtBottom(true);
                     jump();
@@ -1841,7 +1966,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
             models={(models.data ?? []).filter((m) =>
               `${m.name} ${m.id}`.toLowerCase().includes(modelSearch.toLowerCase()),
             )}
-            selected={chat.data?.model_id ?? homeModel}
+            selected={selectedModel}
             onSelect={(model) => void patch({ model_id: model.id })}
           />
         </Dialog>
@@ -2021,12 +2146,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               <ChatGptIcon name="chevronRight" size={15} color={c.muted} />
             </Pressable>
 
-            {!!(targetChat ?? chat.data) && (
+            {!!menuTarget && (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
-                  const current = targetChat ?? chat.data;
-                  if (current) togglePin(current.id);
+                  togglePin(menuTarget.id);
                   setDialog(null);
                 }}
                 style={({ hovered, pressed }) => ({
@@ -2042,7 +2166,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
               >
                 <ChatGptIcon name="pin" size={16} color={c.text} />
                 <Text style={{ fontSize: ui.type.action, color: c.text }}>
-                  {pinnedIds.includes((targetChat ?? chat.data)!.id)
+                  {pinnedIds.includes(menuTarget.id)
                     ? 'Unpin conversation'
                     : 'Pin conversation'}
                 </Text>
@@ -2051,10 +2175,10 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
             <Pressable
               accessibilityRole="button"
+              disabled={!menuTarget}
               onPress={() => {
-                const current = targetChat ?? chat.data;
-                setTitle(current?.title ?? '');
-                setDialog('rename');
+                if (menuTarget) sidebarActions.onRename(menuTarget);
+                setDialog(null);
               }}
               style={({ hovered, pressed }) => ({
                 flexDirection: 'row',
@@ -2073,7 +2197,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
 
             <Pressable
               accessibilityRole="button"
-              onPress={() => setDialog('delete')}
+              disabled={!menuTarget}
+              onPress={() => {
+                if (menuTarget) sidebarActions.onDelete(menuTarget);
+                setDialog(null);
+              }}
               style={({ hovered, pressed }) => ({
                 flexDirection: 'row',
                 alignItems: 'center',
@@ -2094,46 +2222,24 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
         )}
       </Dialog>
 
-      <Dialog
-        title="Rename conversation"
-        visible={dialog === 'rename'}
-        close={() => {
-          setTargetChat(null);
-          setDialog(null);
+      <ConversationActionDialog
+        action={conversationAction}
+        close={() => setConversationAction(null)}
+        saveSettings={saveSettings}
+        saving={!!conversationAction && savingChats.has(conversationAction.target.id)}
+        onDeleted={(deleted) => { if (deleted === chatIdRef.current) void createChat(); }}
+        onConflict={(error) => {
+          setDrawer(false);
+          setError(error);
         }}
-      >
-        <Field accessibilityLabel="Conversation title" value={title} onChangeText={setTitle} />
-        <Button
-          disabled={!title.trim()}
-          onPress={() => void patch({ title: title.trim() }, targetChat)}
-        >
-          Save title
-        </Button>
-      </Dialog>
+      />
 
-      <Dialog
-        title="Delete conversation?"
-        visible={dialog === 'delete'}
-        close={() => {
-          setTargetChat(null);
-          setDialog(null);
-        }}
-      >
-        <Copy>
-          Tasks will stop and this conversation and its documents will be removed. Private upload
-          links may take up to two hours to expire before physical cleanup finishes.
-        </Copy>
-        <Button danger onPress={() => void removeChat()}>
-          Delete conversation
-        </Button>
-      </Dialog>
-
-      <Dialog title="Retry response?" visible={dialog === 'retry'} close={() => setDialog(null)}>
+      <Dialog title="Retry response?" visible={dialog === 'retry'} close={closeRetry}>
         <Copy>
           This starts a new model request using your OpenRouter balance. The previous attempt stays
           in history.
         </Copy>
-        <Button onPress={() => void retry()}>Start new attempt</Button>
+        <Button disabled={!settingsReady || busy || running || savingSettings} onPress={() => void retry()}>Start new attempt</Button>
       </Dialog>
 
       <Dialog title="Conversation files" visible={dialog === 'files'} close={() => setDialog(null)}>

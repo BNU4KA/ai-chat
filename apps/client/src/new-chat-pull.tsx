@@ -22,6 +22,7 @@ export function useNewChatPull(chatId: string | undefined, onNew: () => void) {
   const start = useRef<{ x: number; y: number } | null>(null);
   const armed = useRef(false);
   const revision = useRef(0);
+  const pending = useRef<(() => void) | null>(null);
   const [phase, setPhase] = useState<'idle' | 'drag' | 'ready' | 'opening'>('idle');
   const [atTop, setAtTop] = useState(true);
 
@@ -32,13 +33,22 @@ export function useNewChatPull(chatId: string | undefined, onNew: () => void) {
     setPhase('idle');
     return () => {
       revision.current++;
+      pending.current = null;
       cancelAnimation(reveal);
     };
   }, [chatId, reveal]);
 
+  useLayoutEffect(() => {
+    if (reduced && pending.current) {
+      cancelAnimation(reveal);
+      pending.current();
+    }
+  }, [reduced, reveal]);
+
   function begin(x = 0, y = 0) {
     if (phase === 'opening') return;
     revision.current++;
+    pending.current = null;
     cancelAnimation(reveal);
     start.current = { x, y };
     armed.current = false;
@@ -46,6 +56,8 @@ export function useNewChatPull(chatId: string | undefined, onNew: () => void) {
 
   function settled(ticket: number, commit: boolean) {
     if (ticket !== revision.current) return;
+    revision.current++;
+    pending.current = null;
     if (commit) onNew();
     else setPhase('idle');
   }
@@ -60,6 +72,7 @@ export function useNewChatPull(chatId: string | undefined, onNew: () => void) {
       return;
     }
     if (commit) setPhase('opening');
+    pending.current = () => settled(ticket, commit);
     reveal.value = withTiming(
       commit ? 1 : 0,
       {

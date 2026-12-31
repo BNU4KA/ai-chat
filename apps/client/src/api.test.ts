@@ -5,12 +5,14 @@ const { auth, fetcher } = vi.hoisted(() => ({
 }));
 vi.mock('./supabase', () => ({ supabase: { auth } }));
 vi.mock('expo/fetch', () => ({ fetch: fetcher }));
+import { bindAccount } from './account-scope';
 import { authorizedFetch } from './api';
 
 const session = (id: string, token = id) => ({
   data: { session: { user: { id }, access_token: token } },
 });
 beforeEach(() => {
+  bindAccount('first');
   vi.resetAllMocks();
   fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
   auth.getSession.mockResolvedValueOnce(session('first'));
@@ -42,7 +44,8 @@ it('reports transport loss, ignores cancellation and clears the banner on recove
   const notify = vi.fn();
   const unsubscribe = watchConnection(notify);
   auth.getSession.mockResolvedValue(session('first'));
-  fetcher.mockReset()
+  fetcher
+    .mockReset()
     .mockRejectedValueOnce(new TypeError('cancelled'))
     .mockRejectedValueOnce(new TypeError('network unavailable'))
     .mockResolvedValueOnce(new Response('ok'));
@@ -57,4 +60,22 @@ it('reports transport loss, ignores cancellation and clears the banner on recove
   } finally {
     unsubscribe();
   }
+});
+
+it('blocks the very first write if another tab replaced the stored account', async () => {
+  auth.getSession.mockReset().mockResolvedValue(session('second'));
+  await expect(authorizedFetch('/v1/conversations', { method: 'POST' })).rejects.toMatchObject({
+    code: 'SESSION_CHANGED',
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('cancels the old request even if the original user signs back in', async () => {
+  fetcher.mockReset().mockImplementation((_url, init) => {
+    bindAccount('second');
+    bindAccount('first');
+    expect(init.signal.aborted).toBe(true);
+    return Promise.resolve(new Response('stale'));
+  });
+  await expect(authorizedFetch('/v1/profile')).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
 });

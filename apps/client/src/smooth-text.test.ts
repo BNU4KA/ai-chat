@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { revealFrame, splitStreamTail } from './smooth-text';
+import { revealFrame, revealInterval, splitStreamTail } from './smooth-text';
 
 it('paces bursts, accelerates on completion and never splits an emoji pair', () => {
   const text = 'a😀b';
@@ -20,4 +20,12 @@ it('isolates the newest word without changing the streamed text', () => {
     'ても長い日本語の文章です',
   ]);
   expect(splitStreamTail('')).toEqual(['', '']);
+  const emoji = '🍃'.repeat(500);
+  expect(splitStreamTail(emoji)).toEqual(['🍃'.repeat(488), '🍃'.repeat(12)]);
+});
+
+it('coalesces large bursts without changing the cadence for short messages', () => {
+  expect(revealInterval(100)).toBeLessThan(16);
+  expect(revealInterval(5000)).toBeGreaterThan(revealInterval(100));
+  expect(revealInterval(15000)).toBeLessThan(80);
 });

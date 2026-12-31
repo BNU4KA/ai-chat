@@ -1,4 +1,5 @@
-import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
+import { useMotionPaused } from './motion';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { ui as tokens } from './ui-tokens';
 import { StyleSheet, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
@@ -69,7 +70,7 @@ export function LiveMessageContent({
   const rawUi = pending ? (live?.ui ?? ui) : ui;
 
   // Only a reply mounted in flight should animate. History uses normal attachments.
-  const reduced = useReducedMotion();
+  const reduced = useMotionPaused(pending);
   const [startedPending] = useState(pending);
   const images = startedPending ? (live?.images ?? []) : [];
   const attachments = fileIds.map(

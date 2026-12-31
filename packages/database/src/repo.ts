@@ -506,8 +506,8 @@ function conversationFrom(row: Row) {
     id: String(row.id),
     title: String(row.title),
     project_id: (row.project_id as string | null) ?? null,
-    context_note: String(row.context_note ?? ''),
-    context_through_seq: String(row.context_through_seq ?? 0),
+    context_note: row.context_visible === false ? '' : String(row.context_note ?? ''),
+    context_through_seq: row.context_visible === false ? '0' : String(row.context_through_seq ?? 0),
     research_mode: Boolean(row.research_mode),
     short_replies: row.short_replies !== false,
     budget_usd: row.budget_usd == null ? null : String(row.budget_usd),
@@ -523,6 +523,10 @@ function conversationFrom(row: Row) {
 }
 
 const conversationActivitySql = `c.*,
+  (c.context_through_seq = 0 or exists (
+    select 1 from messages m where m.conversation_id = c.id and m.seq = c.context_through_seq
+      and m.id in (select active_message_ids(c.id))
+  )) as context_visible,
   exists(select 1 from runs r where r.conversation_id = c.id
     and r.status in ('queued', 'running', 'waiting_approval', 'waiting_input')) as is_running,
   exists(select 1 from runs r where r.conversation_id = c.id
@@ -635,6 +639,17 @@ export async function getConversation(ownerId: string, id: string) {
   return withOwner(ownerId, (tx) => loadConversation(tx, id));
 }
 
+export async function readEstimateThread(ownerId: string, id: string) {
+  return withOwner(ownerId, async (tx) => {
+    const chat = await loadConversation(tx, id);
+    const { rows } = await tx.query(
+      'select role,content from messages where conversation_id=$1 and seq>$2 and id in (select active_message_ids($1)) order by seq',
+      [id, chat.context_through_seq],
+    );
+    return { chat, history: rows };
+  }, true);
+}
+
 export async function setConversationPinned(ownerId: string, id: string, pinned: boolean) {
   return withOwner(ownerId, async (tx) => {
     const updated = await tx.query(
@@ -648,11 +663,16 @@ export async function setConversationPinned(ownerId: string, id: string, pinned:
   });
 }
 
-export async function markConversationSeen(ownerId: string, id: string) {
+export async function markConversationSeen(ownerId: string, id: string, runId?: string) {
   return withOwner(ownerId, async (tx) => {
     const updated = await tx.query(
-      'update conversations set last_seen_at = now() where id = $1 returning id',
-      [id],
+      `update conversations c set last_seen_at = case
+         when $2::uuid is null then now()
+         else greatest(c.last_seen_at, (select r.finished_at from runs r
+           where r.id = $2 and r.conversation_id = c.id and r.finished_at is not null
+             and r.assistant_message_id in (select active_message_ids(c.id))))
+       end where c.id = $1 returning c.id`,
+      [id, runId ?? null],
     );
     if (!updated.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     return loadConversation(tx, id);
@@ -724,15 +744,20 @@ export async function updateConversation(
   });
 }
 
-export async function deleteConversation(ownerId: string, id: string): Promise<void> {
+export async function deleteConversation(ownerId: string, id: string, version: number): Promise<void> {
   await withWorker(async (tx) => {
     await lockProfile(tx, ownerId);
     // Privileged soft-delete is necessary because RLS intentionally hides the resulting row.
     const current = await tx.query(
-      'select id from conversations where id = $1 and owner_id = $2 and deleted_at is null for update',
+      'select id, version from conversations where id = $1 and owner_id = $2 and deleted_at is null for update',
       [id, ownerId],
     );
     if (!current.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
+    const currentVersion = Number(current.rows[0]!.version);
+    if (currentVersion !== version)
+      throw new AppError(409, 'VERSION_CONFLICT', 'Conversation was updated', {
+        version: currentVersion,
+      });
     await tx.query(
       `update approvals set status = 'cancelled'
        where status = 'pending' and run_id in (
@@ -890,6 +915,7 @@ function messageFrom(row: Row, fileIds: string[], branch?: BranchInfo) {
     id: String(row.id),
     conversation_id: String(row.conversation_id),
     run_id: (row.run_id as string | null) ?? null,
+    user_message_id: (row.user_message_id as string | null) ?? undefined,
     seq: String(row.seq),
     role: String(row.role) as 'user' | 'assistant',
     content: String(row.content),
@@ -938,6 +964,7 @@ export async function createMessageRun(
     googleIntegrationId?: string;
     inputPrice?: string | null;
     outputPrice?: string | null;
+    expectedVersion?: number;
     validatedChat?: ValidatedChat;
     scheduleOccurrenceId?: string;
     reasoningEfforts?: string[];
@@ -990,6 +1017,8 @@ export async function createMessageRun(
     if (!conversation.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     const chat = conversation.rows[0] as Row;
     if (!chat.model_id) throw new AppError(422, 'VALIDATION_ERROR', 'Choose a model first');
+    if (input.expectedVersion !== undefined && input.expectedVersion !== Number(chat.version))
+      throw new AppError(409, 'VERSION_CONFLICT', 'Conversation changed. Review the settings and try again.');
     verifyChat(chat, input.validatedChat);
     let widgetDraft: {
       args: unknown;
@@ -1174,7 +1203,8 @@ export async function listMessages(
       cursorSql = ` and seq > $${params.length}::bigint`;
     }
     const found = await tx.query(
-      `select * from messages where conversation_id = $1 and id in (select active_message_ids($1))${cursorSql} order by seq asc limit $2`,
+      `select m.*, (select r.user_message_id from runs r where r.id=m.run_id and r.assistant_message_id=m.id) as user_message_id
+         from messages m where conversation_id = $1 and id in (select active_message_ids($1))${cursorSql} order by seq asc limit $2`,
       params,
     );
     const rows = found.rows.slice(0, limit);
@@ -1214,18 +1244,15 @@ export async function listRuns(ownerId: string, conversationId: string, limit: n
     const chat = await tx.query('select id from conversations where id = $1', [conversationId]);
     if (!chat.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     const found = await tx.query(
-      `select * from runs where conversation_id = $1 order by created_at desc limit $2`,
+      `select r.id, r.conversation_id, r.user_message_id, r.assistant_message_id, r.status, r.model_id,
+              r.attempt, r.version, r.error_code, r.usage, r.cancel_requested_at, r.created_at, r.finished_at,
+              coalesce((select max(e.seq) from run_events e where e.run_id = r.id), 0) as last_event_seq
+         from runs r join messages m on m.id = r.assistant_message_id
+        where r.conversation_id = $1 and m.id in (select active_message_ids($1))
+        order by m.seq desc limit $2`,
       [conversationId, limit],
     );
-    const items = [];
-    for (const row of found.rows) {
-      const seq = await tx.query(
-        `select coalesce(max(seq), 0) as seq from run_events where run_id = $1`,
-        [row.id],
-      );
-      items.push(runFrom(row as Row, String(seq.rows[0]?.seq ?? '0')));
-    }
-    return items;
+    return found.rows.map((row) => runFrom(row, String(row.last_event_seq)));
   });
 }
 
@@ -1268,7 +1295,7 @@ async function loadSnapshot(tx: Tx, runId: string) {
   return {
     run: runFrom(row, String(seq.rows[0]?.seq ?? '0')),
     assistant_message: messageFrom(
-      message.rows[0] as Row,
+      { ...message.rows[0], user_message_id: row.user_message_id },
       links.rows.map((item) => String(item.file_id)),
     ),
     tool_calls: tools.rows.map((t) => ({
@@ -1589,6 +1616,26 @@ async function startAttempt(
   return { run: runFrom(runInsert.rows[0] as Row, String(seqMax.rows[0]?.seq ?? '0')) };
 }
 
+// The caller holds the conversation lock. A summary can only follow a branch
+// switch when its boundary message still belongs to the shared history.
+async function switchBranch(tx: Tx, conversationId: string, branchId: string) {
+  await tx.query(
+    `with boundary as (
+       select context_through_seq = 0 or exists (
+         select 1 from messages m where m.conversation_id = c.id and m.seq = c.context_through_seq
+           and m.id in (select active_message_ids(c.id))
+           and m.id in (select visible_message_ids(c.id, $2))
+       ) as keep_note from conversations c where c.id = $1
+     )
+     update conversations set active_leaf_branch_id = $2,
+       context_note = case when keep_note then context_note else '' end,
+       context_through_seq = case when keep_note then context_through_seq else 0 end,
+       version = version + 1, updated_at = now()
+     from boundary where id = $1 and active_leaf_branch_id is distinct from $2`,
+    [conversationId, branchId],
+  );
+}
+
 export async function editMessage(
   ownerId: string,
   messageId: string,
@@ -1636,10 +1683,7 @@ export async function editMessage(
       [ownerId, original.conversation_id, original.branch_id, original.seq, turnKey],
     );
     const branchId = String(branch.rows[0]?.id);
-    await tx.query('update conversations set active_leaf_branch_id = $2 where id = $1', [
-      original.conversation_id,
-      branchId,
-    ]);
+    await switchBranch(tx, String(original.conversation_id), branchId);
     const nextSeq = await tx.query(
       `select coalesce(max(seq), 0) + 1 as seq from messages where conversation_id = $1`,
       [original.conversation_id],
@@ -1655,11 +1699,6 @@ export async function editMessage(
        select $1, file_id, owner_id from message_files where message_id = $2`,
       [editedId, original.id],
     );
-    await tx.query(
-      `update conversations set context_note = '', context_through_seq = 0, version = version + 1, updated_at = now()
-       where id = $1 and context_through_seq >= $2`,
-      [original.conversation_id, original.seq],
-    );
     const user = (
       await tx.query('select * from messages where id = $1', [editedId])
     ).rows[0] as Row;
@@ -1671,9 +1710,11 @@ export async function editMessage(
 
 export async function selectMessageVariant(ownerId: string, messageId: string, variantId: string) {
   return withOwner(ownerId, async (tx) => {
+    await lockProfile(tx, ownerId);
     const message = (
       await tx.query(
-        'select * from messages where id = $1 and id in (select active_message_ids(conversation_id))',
+        `select m.* from messages m join conversations c on c.id = m.conversation_id
+          where m.id = $1 and m.id in (select active_message_ids(c.id)) for update of c`,
         [messageId],
       )
     ).rows[0] as Row | undefined;
@@ -1687,7 +1728,7 @@ export async function selectMessageVariant(ownerId: string, messageId: string, v
       throw new AppError(409, 'ACTIVE_RUN_EXISTS', 'Wait for the current task before switching');
     const variant = (
       await tx.query(
-        'select id, branch_id from messages where id = $1 and turn_key = $2 and conversation_id = $3',
+        'select id, branch_id, seq from messages where id = $1 and turn_key = $2 and conversation_id = $3',
         [variantId, message.turn_key, message.conversation_id],
       )
     ).rows[0] as Row | undefined;
@@ -1696,17 +1737,14 @@ export async function selectMessageVariant(ownerId: string, messageId: string, v
     for (;;) {
       const next = await tx.query(
         `select id from conversation_branches
-          where parent_branch_id = $1 and turn_key is distinct from $2
+          where parent_branch_id = $1 and turn_key is distinct from $2 and fork_seq > $3
           order by created_at desc, id desc limit 1`,
-        [leaf, message.turn_key],
+        [leaf, message.turn_key, variant.seq],
       );
       if (!next.rowCount) break;
       leaf = String(next.rows[0]?.id);
     }
-    await tx.query('update conversations set active_leaf_branch_id = $2 where id = $1', [
-      message.conversation_id,
-      leaf,
-    ]);
+    await switchBranch(tx, String(message.conversation_id), leaf);
     return { active_leaf_branch_id: leaf };
   });
 }
@@ -1915,7 +1953,8 @@ export async function latestMessages(
     const chat = await tx.query('select id from conversations where id=$1', [conversationId]);
     if (!chat.rowCount) throw new AppError(404, 'NOT_FOUND', 'Conversation not found');
     const found = await tx.query(
-      `select * from messages where conversation_id=$1 and id in (select active_message_ids($1)) ${before ? 'and seq < $3::bigint' : ''} order by seq desc limit $2`,
+      `select m.*, (select r.user_message_id from runs r where r.id=m.run_id and r.assistant_message_id=m.id) as user_message_id
+         from messages m where conversation_id=$1 and id in (select active_message_ids($1)) ${before ? 'and seq < $3::bigint' : ''} order by seq desc limit $2`,
       before ? [conversationId, limit + 1, before] : [conversationId, limit + 1],
     );
     const rows = found.rows.slice(0, limit).reverse();

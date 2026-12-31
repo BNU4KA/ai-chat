@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Animated, Easing, Platform, View } from 'react-native';
 import { Text } from './locale-ui';
 import { useMotionPaused } from './motion';
@@ -14,18 +14,29 @@ export function ConversationMissing({ onBack }: ConversationMissingProps) {
   const paused = useMotionPaused();
   const float = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0.55)).current;
-  const enter = useRef(new Animated.Value(0)).current;
+  const enter = useRef(new Animated.Value(paused ? 1 : 0)).current;
+  const entered = useRef(paused);
 
-  useEffect(() => {
-    Animated.timing(enter, {
+  useLayoutEffect(() => {
+    if (entered.current) return;
+    if (paused) {
+      enter.setValue(1);
+      entered.current = true;
+      return;
+    }
+    const animation = Animated.timing(enter, {
       toValue: 1,
       duration: 420,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-    }).start();
-  }, [enter]);
+    });
+    animation.start(({ finished }) => {
+      if (finished) entered.current = true;
+    });
+    return () => animation.stop();
+  }, [enter, paused]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (paused) {
       float.stopAnimation();
       pulse.stopAnimation();

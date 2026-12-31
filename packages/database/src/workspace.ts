@@ -126,6 +126,26 @@ export async function projectFiles(owner: string, project: string) {
     ).rows;
   });
 }
+// Keep Postgres microseconds in the cursor, including when many revisions
+// are written in one transaction. The document body is read separately.
+export async function documentIndex(owner: string, cursor?: [string, string]) {
+  const size = 30;
+  return withOwner(owner, async (tx) => {
+    const { rows } = await tx.query(
+      `select id, title, version, project_id, created_at, updated_at,
+              to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp
+         from documents
+        where $1::timestamptz is null or (updated_at, id) < ($1::timestamptz, $2::uuid)
+        order by updated_at desc, id desc limit $3`,
+      [cursor?.[0] ?? null, cursor?.[1] ?? null, size + 1],
+    );
+    const last = rows[size - 1];
+    return {
+      data: rows.slice(0, size).map(({ stamp: _stamp, ...row }) => workspaceDto(row)),
+      next_cursor: rows.length > size ? `${last.stamp}|${last.id}` : null,
+    };
+  });
+}
 export async function documentList(owner: string) {
   return withOwner(owner, async (tx) =>
     (await tx.query('select * from documents order by updated_at desc limit 100')).rows.map(
@@ -259,10 +279,22 @@ export async function compactConversation(
 export async function searchMessages(owner: string, query: string, offset: number) {
   return withOwner(owner, async (tx) => {
     const rows = await tx.query(
-      `select m.id,m.conversation_id,m.seq,m.role,c.title,substring(m.content from greatest(1,strpos(lower(m.content),lower($1))-80) for 360) as snippet
- from messages m join conversations c on c.id=m.conversation_id
- where m.id in (select active_message_ids(m.conversation_id)) and (to_tsvector('simple',m.content) @@ websearch_to_tsquery('simple',$1) or strpos(lower(m.content),lower($1))>0)
- order by m.created_at desc,m.id desc limit 30 offset $2`,
+      `with candidates as materialized (
+         select m.id, m.conversation_id, m.created_at
+           from messages m join conversations c on c.id = m.conversation_id
+          where to_tsvector('simple', m.content) @@ websearch_to_tsquery('simple', $1)
+             or strpos(lower(m.content), lower($1)) > 0
+       ), visible as materialized (
+         select active_message_ids(chat.conversation_id) as id
+           from (select distinct conversation_id from candidates) chat
+       ), page as (
+         select hit.id from candidates hit join visible using (id)
+          order by hit.created_at desc, hit.id desc limit 30 offset $2
+       )
+       select m.id, m.conversation_id, m.seq, m.role, c.title,
+              substring(m.content from greatest(1, strpos(lower(m.content), lower($1))-80) for 360) as snippet
+         from page join messages m on m.id = page.id join conversations c on c.id = m.conversation_id
+        order by m.created_at desc, m.id desc`,
       [query, offset],
     );
     return rows.rows;

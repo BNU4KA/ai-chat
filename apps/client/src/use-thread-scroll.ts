@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type ComponentRef } from 'react';
 import { Platform, type ScrollView } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { motionPaused, watchMotion } from './motion';
 
 export function useThreadScroll(
   thread: string | undefined,
@@ -8,7 +8,6 @@ export function useThreadScroll(
   canFollow: () => boolean,
 ) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const reduced = useReducedMotion();
   const allowed = useRef(canFollow);
   const frame = useRef<number | null>(null);
   const cancel = useCallback(() => {
@@ -25,12 +24,11 @@ export function useThreadScroll(
     const view = scroll.current;
     if (!view || !allowed.current() || frame.current !== null) return;
     if (Platform.OS !== 'web') {
-      view.scrollToEnd({ animated: ready && !reduced });
+      view.scrollToEnd({ animated: ready && !motionPaused() });
       return;
     }
     const node = view as unknown as HTMLElement;
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    if (!ready || preference.matches) {
+    if (!ready || motionPaused()) {
       node.scrollTop = node.scrollHeight;
       return;
     }
@@ -44,7 +42,7 @@ export function useThreadScroll(
       const end = node.scrollHeight - node.clientHeight;
       if (!allowed.current() || y < last - 1 || end <= y) return;
       const remaining = (end - y) * Math.exp(-Math.max(0, now - previous) / 48);
-      if (remaining < 2 || preference.matches) {
+      if (remaining < 2 || motionPaused()) {
         node.scrollTop = end;
         return;
       }
@@ -54,19 +52,32 @@ export function useThreadScroll(
       frame.current = requestAnimationFrame(step);
     };
     if (node.scrollHeight - node.clientHeight > last) frame.current = requestAnimationFrame(step);
-  }, [ready, reduced]);
+  }, [ready]);
 
   // Land directly on the latest page, even when two cached chats have equal heights.
   useLayoutEffect(() => {
     const view = scroll.current;
     if (!view || !ready) return;
     if (allowed.current()) view.scrollToEnd({ animated: false });
-    if (Platform.OS !== 'web') return;
+    if (Platform.OS !== 'web')
+      return watchMotion(() => {
+        if (motionPaused() && allowed.current()) view.scrollToEnd({ animated: false });
+      });
     const node = view as unknown as HTMLElement;
-    const entrance = thread && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const entrance = thread && !motionPaused()
       ? node.animate?.([{ opacity: 0.35, translate: '0 6px' }, { opacity: 1, translate: '0 0' }],
           { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
       : undefined;
+    // Changing the preference should finish a running animation without
+    // replaying the entrance or moving a user who has scrolled into history.
+    const unsubscribe = watchMotion(() => {
+      if (!motionPaused()) return;
+      entrance?.cancel();
+      if (frame.current !== null) {
+        cancel();
+        if (allowed.current()) node.scrollTop = node.scrollHeight;
+      }
+    });
     // Padding under the composer changes the border box, but may leave the
     // content box observed by React Native Web unchanged.
     const resize = new ResizeObserver(followBottom);
@@ -79,6 +90,7 @@ export function useThreadScroll(
     node.addEventListener('touchstart', cancel, { passive: true });
     return () => {
       cancel();
+      unsubscribe();
       resize.disconnect();
       entrance?.cancel();
       node.removeEventListener('wheel', wheel);
@@ -88,10 +100,9 @@ export function useThreadScroll(
 
   const jump = useCallback(() => {
     cancel();
-    const instant = Platform.OS === 'web'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : reduced;
-    scroll.current?.scrollToEnd({ animated: !instant });
-  }, [cancel, reduced]);
+    if (Platform.OS === 'web' && allowed.current()) followBottom();
+    else scroll.current?.scrollToEnd({ animated: Platform.OS !== 'web' && !motionPaused() });
+  }, [cancel, followBottom]);
 
   return { scroll, followBottom: Platform.OS === 'web' ? undefined : followBottom, jump };
 }

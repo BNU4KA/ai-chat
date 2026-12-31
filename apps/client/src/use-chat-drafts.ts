@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import type { DocumentDraft, Run, Snapshot } from './types';
@@ -7,6 +7,9 @@ import type { ComposerHandle } from './composer-input';
 import {
   readComposerDraft,
   readRetryAttachments,
+  flushComposerDrafts,
+  draftStorageFailed,
+  watchDraftFailures,
   writeComposerDraft,
   type HeldFile,
 } from './composer-drafts';
@@ -24,10 +27,29 @@ export function useComposerDraft(routeId: string | undefined, owner: string | un
   const submittedSlot = useRef<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const getDraft = useCallback(() => draftRef.current, []);
+  const storageFailed = useSyncExternalStore(
+    watchDraftFailures,
+    () => !!owner && draftStorageFailed(owner, draftSlot.current),
+    () => false,
+  );
+  useEffect(() => {
+    if (!owner || typeof document === 'undefined') return;
+    const flush = () => flushComposerDrafts(owner);
+    const onVisibilityChange = () => {
+      if (document.hidden) flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flush();
+    };
+  }, [owner]);
 
   const onComposerText = useCallback(
     (text: string) => {
-      if (owner) writeComposerDraft(owner, draftSlot.current, text);
+      if (owner) writeComposerDraft(owner, draftSlot.current, text, true);
     },
     [owner],
   );
@@ -39,7 +61,9 @@ export function useComposerDraft(routeId: string | undefined, owner: string | un
         writeComposerDraft(owner, draftSlot.current, draftRef.current);
       draftSlot.current = next;
       if (promoting) {
-        if (owner) {
+        // A first send already moved the submitted draft to this chat. The
+        // visible composer is intentionally empty until the POST settles.
+        if (owner && submittedSlot.current !== next) {
           writeComposerDraft(owner, next, draftRef.current);
           writeComposerDraft(owner, 'home', '');
         }
@@ -58,6 +82,7 @@ export function useComposerDraft(routeId: string | undefined, owner: string | un
   );
   return {
     owner,
+    storageFailed,
     draftRef,
     draftSlot,
     submittedSlot,
@@ -87,6 +112,7 @@ export function useChatDrafts(
   id: string | undefined,
   activeId: string | undefined,
   width: number,
+  availableWidth: number,
   latest: Run | undefined,
   snapshot: Snapshot | undefined,
   running: boolean,
@@ -94,8 +120,12 @@ export function useChatDrafts(
   const cache = useQueryClient();
   const [workToolsOpen, setWorkToolsOpen] = useState(false);
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
-  const [draftWidth, setDraftWidth] = useState<number | null>(null);
-  const openDraftWidth = draftWidth ?? clampDraftPanelWidth(width / 2, width);
+  const [preferredWidth, setPreferredWidth] = useState<number | null>(null);
+  const openDraftWidth = clampDraftPanelWidth(preferredWidth ?? width / 2, availableWidth);
+  const setDraftWidth = useCallback((requested: number) => {
+    const next = clampDraftPanelWidth(requested, availableWidth);
+    if (next) setPreferredWidth(next);
+  }, [availableWidth]);
   const openDraft = useCallback((draftId: string) => {
     setWorkToolsOpen(false);
     setOpenDraftId(draftId);

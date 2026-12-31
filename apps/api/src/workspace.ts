@@ -27,11 +27,13 @@ import {
   shareProjectFile,
   projectFiles,
   documentList,
+  documentIndex,
   saveDocument,
   editDocumentRange,
   revisions,
   removeDocument,
   compactConversation,
+  readEstimateThread,
   searchMessages,
   branchConversation,
   reviseApproval,
@@ -117,7 +119,15 @@ export function registerWorkspace(
       );
     return { data: await getDocumentDraft(r.ownerId, draft.id) };
   });
-  app.get('/v1/documents', async (r) => ({ data: await documentList(r.ownerId) }));
+  app.get('/v1/documents', async (r) => {
+    const { view, cursor } = z.object({
+      view: z.literal('summary').optional(), cursor: z.string().max(100).optional(),
+    }).parse(r.query);
+    if (!view) return { data: await documentList(r.ownerId) };
+    const position = cursor === undefined ? undefined
+      : z.tuple([z.iso.datetime(), z.uuid()]).parse(cursor.split('|'));
+    return documentIndex(r.ownerId, position);
+  });
   app.get('/v1/documents/:id', async (r) => ({
     data: await withOwner(r.ownerId, async (tx) =>
       workspaceDto(await owned(tx, 'documents', uuid(r))),
@@ -191,11 +201,12 @@ export function registerWorkspace(
       if (!message) throw new AppError(404, 'NOT_FOUND', 'Message not found');
       const rows = (
         await tx.query(
-          `select m.*,coalesce((select json_agg(file_id) from message_files where message_id=m.id),'[]'::json) as file_ids from messages m where conversation_id=$1 and m.id in (select active_message_ids($1)) and seq between greatest(0,$2::bigint-10) and $2::bigint+10 order by seq`,
+          `select m.*, (select r.user_message_id from runs r where r.id=m.run_id and r.assistant_message_id=m.id) as user_message_id,
+             coalesce((select json_agg(file_id) from message_files where message_id=m.id),'[]'::json) as file_ids from messages m where conversation_id=$1 and m.id in (select active_message_ids($1)) and seq between greatest(0,$2::bigint-10) and $2::bigint+10 order by seq`,
           [message.conversation_id, message.seq],
         )
       ).rows;
-      return rows.map((row) => ({ ...workspaceDto(row), seq: String(row.seq) }));
+      return rows.map((row) => ({ ...workspaceDto(row), user_message_id: row.user_message_id ?? undefined, seq: String(row.seq) }));
     }),
   }));
   app.post('/v1/messages/:id/branch', async (r) => ({
@@ -246,23 +257,13 @@ export function registerWorkspace(
         .object({ text: z.string().max(32000), file_ids: z.array(z.uuid()).default([]) })
         .strict()
         .parse(r.body);
-    const chat = await withOwner(r.ownerId, (tx) => owned(tx, 'conversations', id));
+    const { chat, history } = await readEstimateThread(r.ownerId, id);
     const model = (await modelCatalog(r.ownerId)).find((m) => m.id === chat.model_id);
     if (!model) throw new AppError(422, 'MODEL_UNAVAILABLE', 'Choose an available model');
     const meta = {
       contextLength: model.context_length,
       maxOutputTokens: outputTokenBudget(model.context_length ?? 32000, model.max_output_tokens),
     };
-    const history = await withOwner(
-      r.ownerId,
-      async (tx) =>
-        (
-          await tx.query(
-            'select role,content from messages where conversation_id=$1 and seq>$2 and id in (select active_message_ids($1)) order by seq',
-            [id, chat.context_through_seq],
-          )
-        ).rows,
-    );
     const tokens =
       estimateTokens([
         ...history,

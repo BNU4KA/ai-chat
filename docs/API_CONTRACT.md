@@ -20,6 +20,10 @@ initial PUT uses If-Match: "0"; replacements/deletion use the last returned vers
 uses the profile version; capability DELETE uses the integration version. Profile initialization
 is idempotent and special-cased; run decisions have their own CAS rules rather than If-Match.
 
+Message, retry and edit POSTs accept a quoted conversation version in `If-Match`. The client
+sends the version it displayed or received at creation. An existing idempotent result is replayed
+first. A new run with a stale version returns 409 VERSION_CONFLICT without starting a model call.
+
 New-run POSTs require UUID `Idempotency-Key`. Same owner/route/key and same canonical body
 returns the original HTTP status/body with Idempotent-Replayed: true. Same key/different body ->
 409 IDEMPOTENCY_CONFLICT. Persist response with the transaction; retain 24 hours minimum.
@@ -86,11 +90,12 @@ integration DTOs must expose only the safe columns listed below; lock them as fi
 | GET /conversations/:id | — | 200 Conversation |
 | PATCH /conversations/:id | {title?:string,model_id?:string,enabled_tools?:ToolGroup[],short_replies?:boolean} | 200 Conversation |
 | DELETE /conversations/:id | — | 202 {deletion_status:'scheduled'} |
-| GET /conversations/:id/messages | limit?, cursor? | 200 Message collection with attachment metadata |
+| GET /conversations/:id/messages | limit?, cursor?, tail?, before_seq? | 200 visible Message collection with attachment metadata and optional user_message_id on assistant attempts |
 | POST /conversations/:id/messages | {client_message_id:uuid,text:string,file_ids:uuid[]} | 202 {message:Message,run:Run} |
 | POST /messages/:id/retry | {} + Idempotency-Key | 202 {run:Run}; only latest user turn, terminal previous run |
-| POST /messages/:id/edit | {text:string} + Idempotency-Key | 202 {run:Run}; any visible user message, no active run; updates the text, sets `superseded_at` on later messages and starts a new attempt. Superseded messages are omitted from message lists, search, context and run input; context returns 404 for them |
-| GET /conversations/:id/runs | limit?, cursor? | 200 collection, newest first |
+| POST /messages/:id/edit | {text:string} + Idempotency-Key | 202 {run:Run} for a new branch at a visible user message. Requires no active run and preserves the earlier branch (ADR-001) |
+| POST /messages/:id/select-variant | {message_id:uuid} | 200 {active_leaf_branch_id:uuid} for a variant of the visible turn. Requires no active run. A switch increments conversation version and drops a context summary whose boundary is no longer visible |
+| GET /conversations/:id/runs | limit? | 200 runs on the visible branch, newest assistant first |
 | GET /runs/:id | — | 200 {run,assistant_message,tool_calls,approvals,sources}; coherent snapshot |
 | POST /runs/:id/cancel | {} | 200 Run with cancellation requested; repeated cancel is idempotent |
 | GET /runs/:id/events | after_seq?; Last-Event-ID supported | SSE replay then live events |
@@ -230,3 +235,8 @@ See shared Zod schemas and EXPANSION_SPEC.md. New routes follow the existing err
 - Message, edit and retry validation pins the conversation version, model and active
   branch. A change during validation returns 409 VERSION_CONFLICT. Reload settings
   before resubmission. Only supported reasoning effort values reach a model call.
+
+### Reading a conversation and its library
+
+- `POST /v1/conversations/{id}/seen` accepts an optional JSON body with `run_id`. When supplied, the receipt advances only through that completed, visible run and never moves backwards. The bodyless request keeps its original meaning for older clients.
+- `GET /v1/documents?view=summary` returns up to 30 items without `content`, ordered by descending update time and ID. Pass the opaque `next_cursor` as `cursor` on the next page. Read the selected body with `GET /v1/documents/{id}`. Omitting `view` preserves the legacy full list.

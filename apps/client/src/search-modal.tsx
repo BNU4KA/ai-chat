@@ -61,16 +61,16 @@ export function SearchModal({
 
   const titleMatches = useQuery({
     queryKey: ['search-chats-modal', debounced],
-    queryFn: () =>
-      api<Conversation[]>(`/v1/conversations?limit=25&query=${encodeURIComponent(debounced)}`),
+    queryFn: ({ signal }) =>
+      api<Conversation[]>(`/v1/conversations?limit=25&query=${encodeURIComponent(debounced)}`, { signal }),
     enabled: visible && !!debounced,
   });
 
   const messageMatches = useQuery({
     queryKey: ['search-messages-modal', debounced],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ id: string; conversation_id: string; title: string; snippet: string }[]>(
-        `/v1/search/messages?query=${encodeURIComponent(debounced)}&offset=0`,
+        `/v1/search/messages?query=${encodeURIComponent(debounced)}&offset=0`, { signal },
       ),
     enabled: visible && debounced.length >= 2,
     retry: false,

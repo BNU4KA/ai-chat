@@ -114,7 +114,7 @@ export function PrepPanel({
             },
           ]}
         >
-          <Text style={{ color: checking ? c.info : c.text }}>{checking ? 'Exit check' : 'Start check'}</Text>
+          <Text style={{ color: checking ? c.infoText : c.text }}>{checking ? 'Exit check' : 'Start check'}</Text>
         </Pressable>
       </View>
       {checking && value.criteria.length > 0 && (
@@ -159,7 +159,7 @@ export function PrepPanel({
                 style={styles.topicTop}
               >
                 <Text translate={false} style={[styles.topicTitle, { color: c.text }]}>{topic.title}</Text>
-                <Text style={[styles.status, { color: current ? c.info : topic.status === 'mastered' ? c.success : c.muted }]}>
+                <Text style={[styles.status, { color: current ? c.infoText : topic.status === 'mastered' ? c.successText : c.muted }]}>
                   {current ? 'Current' : STATUS_LABEL[topic.status]}
                 </Text>
               </Pressable>

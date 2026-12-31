@@ -4,6 +4,7 @@ import { beforeAll, afterAll, expect, it } from 'vitest';
 import {
   closePool,
   createConversation,
+  getConversation,
   createDocumentDraft,
   ensureProfile,
   reserveDraftFile, withWorker, deleteConversation,
@@ -103,7 +104,7 @@ it('keeps a draft editable with version checks until its file is created', async
     });
     expect(locked.statusCode).toBe(409);
     expect(locked.json().error.code).toBe('DRAFT_CREATED');
-    await deleteConversation(owner, conversation.id);
+    await deleteConversation(owner, conversation.id, (await getConversation(owner, conversation.id)).version);
     for (const url of [
       `/v1/document-drafts/${draft.id}`,
       `/v1/conversations/${conversation.id}/document-drafts`,

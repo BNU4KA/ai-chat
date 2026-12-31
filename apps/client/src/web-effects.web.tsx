@@ -232,6 +232,12 @@ button, [role="button"], [role="menuitem"], [role="radio"], [role="switch"] {
   animation: kawasaki-particle 850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Keep the width transition in the same cascade as reduced motion and visibility. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-testid="conversation-sidebar"] {
+    transition: width 220ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
 :is([data-testid="conversation-sidebar"], [data-testid="conversation-drawer"]) [role="button"],
 [data-testid="sidebar-chat-row"] {
   transition: background-color 150ms ease;
@@ -271,9 +277,14 @@ button, [role="button"], [role="menuitem"], [role="radio"], [role="switch"] {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
+}
+:root[data-motion-hidden] *, :root[data-motion-hidden] *::before, :root[data-motion-hidden] *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
 }
 `;
 

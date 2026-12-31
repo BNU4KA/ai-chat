@@ -3,6 +3,7 @@ import { SignJWT } from 'jose';
 import {
   closePool,
   createConversation,
+  getConversation,
   createMessageRun,
   credentialAad,
   deleteConversation,
@@ -207,7 +208,7 @@ it('queues one committed gallery, resolves it outside the run, and signs only fo
       'https://storage.example/signed/jpeg',
     );
     expect(sign).toHaveBeenCalledWith(key, expect.any(AbortSignal));
-    await deleteConversation(owner, conversation.id);
+    await deleteConversation(owner, conversation.id, (await getConversation(owner, conversation.id)).version);
     expect((await app.inject({ url: delivery, headers })).statusCode).toBe(404);
     const remove = vi.fn();
     await purgeConversation(owner, conversation.id, remove);

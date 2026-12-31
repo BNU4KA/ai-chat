@@ -1,6 +1,6 @@
 import { ui } from './ui-tokens';
 import { ModalPanel } from './modal-panel';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { workflowPrompts } from '@ai-chat/contracts';
@@ -9,11 +9,13 @@ import { useTheme } from './theme';
 import { useCredential } from './queries';
 import { api, json } from './api';
 import { Button, Copy, Field, Panel, ErrorNotice, Choice, TabBar } from './ui';
-import { DocumentEditor, useProjects, useDocuments, type Document } from './workspace';
+import { DocumentEditor, useProjects, useDocuments, useDocument, MoreDocuments, type Document } from './workspace';
 import type { Conversation, Message, Run } from './types';
 import { DocumentDrafts } from './document-drafts';
 
 export function ChatExtras({
+  saveSettings,
+  settingsBusy,
   chat,
   messages,
   getDraft,
@@ -26,6 +28,8 @@ export function ChatExtras({
   onOpenDraft,
 }: {
   chat?: Conversation;
+  saveSettings: (chat: Conversation, update: () => Promise<void>) => Promise<void>;
+  settingsBusy: boolean;
   messages: Message[];
   getDraft: () => string;
   fileIds: string[];
@@ -39,9 +43,7 @@ export function ChatExtras({
   const dimensions = useWindowDimensions(),
     wide = dimensions.width >= ui.desktop,
     { colors: c } = useTheme();
-  const cache = useQueryClient(),
-    projects = useProjects(),
-    docs = useDocuments();
+  const cache = useQueryClient();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   function setOpen(next: boolean) {
@@ -54,16 +56,66 @@ export function ChatExtras({
     [note, setNote] = useState(''),
     [through, setThrough] = useState('0'),
     [budget, setBudget] = useState(''),
-    [doc, setDoc] = useState<Document | null>(null),
+    [docId, setDocId] = useState<string>(),
     [estimate, setEstimate] = useState<Record<string, unknown> | null>(null);
-  const [from, setFrom] = useState(''),
-    [to, setTo] = useState(''),
-    [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
-    [duration, setDuration] = useState('30'),
-    [buffer, setBuffer] = useState('15'),
-    [workStart, setWorkStart] = useState('9'),
-    [workEnd, setWorkEnd] = useState('18'),
-    [slots, setSlots] = useState<{ start: string; end: string }[]>([]);
+  const projects = useProjects(open && tab === 'context');
+  const docs = useDocuments(open && tab === 'documents');
+  const selectedDoc = useDocument(open && tab === 'documents' ? docId : undefined);
+  const doc = selectedDoc.data;
+  const [meeting, setMeeting] = useState(() => ({
+    from: '', to: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    duration: '30', buffer: '15', workStart: '9', workEnd: '18',
+  }));
+  const { from, to, timezone, duration, buffer, workStart, workEnd } = meeting;
+  const formatter = useMemo(() => {
+    if (!timezone) return null;
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric',
+        hour: 'numeric', minute: '2-digit',
+      });
+    } catch {
+      return null;
+    }
+  }, [timezone]);
+  type Slots = { start: string; end: string }[];
+  const [results, setResults] = useState<{ timezone: string; slots: Slots }>();
+  const search = useRef<AbortController | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<unknown>();
+  useEffect(() => () => search.current?.abort(), []);
+  function updateMeeting(changes: Partial<typeof meeting>) {
+    search.current?.abort();
+    setSearching(false);
+    setResults(undefined);
+    setSearchError(undefined);
+    setMeeting((prev) => ({ ...prev, ...changes }));
+  }
+  async function findTimes() {
+    if (!formatter || !from || !to) return;
+    search.current?.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    search.current = controller;
+    setSearching(true);
+    setSearchError(undefined);
+    setResults(undefined);
+    try {
+      const { slots } = await api<{ slots: Slots }>('/v1/meetings/slots', {
+        ...json('POST', {
+          time_min: from, time_max: to, timezone,
+          duration_minutes: Number(duration), buffer_minutes: Number(buffer),
+          work_start: Number(workStart), work_end: Number(workEnd),
+        }),
+        signal,
+      });
+      if (!signal.aborted) setResults({ timezone, slots });
+    } catch (e) {
+      if (!signal.aborted) setSearchError(e);
+    } finally {
+      if (!signal.aborted) setSearching(false);
+    }
+  }
   useEffect(() => {
     setNote(chat?.context_note ?? '');
     setThrough(chat?.context_through_seq ?? '0');
@@ -103,14 +155,16 @@ export function ChatExtras({
     setOpen(false);
   }
   const credential = useCredential();
+  const last = messages.at(-1);
   const contextAdvice = useQuery({
-    queryKey: ['context-advice', chat?.id, chat?.version, messages.at(-1)?.id, running],
-    queryFn: () =>
+    queryKey: ['context-advice', chat?.id, chat?.version, last?.id],
+    queryFn: ({ signal }) =>
       api<{ input_tokens_estimated: number; context_length: number | null }>(
         `/v1/conversations/${chat!.id}/estimate`,
-        json('POST', { text: '', file_ids: [] }),
+        { ...json('POST', { text: '', file_ids: [] }), signal },
       ),
-    enabled: !!chat && !running && !!credential.data?.configured,
+    enabled: !!chat && !!last && last.status !== 'pending' &&
+      !running && !settingsBusy && !!credential.data?.configured,
     staleTime: 30000,
     retry: false,
     refetchOnWindowFocus: false,
@@ -129,7 +183,8 @@ export function ChatExtras({
       }),
     )
       .then((d) => {
-        setDoc(d);
+        cache.setQueryData(['document', d.id], d);
+        setDocId(d.id);
         setTab('documents');
         setOpen(true);
         void cache.invalidateQueries({ queryKey: ['documents'] });
@@ -139,12 +194,13 @@ export function ChatExtras({
   }, [documentSeed?.key]);
   async function patch(body: unknown) {
     if (!chat) return;
-    const value = await api<Conversation>(
-      `/v1/conversations/${chat.id}`,
-      json('PATCH', body, chat.version),
-    );
-    cache.setQueryData(['conversation', chat.id], value);
-    await cache.invalidateQueries({ queryKey: ['conversations'] });
+    await saveSettings(chat, async () => {
+      const value = await api<Conversation>(
+        `/v1/conversations/${chat.id}`,
+        json('PATCH', body, chat.version),
+      );
+      cache.setQueryData(['conversation', chat.id], value);
+    });
   }
   const longContext =
     !open &&
@@ -229,7 +285,7 @@ export function ChatExtras({
             <Panel>
               <Copy>Project context</Copy>
               <Choice
-                disabled={!chat || running || busy}
+                disabled={!chat || settingsBusy || running || busy}
                 selected={!chat?.project_id}
                 onPress={() => void act(() => patch({ project_id: null }))}
               >
@@ -238,7 +294,7 @@ export function ChatExtras({
               {projects.data?.map((p) => (
                 <Choice
                   key={p.id}
-                  disabled={!chat || running || busy}
+                  disabled={!chat || settingsBusy || running || busy}
                   selected={chat?.project_id === p.id}
                   onPress={() => void act(() => patch({ project_id: p.id }))}
                 >
@@ -288,15 +344,15 @@ export function ChatExtras({
                 keyboardType="number-pad"
               />
               <Button
-                disabled={!chat || running || busy || !note.trim()}
+                disabled={!chat || settingsBusy || running || busy || !note.trim()}
                 onPress={() =>
-                  void act(async () => {
+                  void act(() => saveSettings(chat!, async () => {
                     await api(
                       `/v1/conversations/${chat!.id}/compact`,
                       json('POST', { note, through_seq: through }, chat!.version),
                     );
                     await cache.invalidateQueries({ queryKey: ['conversation', chat!.id] });
-                  })
+                  }))
                 }
               >
                 Use reviewed note
@@ -304,15 +360,15 @@ export function ChatExtras({
               {chat?.context_note && (
                 <Button
                   secondary
-                  disabled={running || busy}
+                  disabled={settingsBusy || running || busy}
                   onPress={() =>
-                    void act(async () => {
+                    void act(() => saveSettings(chat!, async () => {
                       await api(
                         `/v1/conversations/${chat.id}/compact`,
                         json('DELETE', undefined, chat.version),
                       );
                       await cache.invalidateQueries({ queryKey: ['conversation', chat.id] });
-                    })
+                    }))
                   }
                 >
                   Restore full context
@@ -324,19 +380,21 @@ export function ChatExtras({
             <>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                 {docs.data?.map((d) => (
-                  <Button key={d.id} secondary onPress={() => setDoc(d)}>
+                  <Button key={d.id} secondary onPress={() => setDocId(d.id)}>
                     {d.title}
                   </Button>
                 ))}
               </View>
+              <MoreDocuments list={docs} />
+              <ErrorNotice error={docs.error ?? selectedDoc.error} />
+              {docId && selectedDoc.isPending && <Copy>Loading…</Copy>}
               {doc ? (
                 <DocumentEditor
                   key={doc.id}
                   document={doc}
-                  onSaved={setDoc}
                   onRefine={draftAndClose}
                 />
-              ) : (
+              ) : docId ? null : (
                 <Copy>Save a response as a document or create one in Projects & tasks.</Copy>
               )}
             </>
@@ -363,7 +421,7 @@ export function ChatExtras({
               </Copy>
               <Button
                 secondary
-                disabled={!chat || running || busy}
+                disabled={!chat || settingsBusy || running || busy}
                 onPress={() => void act(() => patch({ research_mode: !chat?.research_mode }))}
               >
                 {chat?.research_mode ? 'Research mode: on' : 'Research mode: off'}
@@ -380,7 +438,7 @@ export function ChatExtras({
                 keyboardType="decimal-pad"
               />
               <Button
-                disabled={!chat || running || busy}
+                disabled={!chat || settingsBusy || running || busy}
                 onPress={() => void act(() => patch({ budget_usd: budget.trim() || null }))}
               >
                 Save run budget
@@ -426,63 +484,52 @@ export function ChatExtras({
                 accessibilityLabel="Meeting search start"
                 placeholder="Start, with timezone offset: 2026-11-12T09:00:00+01:00"
                 value={from}
-                onChangeText={setFrom}
+                onChangeText={(from) => updateMeeting({ from })}
               />
               <Field
                 accessibilityLabel="Meeting search end"
                 placeholder="End, with timezone offset"
                 value={to}
-                onChangeText={setTo}
+                onChangeText={(to) => updateMeeting({ to })}
               />
               <Field
                 accessibilityLabel="Meeting timezone"
                 placeholder="Timezone"
                 value={timezone}
-                onChangeText={setTimezone}
+                onChangeText={(timezone) => updateMeeting({ timezone })}
               />
+              {!formatter && (
+                <Text accessibilityRole="alert" style={{ color: c.danger }}>
+                  Enter a valid time zone, such as Europe/Warsaw.
+                </Text>
+              )}
               <Field
                 accessibilityLabel="Meeting duration minutes"
                 placeholder="Duration in minutes"
                 value={duration}
-                onChangeText={setDuration}
+                onChangeText={(duration) => updateMeeting({ duration })}
               />
               <Field
                 accessibilityLabel="Meeting buffer minutes"
                 placeholder="Buffer in minutes"
                 value={buffer}
-                onChangeText={setBuffer}
+                onChangeText={(buffer) => updateMeeting({ buffer })}
               />
               <Field
                 accessibilityLabel="Working day start hour"
                 placeholder="Working day starts at hour"
                 value={workStart}
-                onChangeText={setWorkStart}
+                onChangeText={(workStart) => updateMeeting({ workStart })}
               />
               <Field
                 accessibilityLabel="Working day end hour"
                 placeholder="Working day ends at hour"
                 value={workEnd}
-                onChangeText={setWorkEnd}
+                onChangeText={(workEnd) => updateMeeting({ workEnd })}
               />
               <Button
-                disabled={busy || !from || !to}
-                onPress={() =>
-                  void act(async () => {
-                    const result = await api<{ slots: { start: string; end: string }[] }>(
-                      '/v1/meetings/slots',
-                      json('POST', {
-                        time_min: from,
-                        time_max: to,
-                        timezone,
-                        duration_minutes: Number(duration),
-                        buffer_minutes: Number(buffer),
-                        work_start: Number(workStart),
-                        work_end: Number(workEnd),
-                      }),
-                    );
-                    setSlots(result.slots);
-                  })
-                }
+                disabled={busy || searching || !formatter || !from || !to}
+                onPress={() => void findTimes()}
               >
                 Find meeting times
               </Button>
@@ -490,17 +537,19 @@ export function ChatExtras({
                 Checks your calendar only. Attendee availability is not checked. Creating a meeting
                 requires a separate confirmation.
               </Copy>
-              {slots.map((s) => (
+              <ErrorNotice error={searchError} />
+              {results?.slots.length === 0 && <Copy>No free time in this range.</Copy>}
+              {formatter && results?.slots.map((s) => (
                 <Button
                   key={s.start}
                   secondary
                   onPress={() =>
                     draftAndClose(
-                      `Prepare a calendar event from ${s.start} to ${s.end}, timezone ${timezone}. Ask me for the title and participants before proposing the action.`,
+                      `Prepare a calendar event from ${s.start} to ${s.end}, timezone ${results.timezone}. Ask me for the title and participants before proposing the action.`,
                     )
                   }
                 >
-                  {new Date(s.start).toLocaleString(undefined, { timeZone: timezone })}
+                  {formatter.format(new Date(s.start))}
                 </Button>
               ))}
             </Panel>
