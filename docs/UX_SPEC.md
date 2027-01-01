@@ -29,6 +29,8 @@ threshold. With reduced motion, show only the release hint.
 Keep New chat available by button. For supported models, offer an effort slider on tap
 and vertical selection on hold. Keep discrete choices for keyboards and assistive
 technology. Respect reduced motion and preserve existing draft and approval behavior.
+Allow the choice before the first send and save it when creating the conversation.
+New chat starts at Default. Editing the effort applies to subsequent attempts in this chat.
 
 Desktop >= 1024 px: 260 px history sidebar that collapses to a 60 px icon rail, flexible main
 area, centered chat column using 60% of the remaining width with an 876 px minimum.
@@ -83,7 +85,9 @@ previous working key. On success erase the full key from form state; settings sh
 
 New chat creates a server conversation before opening it. Title starts as New chat; first message
 provides a deterministic title, unless manually renamed. For an attachment-only first message,
-use the first attached filename truncated to 60 characters. Search is title substring search,
+use the first attached filename truncated to 60 characters. After the first successful answer,
+replace the provisional text title with a complete generated phrase when available.
+Keep manual names and the fallback if generation fails. Search is title substring search,
 case-insensitive, not semantic history search. Newest updated conversations first; pagination.
 Rename is explicit; delete explains that active tasks stop and uploads dedicated to the chat are deleted.
 

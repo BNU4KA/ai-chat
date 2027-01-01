@@ -544,13 +544,18 @@ async function loadConversation(tx: Tx, id: string) {
 
 export async function createConversation(
   ownerId: string,
-  input: { modelId: string | null; enabledTools: ToolGroup[]; shortReplies?: boolean },
+  input: {
+    modelId: string | null;
+    enabledTools: ToolGroup[];
+    shortReplies?: boolean;
+    reasoningEffort?: 'low' | 'medium' | 'high' | null;
+  },
 ): Promise<ReturnType<typeof conversationFrom>> {
   return withOwner(ownerId, async (tx) => {
     const inserted = await tx.query(
-      `insert into conversations (owner_id, title, title_source, model_id, enabled_tools, short_replies)
-       values ($1, 'New chat', 'auto', $2, $3, $4) returning *`,
-      [ownerId, input.modelId, input.enabledTools, input.shortReplies ?? true],
+      `insert into conversations (owner_id, title, title_source, model_id, enabled_tools, short_replies, reasoning_effort)
+       values ($1, 'New chat', 'auto', $2, $3, $4, $5) returning *`,
+      [ownerId, input.modelId, input.enabledTools, input.shortReplies ?? true, input.reasoningEffort ?? null],
     );
     return conversationFrom(inserted.rows[0] as Row);
   });
@@ -608,30 +613,36 @@ export async function listPinnedConversations(ownerId: string) {
 
 export async function firstExchangeForTitle(
   ownerId: string,
-  conversationId: string,
-): Promise<{ firstUser: string; firstAssistant: string } | null> {
+  runId: string,
+): Promise<{ firstUser: string; firstAssistant: string; userMessageId: string } | null> {
   return withOwner(ownerId, async (tx) => {
+    // A follow-up can already be queued. Only the first successful answer
+    // to the original message may request a title, including after a failure.
     const found = await tx.query(
-      `select c.title_source,
-         (select count(*)::int from messages m where m.conversation_id = c.id and m.role = 'user') as user_count,
-         (select m.content from messages m where m.conversation_id = c.id and m.role = 'user' order by m.seq limit 1) as first_user,
-         (select m.content from messages m where m.conversation_id = c.id and m.role = 'assistant' and m.status = 'complete' order by m.seq limit 1) as first_assistant
-       from conversations c where c.id = $1`,
-      [conversationId],
+      `select u.id as user_message_id, u.content as first_user, a.content as first_assistant
+       from runs r join conversations c on c.id = r.conversation_id
+       join messages u on u.id = r.user_message_id
+       join messages a on a.id = r.assistant_message_id
+       where r.id = $1 and r.status = 'completed' and c.title_source = 'auto'
+         and u.seq = 1 and a.status = 'complete'
+         and not exists (select 1 from runs prev where prev.user_message_id = u.id
+                         and prev.attempt < r.attempt and prev.status = 'completed')
+         and u.id in (select active_message_ids(c.id))`,
+      [runId],
     );
     const row = found.rows[0];
-    if (!row || row.title_source !== 'auto' || row.user_count !== 1) return null;
-    if (!row.first_user || !row.first_assistant) return null;
-    return { firstUser: String(row.first_user), firstAssistant: String(row.first_assistant) };
+    if (!row?.first_user?.trim() || !row.first_assistant?.trim()) return null;
+    return { firstUser: row.first_user, firstAssistant: row.first_assistant, userMessageId: row.user_message_id };
   });
 }
 
-export async function applyGeneratedTitle(ownerId: string, conversationId: string, title: string) {
+export async function applyGeneratedTitle(ownerId: string, conversationId: string, userMessageId: string, title: string) {
   await withOwner(ownerId, (tx) =>
-    tx.query(`update conversations set title = $2 where id = $1 and title_source = 'auto'`, [
-      conversationId,
-      title,
-    ]),
+    tx.query(
+      `update conversations set title = $2 where id = $1 and title_source = 'auto'
+         and $3::uuid in (select active_message_ids($1))`,
+      [conversationId, title, userMessageId],
+    ),
   );
 }
 

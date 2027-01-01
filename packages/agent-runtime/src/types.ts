@@ -24,6 +24,7 @@ export type ModelRequest = {
 
 export type ModelResult = {
   truncated?: boolean;
+  finishReason?: string | null;
   text: string;
   toolCalls: ToolCallDraft[];
   usage: Usage;

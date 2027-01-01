@@ -316,6 +316,7 @@ export function buildServer(): FastifyInstance {
       modelId: body.model_id,
       enabledTools: body.enabled_tools ?? defaultTools(),
       shortReplies: body.short_replies,
+      reasoningEffort: body.reasoning_effort,
     });
     reply.status(201);
     return { data: created };

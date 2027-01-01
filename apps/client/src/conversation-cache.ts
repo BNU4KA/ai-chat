@@ -42,15 +42,23 @@ export function forgetConversation(cache: QueryClient, id: string) {
   );
 }
 
-// A seen acknowledgment can arrive after a title or settings change. Only
-// copy its activity flag and keep newer conversation versions intact.
-export function updateSeenActivity(cache: QueryClient, seen: Conversation) {
-  function merge(item: Conversation) {
-    return item.id === seen.id && item.version <= seen.version && item.activity !== seen.activity
-      ? { ...item, activity: seen.activity } : item;
-  }
+function updateLists(cache: QueryClient, merge: (item: Conversation) => Conversation) {
   cache.setQueryData<Conversation[]>(['conversations', 'pinned'], (items) => items?.map(merge));
   cache.setQueryData<InfiniteData<Page>>(['conversations', ''], (list) => list && {
     ...list, pages: list.pages.map((page) => ({ ...page, data: page.data.map(merge) })),
   });
+}
+
+// A seen acknowledgment can arrive after a title or settings change. Only
+// copy its activity flag and keep newer conversation versions intact.
+export function updateSeenActivity(cache: QueryClient, seen: Conversation) {
+  updateLists(cache, (item) =>
+    item.id === seen.id && item.version <= seen.version && item.activity !== seen.activity
+      ? { ...item, activity: seen.activity } : item);
+}
+
+export function updateFirstTitle(cache: QueryClient, fresh: Conversation, fallback: string) {
+  updateLists(cache, (item) =>
+    item.id === fresh.id && item.version <= fresh.version && item.title === fallback
+      ? { ...item, title: fresh.title } : item);
 }

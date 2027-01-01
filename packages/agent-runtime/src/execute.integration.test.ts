@@ -387,6 +387,19 @@ it('names a chat after its first exchange with the title model and keeps the fir
   const renamed = await getConversation(owner, named.id);
   expect(renamed.title).toBe('Weekly Trip Plan');
 
+  const retry = await retryMessage(owner, first.body.run.user_message_id, randomUUID(), 'retry');
+  const retryModel = scriptedModel([{ text: 'Updated plan.' }, { text: 'Duplicate title' }]);
+  const complete = vi.spyOn(retryModel, 'complete');
+  await executeRun((retry.body as { run: { id: string } }).run.id, {
+    now: () => new Date(),
+    model: retryModel,
+    ports: {},
+    loadKey: async () => ({ version: 1, apiKey: key }),
+    titleModel: 'google/title-test',
+  });
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect((await getConversation(owner, named.id)).title).toBe('Weekly Trip Plan');
+
   const plain = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
   const second = await createMessageRun(owner, plain.id, randomUUID(), {
     clientMessageId: randomUUID(),
@@ -402,6 +415,43 @@ it('names a chat after its first exchange with the title model and keeps the fir
   });
   const untouched = await getConversation(owner, plain.id);
   expect(untouched.title).toBe('Keep this title');
+});
+
+it.each(['truncated', 'renamed', 'timeout'])('preserves the answer and title when title generation is %s', async (mode) => {
+  const owner = randomUUID();
+  await ensureProfile(owner, { displayName: 'T', avatarUrl: null, timezone: 'UTC' });
+  const key = 'sk-or-test-key-titles';
+  const ring = loadKeyring(process.env.ENCRYPTION_KEYS);
+  const sealed = seal(ring, key, credentialAad(owner, 'openrouter', 1));
+  await saveOpenRouter(owner, 0, { ...sealed, lastFour: lastFour(key) });
+  const chat = await createConversation(owner, { modelId: 'openai/gpt-test', enabledTools: [] });
+  const created = await createMessageRun(owner, chat.id, randomUUID(), {
+    clientMessageId: randomUUID(), text: 'Suggest a route', fileIds: [],
+  });
+  const model = scriptedModel([{ text: 'Try the canal.' }, { text: 'A riverside ride' }]);
+  const complete = model.complete;
+  let titleRequests = 0;
+  model.complete = async (request) => {
+    if (request.model !== 'google/title-test') return complete(request);
+    titleRequests++;
+    if (mode === 'timeout') throw new Error('timeout');
+    if (mode === 'renamed') {
+      const current = await getConversation(owner, chat.id);
+      await updateConversation(owner, chat.id, current.version, { title: 'Weekend plans' });
+    }
+    return { ...await complete(request), truncated: mode === 'truncated' };
+  };
+  await executeRun(created.body.run.id, {
+    now: () => new Date(), model, ports: {}, titleModel: 'google/title-test',
+    loadKey: async () => ({ version: 1, apiKey: key }),
+  });
+  expect(titleRequests).toBe(1);
+  expect((await getConversation(owner, chat.id)).title).toBe(
+    mode === 'renamed' ? 'Weekend plans' : 'Suggest a route',
+  );
+  expect(await getSnapshot(owner, created.body.run.id)).toMatchObject({
+    run: { status: 'completed' }, assistant_message: { content: 'Try the canal.' },
+  });
 });
 
 it('does not send mail until a matching approval, and a rejection does not send', async () => {

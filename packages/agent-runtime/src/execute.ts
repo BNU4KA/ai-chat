@@ -1,5 +1,6 @@
 import { builtinAvailable, selectTools } from './tool-selection.ts';
 import { createModelOutput } from './model-output.ts';
+import { generateChatTitle } from './chat-title.ts';
 import { randomUUID } from 'node:crypto';
 import {
   LIMITS,
@@ -17,7 +18,6 @@ import {
   isBuiltinTool,
   isWriteTool,
   toolGroup,
-  truncateCodePoints,
   type ToolName,
   type UiDocument,
   uiDocumentSchema,
@@ -48,6 +48,13 @@ function pinnedRunKey(row: Record<string, unknown>) {
     version: Number(row.credential_version),
     managedKeyId: source === 'managed' && typeof snap.managedKeyId === 'string' ? snap.managedKeyId : null,
   };
+}
+
+function matchesRunKey(row: Record<string, unknown>, key: NonNullable<Awaited<ReturnType<AgentDeps['loadKey']>>>) {
+  const pin = pinnedRunKey(row);
+  const source = key.source ?? 'personal';
+  return key.version === pin.version && source === pin.source &&
+    (source === 'managed' ? key.managedKeyId ?? null : null) === pin.managedKeyId;
 }
 
 const SHORT_REPLIES = [
@@ -143,12 +150,15 @@ export async function executeRun(runId: string, deps: AgentDeps): Promise<void> 
       });
   }, 250);
   timer.unref();
+  let outcome;
   try {
-    await executeClaimedRun(runId, token, claimed, deps, controller.signal);
+    outcome = await executeClaimedRun(runId, token, claimed, deps, controller.signal);
   } finally {
     clearInterval(timer);
     await polling;
   }
+  if (outcome === 'completed' && deps.titleModel)
+    await nameFirstExchange(deps, claimed, deps.titleModel);
 }
 
 async function executeClaimedRun(
@@ -157,7 +167,7 @@ async function executeClaimedRun(
   claimed: Record<string, unknown>,
   deps: AgentDeps,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<'completed' | void> {
   const ownerId = String(claimed.owner_id);
   const initial = checkpointOf(claimed.checkpoint);
   // An older worker could commit the final assistant turn before closing the run.
@@ -246,6 +256,7 @@ async function executeClaimedRun(
         deps,
         signal,
       });
+      if (state === 'completed') return state;
       if (state !== 'continue') return;
       continue;
     }
@@ -258,15 +269,7 @@ async function executeClaimedRun(
       await settle(runId, token, 'failed', 'KEY_MISSING');
       return;
     }
-    const pin = pinnedRunKey(snapshot);
-    const actualSource = key.source ?? 'personal';
-    const actualManaged =
-      actualSource === 'managed' && typeof key.managedKeyId === 'string' ? key.managedKeyId : null;
-    if (
-      key.version !== pin.version ||
-      actualSource !== pin.source ||
-      actualManaged !== pin.managedKeyId
-    ) {
+    if (!matchesRunKey(snapshot, key)) {
       await settle(runId, token, 'failed', 'KEY_CHANGED');
       return;
     }
@@ -439,8 +442,7 @@ async function executeClaimedRun(
         return finalizeRun(tx, current, 'completed', null);
       return 'continue';
     });
-    if (saved === 'completed')
-      await nameFirstExchange(deps, ownerId, String(bundle.run.conversation_id), key.apiKey);
+    if (saved === 'completed') return saved;
     if (saved !== 'continue') return;
   }
   await settle(runId, token, 'failed', 'RUN_LIMIT_REACHED');
@@ -457,7 +459,7 @@ async function handleTool(input: {
   checkpoint: Checkpoint;
   deps: AgentDeps;
   signal: AbortSignal;
-}): Promise<'continue' | 'stop' | 'lost'> {
+}): Promise<'continue' | 'stop' | 'lost' | 'completed'> {
   if (!(await canContinue(input.runId, input.token))) return 'stop';
   const parsedArgs = parseArgs(input.call.arguments);
   const known = Object.hasOwn(toolSchemas, input.call.name);
@@ -684,8 +686,8 @@ async function handleTool(input: {
     const ready = /[а-яё]/iu.test(JSON.stringify(user))
       ? 'Черновик готов. Проверьте текст в редакторе перед созданием файла.'
       : 'Draft ready. Review the text in the editor before creating the file.';
-    await recordResult(input, stored.id, outcome, 'succeeded', ready);
-    return 'stop';
+    const result = await recordResult(input, stored.id, outcome, 'succeeded', ready);
+    return result === 'completed' ? result : 'stop';
   }
   await recordResult(input, stored.id, outcome, outcome.ok ? 'succeeded' : 'failed');
   return 'continue';
@@ -1081,7 +1083,7 @@ async function recordResult(
   status: string,
   completedContent?: string,
 ) {
-  await locked(input.runId, input.token, async (tx, run) => {
+  return locked(input.runId, input.token, async (tx, run) => {
     const sourceIds = await saveSources(tx, input.ownerId, input.runId, outcome);
     const tail = input.checkpoint.thread.at(-1) as { content?: string } | undefined;
     if (tail) tail.content = JSON.stringify(outcome);
@@ -1100,7 +1102,7 @@ async function recordResult(
       JSON.stringify(input.checkpoint),
     ]);
     if (completedContent !== undefined)
-      await finalizeRun(tx, { ...run, checkpoint: input.checkpoint }, 'completed', null, completedContent);
+      return finalizeRun(tx, { ...run, checkpoint: input.checkpoint }, 'completed', null, completedContent);
   });
 }
 
@@ -1113,52 +1115,18 @@ async function persistThread(runId: string, token: string, checkpoint: Checkpoin
   });
 }
 
-const TITLE_PROMPT =
-  'Write a short title (at most 6 words) for this conversation, in the same language as the user. Reply with the title only: no quotes, no trailing punctuation, no prefix.';
-
-function cleanTitle(text: string): string | null {
-  const cleaned = text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^["'«“”]+|["'»“”]+$/g, '')
-    .replace(/[.!?。]+$/, '')
-    .trim();
-  if ([...cleaned].length < 4) return null;
-  return truncateCodePoints(cleaned, LIMITS.titleCodePoints);
-}
-
-// Runs only after the first completed exchange of a chat that still has an automatic title.
-// Failures keep the title from the first message; the answer is never affected.
-async function nameFirstExchange(
-  deps: AgentDeps,
-  ownerId: string,
-  conversationId: string,
-  apiKey: string,
-) {
-  if (!deps.titleModel) return;
+// Title generation runs after the terminal commit and outside the lease.
+async function nameFirstExchange(deps: AgentDeps, run: Record<string, unknown>, modelId: string) {
   try {
-    const exchange = await firstExchangeForTitle(ownerId, conversationId);
+    const ownerId = String(run.owner_id);
+    const exchange = await firstExchangeForTitle(ownerId, String(run.id));
     if (!exchange) return;
-    const result = await deps.model.complete({
-      apiKey,
-      model: deps.titleModel,
-      messages: [
-        { role: 'system', content: TITLE_PROMPT },
-        {
-          role: 'user',
-          content: `User message:\n${exchange.firstUser.slice(0, 1000)}\n\nAssistant reply:\n${exchange.firstAssistant.slice(0, 1000)}`,
-        },
-      ],
-      tools: [],
-      maxTokens: 200,
-      modelCalls: 0,
-      signal: AbortSignal.timeout(15_000),
-      onDelta: async () => {},
-    });
-    const title = cleanTitle(result.text);
-    if (title) await applyGeneratedTitle(ownerId, conversationId, title);
+    const key = await deps.loadKey(ownerId);
+    if (!key || !matchesRunKey(run, key)) return;
+    const title = await generateChatTitle(deps.model, modelId, key.apiKey, exchange);
+    if (title) await applyGeneratedTitle(ownerId, String(run.conversation_id), exchange.userMessageId, title);
   } catch {
-    return;
+    // Keep the first-message title on provider failure or timeout.
   }
 }
 

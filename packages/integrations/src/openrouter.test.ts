@@ -377,7 +377,7 @@ it('reports a length stop even when usage and DONE arrive later', async () => {
     'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\n' +
     'data: {"choices":[],"usage":{"completion_tokens":4096}}\n\ndata: [DONE]\n\n',
   );
-  expect(result).toMatchObject({ truncated: true, usage: { output_tokens: 4096 } });
+  expect(result).toMatchObject({ finishReason: 'length', truncated: true, usage: { output_tokens: 4096 } });
 });
 
 it('sends a named tool choice for explicit document drafts', async () => {

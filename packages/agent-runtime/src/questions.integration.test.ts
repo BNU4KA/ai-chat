@@ -9,6 +9,7 @@ import {
   credentialAad,
   ensureProfile,
   eventsAfter,
+  getConversation,
   getSnapshot,
   lastFour,
   loadKeyring,
@@ -483,6 +484,27 @@ it('requires a draft after a format card and rejects a provider promise without 
   expect(done.run.status).toBe('failed');
   expect(done.assistant_message.content).not.toContain('Создаю');
   expect(await listDocumentDrafts(owner, chat.id)).toHaveLength(0);
+});
+
+it('names the first exchange when a standalone document draft completes the run', async () => {
+  const chat = await createConversation(owner, { modelId: 'synthetic/model', enabledTools: [] });
+  const created = await createMessageRun(owner, chat.id, randomUUID(), {
+    clientMessageId: randomUUID(), fileIds: [], text: 'Create a PDF report',
+  });
+  const model = scriptedModel([
+    { calls: [{ name: 'draft_document', arguments: {
+      format: 'pdf', title: 'Cycling',
+      content: { blocks: [{ type: 'paragraph', text: 'Route along the river' }] },
+    } }] },
+    { text: 'Cycling in Lisbon' },
+  ]);
+  await executeRun(created.body.run.id, {
+    ...deps(model),
+    titleModel: 'synthetic/title',
+    ports: { draftDocument: async () => ({ ok: true, data: { draft_id: 'synthetic' } }) },
+  });
+  expect((await getSnapshot(owner, created.body.run.id)).assistant_message.content).toContain('Draft ready');
+  expect((await getConversation(owner, chat.id)).title).toBe('Cycling in Lisbon');
 });
 
 it('keeps research tools, a streamed map and the chat summary across a draft call', async () => {

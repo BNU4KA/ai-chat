@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { executeRun } from '@ai-chat/agent-runtime';
+import { createOpenRouterModel } from '@ai-chat/integrations';
 import {
   closePool,
   createConversation,
@@ -8,6 +10,7 @@ import {
   credentialAad,
   ensureProfile,
   getPool,
+  getSnapshot,
   lastFour,
   loadKeyring,
   migrate,
@@ -16,8 +19,6 @@ import {
   workerQuery,
 } from '@ai-chat/database';
 import { buildServer } from './server.ts';
-
-let owner: string;
 
 beforeAll(() => {
   process.env.AI_CHAT_TEST_JWT_SECRET = 'synthetic-reasoning-effort-secret';
@@ -30,8 +31,8 @@ afterAll(async () => {
   await closePool();
 });
 
-it('stores a per-conversation effort, rejects unknown values, and snapshots only supported efforts', async () => {
-  owner = randomUUID();
+async function effortUser() {
+  const owner = randomUUID();
   await ensureProfile(owner, { displayName: 'Synthetic Effort', avatarUrl: null, timezone: 'UTC' });
   const key = 'sk-or-test-key-effort';
   const ring = loadKeyring(process.env.ENCRYPTION_KEYS);
@@ -47,6 +48,67 @@ it('stores a per-conversation effort, rejects unknown values, and snapshots only
     .setExpirationTime('5m')
     .sign(new TextEncoder().encode(process.env.AI_CHAT_TEST_JWT_SECRET));
   const headers = { authorization: `Bearer ${token}` };
+  return { owner, headers, key };
+}
+
+it('carries each saved effort through an HTTP send, worker and OpenRouter request, including reset', async () => {
+  const { owner, headers, key } = await effortUser();
+  const app = buildServer();
+  const modelId = 'synthetic/effort';
+  const requests: unknown[] = [];
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (String(input) === 'https://openrouter.ai/api/v1/models')
+      return Response.json({ data: [{
+        id: modelId, name: 'Synthetic Effort', context_length: 128000,
+        supported_parameters: ['reasoning'], reasoning: { supported_efforts: ['high', 'medium', 'low'] },
+      }] });
+    if (String(input) !== 'https://openrouter.ai/api/v1/chat/completions')
+      throw new Error('Unexpected provider request');
+    const body = JSON.parse(String(init?.body));
+    requests.push(body.reasoning);
+    const chunk = { choices: [{ delta: { content: 'Done' }, finish_reason: 'stop' }] };
+    return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n');
+  });
+  try {
+    const created = await app.inject({
+      method: 'POST', url: '/v1/conversations', headers,
+      payload: { model_id: modelId, enabled_tools: [], reasoning_effort: 'high' },
+    });
+    expect(created.statusCode).toBe(201);
+    const url = '/v1/conversations/' + created.json().data.id;
+    for (const effort of ['high', 'low', 'medium', null]) {
+      if (effort !== 'high') {
+        const current = await app.inject({ method: 'GET', url, headers });
+        const saved = await app.inject({
+          method: 'PATCH', url, headers: { ...headers, 'if-match': `"${current.json().data.version}"` },
+          payload: { reasoning_effort: effort },
+        });
+        expect(saved.statusCode).toBe(200);
+      }
+      const reopened = await app.inject({ method: 'GET', url, headers });
+      expect(reopened.json().data.reasoning_effort).toBe(effort);
+      const sent = await app.inject({
+        method: 'POST', url: url + '/messages',
+        headers: { ...headers, 'if-match': `"${reopened.json().data.version}"`, 'idempotency-key': randomUUID() },
+        payload: { client_message_id: randomUUID(), text: 'Compare two routes', file_ids: [] },
+      });
+      expect(sent.statusCode).toBe(202);
+      const id = sent.json().data.run.id;
+      await executeRun(id, {
+        model: createOpenRouterModel(), loadKey: async () => ({ version: 1, apiKey: key }),
+        ports: {}, now: () => new Date(),
+      });
+      expect((await getSnapshot(owner, id)).run.status).toBe('completed');
+    }
+    expect(requests).toEqual([{ effort: 'high' }, { effort: 'low' }, { effort: 'medium' }, undefined]);
+  } finally {
+    provider.mockRestore();
+    await app.close();
+  }
+});
+
+it('stores a per-conversation effort, rejects unknown values, and snapshots only supported efforts', async () => {
+  const { owner, headers } = await effortUser();
   const app = buildServer();
   try {
     const created = await app.inject({

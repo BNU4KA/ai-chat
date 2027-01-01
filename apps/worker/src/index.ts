@@ -20,7 +20,7 @@ import {
   editDocumentFile,
   editImageFile,
 } from '@ai-chat/services';
-import { executeRun } from '@ai-chat/agent-runtime';
+import { DEFAULT_TITLE_MODEL, executeRun } from '@ai-chat/agent-runtime';
 import {
   databaseConnectionString,
   loadKeyring,
@@ -139,7 +139,7 @@ await boss.work('run.execute', { localConcurrency: 4 }, async (jobs) => {
       now: () => new Date(),
       model,
       imageSearchEnabled: imageSearchAvailable(),
-      titleModel: process.env.TITLE_MODEL_ID ?? 'google/gemini-3.8-flash',
+      titleModel: process.env.TITLE_MODEL_ID ?? DEFAULT_TITLE_MODEL,
       ports: {
         ...projectDocumentPorts(String(run.owner_id), String(run.conversation_id)),
         ...filePorts(String(run.owner_id), String(run.conversation_id)),

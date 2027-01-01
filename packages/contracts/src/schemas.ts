@@ -145,6 +145,7 @@ export const createConversationSchema = z
     model_id: z.string().min(1).max(200).default('anthropic/claude-haiku-5.5'),
     enabled_tools: z.array(toolGroup).optional(),
     short_replies: z.boolean().optional(),
+    reasoning_effort: reasoningEffort.nullable().optional(),
   })
   .strict();
 

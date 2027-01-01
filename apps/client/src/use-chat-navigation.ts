@@ -52,6 +52,7 @@ export function useChatNavigation(
   const navigation = useRef(0);
   const creating = useRef<Promise<string> | null>(null);
   const [homeModel, setHomeModel] = useState(defaultChatModel.id);
+  const [homeEffort, setHomeEffort] = useState<Conversation['reasoning_effort']>(null);
   const navigate = useCallback((next: Destination) => {
     navigation.current += 1;
     creating.current = null;
@@ -102,6 +103,7 @@ export function useChatNavigation(
         '/v1/conversations',
         json('POST', {
           model_id: homeModel,
+          ...(homeEffort ? { reasoning_effort: homeEffort } : {}),
           short_replies: homeShortReplies,
           ...(homeTools ? { enabled_tools: homeTools } : {}),
         }),
@@ -114,7 +116,10 @@ export function useChatNavigation(
         Object.assign(value, attached);
       }
       cache.setQueryData(['conversation', value.id], value);
-      if (navigation.current === epoch) setCreatedChat(value);
+      if (navigation.current === epoch) {
+        setCreatedChat(value);
+        setHomeEffort(null);
+      }
       void cache.invalidateQueries({ queryKey: ['conversations'] });
       return value.id;
     })();
@@ -140,6 +145,7 @@ export function useChatNavigation(
     }
     draftSlot.current = 'home';
     setHomeShortReplies(true);
+    setHomeEffort(null);
     navigate({});
     setDraft('');
     setSelectedFiles([]);
@@ -189,6 +195,8 @@ export function useChatNavigation(
     setDrawer,
     homeModel,
     setHomeModel,
+    homeEffort,
+    setHomeEffort,
     homeShortReplies,
     setHomeShortReplies,
     homeTools,

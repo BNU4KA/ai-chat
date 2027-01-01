@@ -184,6 +184,7 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
       const decoder = new TextDecoder();
       let carry = '';
       let terminal = false;
+      let finishReason: string | null = null;
       let truncated = false;
       let text = '';
       const calls = new Map<number, { id: string; name: string; arguments: string }>();
@@ -238,7 +239,9 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
             });
           }
           if (parsed.choices?.some((choice) => choice.finish_reason)) terminal = true;
-          if (parsed.choices?.[0]?.finish_reason === 'length') truncated = true;
+          const reason = parsed.choices?.[0]?.finish_reason;
+          if (reason) finishReason = reason;
+          if (reason === 'length') truncated = true;
           if (parsed.id) generationId = parsed.id;
           const delta = parsed.choices?.[0]?.delta;
           if (delta?.content) {
@@ -294,6 +297,7 @@ export function createOpenRouterModel(fetchImpl: typeof fetch = fetch): ModelAda
       }
       return {
         text,
+        finishReason,
         ...(truncated ? { truncated: true } : {}),
         toolCalls: [...calls.entries()]
           .sort(([left], [right]) => left - right)

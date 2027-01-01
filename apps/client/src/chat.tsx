@@ -55,12 +55,14 @@ import {
   requestsPractice,
   isInterviewGoal,
   prepSnapshotSchema,
+  truncateCodePoints,
+  LIMITS,
   type PrepSnapshot,
   type PrepStep,
   type WidgetActionRef,
 } from '@ai-chat/contracts';
 import { api, apiEnvelope, ApiError, json } from './api';
-import { updateSeenActivity } from './conversation-cache';
+import { updateFirstTitle, updateSeenActivity } from './conversation-cache';
 import { ConversationActionDialog, type ConversationAction } from './conversation-action-dialog';
 import { IconButton } from './icon-button';
 import { beginPendingSend, finishPendingSend, isSendRejected } from './pending-sends';
@@ -414,6 +416,28 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const marked = useRef<string | null>(null);
   const pendingReply = (snapshot.data?.assistant_message ?? tail)?.status === 'pending';
   const completedRun = !running && !pendingReply && !currentSend && !missing ? latest?.id : undefined;
+  const first = messages.data?.pages[0]?.data[0];
+  const firstFinished = completedRun && latest?.status === 'completed' && latest.finished_at
+    ? Date.parse(latest.finished_at) : 0;
+  const titleSeed = useMemo(() =>
+    firstFinished && first?.seq === '1' && first.id === latest?.user_message_id
+      ? truncateCodePoints(first.content.trim(), LIMITS.titleCodePoints) : '',
+  [first, firstFinished, latest?.user_message_id]);
+  useEffect(() => {
+    // The title job starts after the terminal event. Recheck only this recent
+    // first exchange while it still has the provisional first-message title.
+    if (!id || !titleSeed || !firstFinished || chat.data?.title !== titleSeed) return;
+    const age = Math.max(0, Date.now() - firstFinished);
+    const timers = [2000, 6000, 16000].filter((ms) => ms > age).map((ms) => setTimeout(async () => {
+      if (pendingSettings.current.has(id)) return;
+      const queryKey = ['conversation', id];
+      await cache.refetchQueries({ queryKey, exact: true, type: 'active' }, { cancelRefetch: false });
+      const fresh = cache.getQueryData<Conversation>(queryKey);
+      if (fresh && fresh.id === id && fresh.title !== titleSeed)
+        updateFirstTitle(cache, fresh, titleSeed);
+    }, ms - age));
+    return () => timers.forEach(clearTimeout);
+  }, [cache, id, firstFinished, titleSeed, chat.data?.title]);
   useEffect(() => {
     if (!id || !completedRun || marked.current === completedRun) return;
     marked.current = completedRun;
@@ -430,6 +454,7 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
   const menuTarget = chat.data?.id === id ? chat.data : undefined;
   const selectedModel = id ? chat.data?.model_id ?? null : homeModel;
   const currentModel = models.data?.find((model) => model.id === selectedModel);
+  const effort = id ? chat.data?.reasoning_effort : nav.homeEffort;
   const activeTools =
     chat.data?.enabled_tools ??
     homeTools ??
@@ -541,7 +566,11 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
     if (!settingsReady || busy || uploading) return;
     if (!target) {
       if (id) return;
-      if (body.model_id) setHomeModel(body.model_id);
+      if (body.model_id && body.model_id !== homeModel) {
+        setHomeModel(body.model_id);
+        nav.setHomeEffort(null);
+      }
+      if (body.reasoning_effort !== undefined) nav.setHomeEffort(body.reasoning_effort);
       if (body.enabled_tools) setHomeTools(body.enabled_tools);
       if (body.short_replies !== undefined) setHomeShortReplies(body.short_replies);
       if (!body.enabled_tools && body.short_replies === undefined) setDialog(null);
@@ -1152,12 +1181,12 @@ export function ChatWorkspace({ id: routeId }: { id?: string }) {
                 marginLeft: 'auto',
               }}
             >
-              {!!id && !!currentModel?.reasoning_efforts?.length && (
+              {!!currentModel?.reasoning_efforts?.length && (
                 <ReasoningEffortButton
                   key={JSON.stringify([id, currentModel.id, currentModel.reasoning_efforts])}
                   efforts={currentModel.reasoning_efforts}
-                  value={chat.data?.reasoning_effort && currentModel.reasoning_efforts.includes(chat.data.reasoning_effort)
-                    ? chat.data.reasoning_effort : null}
+                  disabled={!settingsReady || savingSettings || busy || uploading}
+                  value={effort && currentModel.reasoning_efforts.includes(effort) ? effort : null}
                   wide={wide}
                   onSelect={(next) => void patch({ reasoning_effort: next })}
                 />

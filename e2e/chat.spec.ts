@@ -74,6 +74,7 @@ async function fixture(
     model_id: string | null;
     enabled_tools: string[];
     short_replies?: boolean;
+    reasoning_effort?: string | null;
     version: number;
     created_at: string;
     updated_at: string;
@@ -177,6 +178,7 @@ async function fixture(
         title: 'New chat',
         model_id: req.postDataJSON()?.model_id ?? 'synthetic/model',
         short_replies: req.postDataJSON()?.short_replies ?? true,
+        reasoning_effort: req.postDataJSON()?.reasoning_effort ?? null,
         enabled_tools: ['web', 'files'],
         version: 1,
         created_at: time,
@@ -969,6 +971,31 @@ async function expectMobileSheet(page: Page, id: string) {
   await expect(panel).toHaveCSS('border-bottom-left-radius', '0px');
 }
 
+test('reasoning effort applies to the first message and resets on New chat', async ({ context, page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await seed(context);
+  const f = await fixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Choose model' }).click();
+  await page.getByRole('button', { name: /Synthetic Model Tools supported/ }).click();
+  const trigger = page.getByTestId('reasoning-effort-button');
+  await trigger.click();
+  await page.getByTestId('reasoning-effort-low').click();
+  await expect(trigger).toHaveAccessibleName(/Low/);
+  await page.getByLabel('Message', { exact: true }).fill('Synthetic question');
+  const created = page.waitForRequest(req =>
+    req.method() === 'POST' && new URL(req.url()).pathname === '/v1/conversations');
+  await page.getByRole('button', { name: 'Send ↑', exact: true }).click();
+  expect((await created).postDataJSON().reasoning_effort).toBe('low');
+  await expect(page.getByText(/Synthetic answer with/)).toBeVisible();
+  await expect(trigger).toHaveAccessibleName(/Low/);
+  expect(f.chatPatches).toEqual([]);
+  if (test.info().project.name === 'mobile-web')
+    await page.getByRole('button', { name: 'Open conversation history' }).click();
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await expect(trigger).toHaveAccessibleName(/Default/);
+});
+
 test('reasoning effort is chosen next to Tools and saved on the chat', async ({
   context,
   page,
@@ -990,6 +1017,7 @@ test('reasoning effort is chosen next to Tools and saved on the chat', async ({
   await page.getByTestId('reasoning-effort-button').click();
   const track = page.getByTestId('effort-track');
   await expect(track).toBeVisible();
+  await expect(page.getByTestId('effort-picker')).toHaveCSS('opacity', '1');
   await page.screenshot({ path: test.info().outputPath('effort.png'), animations: 'disabled' });
   const bar = (await track.boundingBox())!;
   await page.mouse.move(bar.x + bar.width - 18, bar.y + 22);
@@ -3584,6 +3612,61 @@ test('a wide hierarchy shows its root and all branches without horizontal pannin
   await expect(outline).toBeVisible();
 });
 
+test('reasoning effort animates to High, follows a fractional drag and commits once', async ({
+  context, page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await seed(context);
+  const f = await fixture(page);
+  f.setCompletedWidget(undefined);
+  await page.goto('/chat/' + chatId);
+  await page.getByTestId('reasoning-effort-button').click();
+  await expect(page.getByTestId('effort-picker')).toHaveCSS('opacity', '1');
+  const track = page.getByTestId('effort-track');
+  const bar = (await track.boundingBox())!;
+  const x = (fraction: number) => bar.x + 18 + (bar.width - 36) * fraction;
+  const y = bar.y + bar.height / 2;
+  await page.mouse.move(x(1), y);
+  // Sample from pointerdown so a busy test runner cannot miss the short tween.
+  const frames = await track.evaluateHandle((node) => {
+    const samples: [number, number, number][] = [];
+    const thumb = node.querySelector('[data-testid="effort-thumb"]')!;
+    const fill = node.querySelector('[data-testid="effort-fill"]')!;
+    const pill = document.querySelector('[data-testid="effort-selection"]')!;
+    const bar = node.getBoundingClientRect();
+    const sample = () => {
+      const t = thumb.getBoundingClientRect();
+      const p = pill.getBoundingClientRect();
+      const fraction = (t.left + t.width / 2 - bar.left - 18) / (bar.width - 36);
+      samples.push([
+        fraction,
+        (fill.getBoundingClientRect().right - bar.left - 36) / (bar.width - 36),
+        (p.left - bar.left) / (bar.width - p.width),
+      ]);
+      if (fraction < 0.999 && node.isConnected) requestAnimationFrame(sample);
+    };
+    node.addEventListener('pointerdown', () => requestAnimationFrame(sample), { once: true });
+    return samples;
+  });
+  await page.mouse.down();
+  await expect.poll(() => frames.evaluate((values) => values.at(-1)?.[0])).toBeCloseTo(1, 2);
+  const moving = (await frames.jsonValue()).filter(([fraction]) => fraction > 0 && fraction < 0.99);
+  expect(moving.length).toBeGreaterThan(0);
+  for (const [thumb, fill, pill] of moving) {
+    expect(fill).toBeCloseTo(thumb, 2);
+    expect(pill).toBeCloseTo(thumb, 2);
+  }
+  await page.mouse.move(x(0.41), y);
+  await expect.poll(() => page.getByTestId('effort-thumb').evaluate((node, target) => {
+    const rect = node.getBoundingClientRect();
+    return Math.abs(rect.left + rect.width / 2 - target);
+  }, x(0.41))).toBeLessThan(2);
+  expect(f.chatPatches).toHaveLength(0);
+  await page.mouse.up();
+  await expect(track).toBeHidden();
+  await expect.poll(() => f.chatPatches.map(patch => patch.reasoning_effort)).toEqual(['low']);
+});
+
 test('pending effort blocks send and an unsupported saved level falls back to default', async ({
   page,
   context,
@@ -3604,6 +3687,7 @@ test('pending effort blocks send and an unsupported saved level falls back to de
   await trigger.click();
   await page.getByTestId('reasoning-effort-high').click();
   try {
+    await expect(trigger).toBeDisabled();
     await expect(send).toBeDisabled();
     await input.press('Enter');
     expect(f.submissions).toHaveLength(0);
